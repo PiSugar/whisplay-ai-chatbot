@@ -499,6 +499,14 @@ bash upgrade-env.sh
 4. Add type definitions to `src/type/index.ts`
 5. Document in `.env.template`
 
+### Chatbot-managed local speech services
+
+Faster Whisper and Piper HTTP can use dedicated Python environments through
+`FASTER_WHISPER_PYTHON_PATH` and `PIPER_HTTP_PYTHON_PATH`. For an Offline Plus
+image with Chatbot-managed speech, bind both services to loopback, select their
+models in `.env`, and leave the old ASR and TTS systemd units disabled. The desktop
+launcher can wait for the standalone Ollama service before starting Chatbot.
+
 ### Adding a New Tool for LLM
 1. Define tool schema in `src/config/llm-tools.ts`
 2. Implement handler function

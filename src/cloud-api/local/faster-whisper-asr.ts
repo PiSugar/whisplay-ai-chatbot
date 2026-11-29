@@ -2,18 +2,20 @@ import axios from "axios";
 import dotenv from "dotenv";
 import { resolve } from "path";
 import { ASRServer } from "../../type";
-import { spawn } from "child_process";
+import { ChildProcess, spawn } from "child_process";
 import { readFileSync } from "fs";
 
 dotenv.config();
 
 const fasterWhisperPort = process.env.FASTER_WHISPER_PORT || "8803";
 const fasterWhisperHost = process.env.FASTER_WHISPER_HOST || "localhost";
+const fasterWhisperBindHost = process.env.FASTER_WHISPER_BIND_HOST || "0.0.0.0";
+const pythonPath = process.env.FASTER_WHISPER_PYTHON_PATH || "python3";
 const fasterWhisperLanguage = process.env.FASTER_WHISPER_LANGUAGE || "en";
 const fasterWhisperRequestType =
   process.env.FASTER_WHISPER_REQUEST_TYPE || "filePath";
 
-let pyProcess: any = null;
+let pyProcess: ChildProcess | null = null;
 const asrServer = process.env.ASR_SERVER || "";
 
 if (
@@ -21,17 +23,20 @@ if (
   ["localhost", "0.0.0.0", "127.0.0.1"].includes(fasterWhisperHost)
 ) {
   pyProcess = spawn(
-    "python3",
+    pythonPath,
     [
       resolve(__dirname, "../../../python/speech-service/faster-whisper-host.py"),
       "--port",
       fasterWhisperPort,
+      "--host",
+      fasterWhisperBindHost,
     ],
     {
       detached: true,
       stdio: "inherit",
     }
   );
+  pyProcess.on("error", (error) => console.error("Could not start Faster Whisper server:", error.message));
 }
 
 interface FasterWhisperResponse {
@@ -76,9 +81,13 @@ export const recognizeAudio = async (
 };
 
 function cleanup() {
-  if (pyProcess && !pyProcess.killed) {
+  if (pyProcess?.pid && pyProcess.exitCode === null && pyProcess.signalCode === null) {
     console.log("Killing python server...");
-    process.kill(-pyProcess.pid, "SIGTERM");
+    try {
+      process.kill(-pyProcess.pid, "SIGTERM");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ESRCH") console.error("Could not stop Faster Whisper server");
+    }
   }
 }
 
