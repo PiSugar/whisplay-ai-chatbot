@@ -116,15 +116,21 @@ export function createEai182xTtsProvider({ env, ttsDir }: PluginContext): TTSPro
 
   return {
     async ttsProcessor(text) {
-      if (!text.trim()) return { duration: 0 };
+      const trimmedText = text.trim();
+      if (!trimmedText) return { duration: 0 };
+      // The VITS demo's eSpeak tokenizer drops the final clause without a terminator.
+      const vitsText = /[.!?]$/.test(trimmedText) ? trimmedText : trimmedText + ".";
       return queueSpeech(async () => {
         const workDir = await mkdtemp(path.join(ttsDir, "eai182x-"));
         try {
           const wav = path.join(workDir, "output.wav");
           const args = useVits
-            ? [...vitsModelArgs, "--text", text, "--output", wav]
+            ? [...vitsModelArgs, "--text", vitsText, "--output", wav]
             : [modelDir, speaker, workDir, text];
-          await runDemo(binary, args, 120_000);
+          const stdout = await runDemo(binary, args, 120_000);
+          if (useVits && /^Text length: 0 tokens\s*$/m.test(stdout)) {
+            throw new Error("VITS did not produce any speech tokens");
+          }
           const duration = (await getAudioDurationInSeconds(wav)) * 1000;
           if (!Number.isFinite(duration) || duration <= 0) {
             throw new Error("TTS demo did not produce playable audio");
