@@ -141,7 +141,8 @@ Install the Piper ARM64 binary and put the Huayan ONNX voice and its matching
 `.onnx.json` in the same directory. Piper runs on the Pi CPU. After building
 and restarting Whisplay, try a short spoken question. Then take a photo and ask
 about something visible in it. Use `whisplay configure` → **Local Providers** →
-**EAI182X-M2** to edit the card settings. [Piper ARM64 releases](https://github.com/rhasspy/piper/releases/tag/2023.11.14-2) ·
+**EAI182X-M2** to find **Chat and Vision**, **ASR**, **TTS**, and
+**Qwen3-TTS (Experimental)**. Select the providers under **Core**. [Piper ARM64 releases](https://github.com/rhasspy/piper/releases/tag/2023.11.14-2) ·
 [Huayan voice files](https://huggingface.co/rhasspy/piper-voices/tree/v1.0.0/zh/zh_CN/huayan/medium)
 
 ## Card-accelerated speech synthesis with VITS
