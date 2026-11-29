@@ -4,9 +4,13 @@ import { get } from "lodash";
 import { readFileSync } from "fs";
 import { openai, openaiVisionModel } from "../../cloud-api/openai/openai";
 
-export const addOpenaiVisionTool = (visionTools: LLMTool[]) => {
+export const addOpenaiVisionTool = (
+  visionTools: LLMTool[],
+  client = openai,
+  model = openaiVisionModel,
+) => {
   // Add OpenAI vision tools here
-  if (!openai) {
+  if (!client) {
     return;
   }
   visionTools.push({
@@ -35,8 +39,8 @@ export const addOpenaiVisionTool = (visionTools: LLMTool[]) => {
       }
       const fileData = readFileSync(imgPath, { encoding: "base64" });
       try {
-        const response = await openai!.chat.completions.create({
-          model: openaiVisionModel,
+        const response = await client.chat.completions.create({
+          model,
           messages: [
             {
               role: "user",

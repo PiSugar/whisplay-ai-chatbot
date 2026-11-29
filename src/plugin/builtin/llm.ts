@@ -280,4 +280,31 @@ export function registerLLMPlugins(): void {
       };
     },
   } as LLMPlugin);
+
+  pluginRegistry.register({
+    name: "eai182x",
+    displayName: "EAI182X-M2",
+    version: "1.0.0",
+    type: "llm",
+    description: "Local chat through RKLLM3 Server",
+    activate: (ctx) => {
+      const { createEai182xClient, EAI182X_DEFAULT_MODEL } = require("../../cloud-api/local/eai182x");
+      const { createOpenaiChatProvider } = require("../../cloud-api/openai/openai-llm");
+      const { env } = ctx;
+      const model = env.EAI182X_LLM_MODEL || EAI182X_DEFAULT_MODEL;
+      const contextSize = Number(env.EAI182X_CONTEXT_SIZE);
+      const inlineVision = env.VISION_SERVER?.toLowerCase() === "eai182x" &&
+        (!env.EAI182X_VISION_MODEL || env.EAI182X_VISION_MODEL === model);
+      return createOpenaiChatProvider({
+        client: createEai182xClient(env),
+        model,
+        provider: "eai182x",
+        includeTools: env.EAI182X_ENABLE_TOOLS?.toLowerCase() !== "false",
+        attachImages: inlineVision && env.USE_CAPTURED_IMAGE_IN_CHAT?.toLowerCase() !== "false",
+        rememberImages: inlineVision,
+        contextWindow: Number.isSafeInteger(contextSize) && contextSize > 0 ? contextSize : 4096,
+        maxToolCallDepth: 5,
+      });
+    },
+  } as LLMPlugin);
 }

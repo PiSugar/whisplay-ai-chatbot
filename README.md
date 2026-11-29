@@ -204,6 +204,8 @@ enabled, use the on-screen camera control on supported displays.
 
 ## AI Accelerator Card Support
 
+[EASY EAI EAI182X-M2 offline chat, vision, ASR, and TTS](docs/eai182x-m2.md)
+
 [LLM8850](https://github.com/PiSugar/whisplay-ai-chatbot/wiki/LLM8850-Integration)
 
 [Raspberry Pi AI HAT+ 2 (Hailo-10H)](https://github.com/PiSugar/whisplay-ai-chatbot/wiki/Raspberry-Pi-AI-HAT+-2)
