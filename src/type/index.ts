@@ -18,6 +18,7 @@ export interface OllamaMessage {
 }
 
 export enum ASRServer {
+  eai182x = "eai182x",
   test = "test",
   volcengine = "volcengine",
   tencent = "tencent",
@@ -35,6 +36,7 @@ export enum ASRServer {
 }
 
 export enum LLMServer {
+  eai182x = "eai182x",
   test = "test",
   volcengine = "volcengine",
   openai = "openai",
@@ -54,6 +56,7 @@ export enum LLMServer {
 }
 
 export enum TTSServer {
+  eai182x = "eai182x",
   test = "test",
   volcengine = "volcengine",
   openai = "openai",
@@ -87,6 +90,7 @@ export enum ImageGenerationServer {
 }
 
 export enum VisionServer {
+  eai182x = "eai182x",
   ollama = "ollama",
   openai = "openai",
   gemini = "gemini",

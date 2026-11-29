@@ -201,4 +201,17 @@ export function registerASRPlugins(): void {
       return { recognizeAudio };
     },
   } as ASRPlugin);
+
+  pluginRegistry.register({
+    name: "eai182x",
+    displayName: "EAI182X-M2",
+    version: "1.0.0",
+    type: "asr",
+    description: "Qwen3-ASR on the RK182X coprocessor",
+    audioFormat: "wav",
+    activate: (ctx) => {
+      const { createEai182xAsrProvider } = require("../../cloud-api/local/eai182x");
+      return createEai182xAsrProvider(ctx);
+    },
+  } as ASRPlugin);
 }

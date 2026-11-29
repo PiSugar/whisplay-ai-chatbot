@@ -109,6 +109,7 @@ const topLevelGroups: TopLevelGroup[] = [
         "Zipformer ASR",
         "Supertonic TTS",
         "Raspberry Pi AI Hat+ 2 (Hailo-10H)",
+        "EAI182X-M2",
         "LLM8850",
         "Picovoice (Leopard ASR + Orca TTS)",
       ].includes(section.title),

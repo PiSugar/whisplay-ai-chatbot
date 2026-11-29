@@ -263,6 +263,18 @@ module.exports = {
 
 ## Hardware Abstraction Layer
 
+### EAI182X-M2 Inference
+
+Select `eai182x` independently for LLM, vision, ASR, or TTS. Chat and vision
+use RKLLM3 Server's local Chat Completions endpoint. The default model alias
+is `Qwen3.5-2B`. Set `EAI182X_LLM_MODEL=Qwen3.5-4B` when serving that variant.
+With the same model alias selected for both, the next chat turn carries the
+captured photo and retains
+the latest attachment in history. ASR and TTS invoke the RKNN3 Model Zoo
+Qwen3 demos locally. The ASR provider transcribes finished recordings and
+normalizes input to mono 16 kHz PCM WAV. The TTS provider returns WAV to the
+existing audio playback path. See [EAI182X-M2 setup](docs/eai182x-m2.md).
+
 ### WhisplayBoard Class (`python/whisplay.py`)
 Cross-platform hardware abstraction supporting Raspberry Pi and Radxa boards:
 

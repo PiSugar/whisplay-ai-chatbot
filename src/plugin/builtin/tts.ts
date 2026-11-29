@@ -175,4 +175,17 @@ export function registerTTSPlugins(): void {
       return { ttsProcessor };
     },
   } as TTSPlugin);
+
+  pluginRegistry.register({
+    name: "eai182x",
+    displayName: "EAI182X-M2",
+    version: "1.0.0",
+    type: "tts",
+    description: "Qwen3-TTS on the RK182X coprocessor",
+    audioFormat: "wav",
+    activate: (ctx) => {
+      const { createEai182xTtsProvider } = require("../../cloud-api/local/eai182x");
+      return createEai182xTtsProvider(ctx);
+    },
+  } as TTSPlugin);
 }

@@ -86,4 +86,22 @@ export function registerVisionPlugins(): void {
       };
     },
   } as VisionPlugin);
+
+  pluginRegistry.register({
+    name: "eai182x",
+    displayName: "EAI182X-M2",
+    version: "1.0.0",
+    type: "vision",
+    description: "Offline photo understanding through RKLLM3 Server",
+    activate: (ctx) => {
+      const { createEai182xClient, EAI182X_DEFAULT_MODEL } = require("../../cloud-api/local/eai182x");
+      const { addOpenaiVisionTool } = require("../../cloud-api/openai/openai-vision");
+      const { env } = ctx;
+      const client = createEai182xClient(env);
+      const model = env.EAI182X_VISION_MODEL || env.EAI182X_LLM_MODEL || EAI182X_DEFAULT_MODEL;
+      return {
+        addVisionTools: (tools: LLMTool[]) => addOpenaiVisionTool(tools, client, model),
+      };
+    },
+  } as VisionPlugin);
 }
