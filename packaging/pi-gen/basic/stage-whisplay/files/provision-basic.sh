@@ -145,7 +145,7 @@ case "$image_model" in
     install_whisplay_daemon
     ;;
   hat-plus)
-    apt-get install -y chromium
+    apt-get install -y chromium wfplug-batt
     /usr/local/lib/whisplay-image/install-whisplay-plus-driver.sh "$(dirname "$boot_config")"
     systemctl set-default graphical.target
     ;;
@@ -175,6 +175,33 @@ chown pi:pi .env
 if [ "$image_model" = hat-plus ]; then
   sudo -u pi env HOME=/home/pi XDG_DESKTOP_DIR=/home/pi/Desktop bash scripts/install-hat-plus-desktop-shortcut.sh
   install -Dm 0644 /home/pi/Desktop/whisplay-ai-chatbot.desktop /usr/share/applications/whisplay-ai-chatbot.desktop
+
+  python3 - <<'PY'
+from configparser import ConfigParser
+from pathlib import Path
+
+# wf-panel-pi uses these defaults when the OS has no panel widget lists.
+default_left = "smenu spacing0 spacing4 launchers spacing8 window-list"
+default_right = (
+    "tray power ejecter updater spacing2 connect spacing2 bluetooth spacing2 netman "
+    "spacing2 volumepulse spacing2 clock spacing2 squeek"
+)
+path = Path("/etc/xdg/wf-panel-pi/wf-panel-pi.ini")
+config = ConfigParser(interpolation=None)
+config.optionxform = str
+config.read(path, encoding="utf-8")
+if not config.has_section("panel"):
+    config.add_section("panel")
+
+panel = config["panel"]
+left = panel.get("widgets_left", default_left).split()
+right = panel.get("widgets_right", default_right).split()
+panel["widgets_left"] = " ".join(["batt", *(widget for widget in left if widget != "batt")])
+panel["widgets_right"] = " ".join(widget for widget in right if widget != "batt")
+path.parent.mkdir(parents=True, exist_ok=True)
+with path.open("w", encoding="utf-8") as output:
+    config.write(output, space_around_delimiters=False)
+PY
 fi
 
 sudo -u pi touch use_npm

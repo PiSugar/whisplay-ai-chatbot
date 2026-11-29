@@ -149,7 +149,9 @@ from the `whisplay-plus` repository for every packaged kernel ABI and starts
 the chatbot from a desktop launcher. It also installs the PiSugar battery module
 for each packaged kernel ABI, using the matching prebuilt release asset or
 building against the image's kernel headers when the asset is unavailable.
-The driver loads when the I²C adapter appears. Both images pin Whisplay U-Boot v0.6.0.
+The driver loads when the I²C adapter appears. The HAT+ image places the
+battery widget first in the desktop panel's default left widget list.
+Both images pin Whisplay U-Boot v0.6.0.
 For HAT+, pi-gen installs the matching Plymouth theme and rebuilds both
 firmware initramfs files with the panel and DSI drivers. Each image configures
 its own device-tree overlay and `WHISPLAY_HAT_MODEL` before flashing. The

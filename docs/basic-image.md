@@ -11,7 +11,7 @@ From v2.5.2, both images use Whisplay U-Boot v0.6.0. Whisplay HAT shows the SPI 
 
 Check the supported HAT+ boards and ribbon connections before powering on. [Whisplay Plus driver guide](https://github.com/PiSugar/whisplay-plus#install)
 
-The HAT+ image includes the PiSugar battery kernel module for each shipped kernel. With a supported PiSugar 2 or 3 connected, the module exposes battery and charging status to the Raspberry Pi desktop. [PiSugar kernel modules](https://github.com/PiSugar/pisugar-kernel-module)
+The HAT+ image includes the PiSugar battery kernel module for each shipped kernel. With a supported PiSugar 2 or 3 connected, the battery icon appears at the far left of the Raspberry Pi desktop panel by default. [PiSugar kernel modules](https://github.com/PiSugar/pisugar-kernel-module)
 
 ## Flash and start
 

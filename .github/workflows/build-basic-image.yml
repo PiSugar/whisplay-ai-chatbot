@@ -312,6 +312,12 @@ jobs:
           else
             check_file /usr/bin/chromium
             check_file /usr/share/applications/whisplay-ai-chatbot.desktop
+            panel_config="$(sudo sed -n '/^\[panel\]$/,/^\[/p' "$root/etc/xdg/wf-panel-pi/wf-panel-pi.ini")"
+            grep -Eq '^widgets_left=batt([[:space:]]|$)' <<< "$panel_config"
+            if grep -Eq '^widgets_right=([[:graph:]]+[[:space:]]+)*batt([[:space:]]|$)' <<< "$panel_config"; then
+              echo "Found a duplicate battery widget on the right side of the desktop panel" >&2
+              exit 1
+            fi
             check_file /etc/modules-load.d/whisplay-hat-plus.conf
             check_file /etc/initramfs-tools/hooks/whisplay-plus
             sudo grep -Fq 'RUN{builtin}+="kmod load pisugar_battery"' "$root/etc/udev/rules.d/90-pisugar-battery.rules"
