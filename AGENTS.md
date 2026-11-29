@@ -391,6 +391,14 @@ For automatic listening, the stream can also request a graceful recorder stop
 after decoded speech and the configured trailing pause, even if the SoX
 amplitude threshold is held open by steady noise.
 
+### EAI182X-M2 TTS
+
+`TTS_SERVER=eai182x` defaults to English VITS LJSpeech. The provider runs the
+RKNN3 VITS CLI with its two model and weight pairs and returns its WAV for
+playback. The VITS binary and model directory can be set in `.env`.
+Existing Qwen3-TTS settings keep selecting the Qwen3 demo unless
+`EAI182X_TTS_ENGINE=vits` is set explicitly.
+
 ## Testing Strategy
 
 ### Unit Testing

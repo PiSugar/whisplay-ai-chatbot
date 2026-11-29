@@ -144,13 +144,29 @@ about something visible in it. Use `whisplay configure` → **Local Providers** 
 **EAI182X-M2** to edit the card settings. [Piper ARM64 releases](https://github.com/rhasspy/piper/releases/tag/2023.11.14-2) ·
 [Huayan voice files](https://huggingface.co/rhasspy/piper-voices/tree/v1.0.0/zh/zh_CN/huayan/medium)
 
-## Card-accelerated speech synthesis
+## Card-accelerated speech synthesis with VITS
+
+`TTS_SERVER=eai182x` uses English VITS LJSpeech by default. Follow the
+[Wiki installation steps](https://github.com/PiSugar/whisplay-ai-chatbot/wiki/EAI182X-M2#run-english-tts-with-vits-ljspeech)
+to convert the two model stages and build the native demo. Set the paths in
+`.env` and restart Whisplay.
+
+```dotenv
+TTS_SERVER=eai182x
+EAI182X_VITS_BINARY=/home/pi/eai182x/rknn3-model-zoo/install/rk3588_linux_aarch64/rknn_vits_demo/rknn_vits_demo
+EAI182X_VITS_MODEL_DIR=/home/pi/eai182x/models/vits
+```
+
+If you previously configured Qwen3-TTS, set `EAI182X_TTS_ENGINE=vits` to
+switch to VITS. Use Piper with the Huayan voice for offline Mandarin TTS.
+
+### Experimental Qwen3-TTS
 
 With the public Qwen3-TTS weights from RKNNAI `v1.1.0`, the Model Zoo V1.2.0
 demo on Pi 5 and RK1828 can initialize its models but fail on the first
 talker inference and wait without producing a WAV. Use Piper on that setup.
 If you have a working Qwen3-TTS build and model combination, verify the native
-demo first and then set `TTS_SERVER=eai182x`.
+demo first and then set `TTS_SERVER=eai182x` and `EAI182X_TTS_ENGINE=qwen3`.
 
 ```bash
 cd "$work/rknn3-model-zoo"
@@ -180,6 +196,7 @@ test -s "$out/output.wav"
 
 ```dotenv
 TTS_SERVER=eai182x
+EAI182X_TTS_ENGINE=qwen3
 EAI182X_TTS_BINARY=/home/pi/eai182x/rknn3-model-zoo/install/rk3588_linux_aarch64/rknn_Qwen3_TTS_demo/rknn_qwen3_tts_demo
 EAI182X_TTS_MODEL_DIR=/home/pi/eai182x/models/tts-demo
 EAI182X_TTS_SPEAKER=girl_base

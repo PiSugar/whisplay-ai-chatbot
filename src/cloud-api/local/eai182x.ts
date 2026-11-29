@@ -95,10 +95,23 @@ export function createEai182xAsrProvider({ env }: PluginContext): ASRProvider {
 }
 
 export function createEai182xTtsProvider({ env, ttsDir }: PluginContext): TTSProvider {
-  const binary = path.resolve(env.EAI182X_TTS_BINARY ||
-    "/opt/eai182x/rknn_Qwen3_TTS_demo/rknn_qwen3_tts_demo");
-  const modelDir = path.resolve(env.EAI182X_TTS_MODEL_DIR ||
+  const legacyQwenConfig = env.EAI182X_TTS_BINARY || env.EAI182X_TTS_MODEL_DIR || env.EAI182X_TTS_SPEAKER;
+  const engine = env.EAI182X_TTS_ENGINE || (legacyQwenConfig ? "qwen3" : "vits");
+  if (engine !== "vits" && engine !== "qwen3") {
+    throw new Error("EAI182X_TTS_ENGINE must be vits or qwen3");
+  }
+  const useVits = engine === "vits";
+  const binary = path.resolve(useVits
+    ? env.EAI182X_VITS_BINARY || "/opt/eai182x/rknn_vits_demo/rknn_vits_demo"
+    : env.EAI182X_TTS_BINARY || "/opt/eai182x/rknn_Qwen3_TTS_demo/rknn_qwen3_tts_demo");
+  const modelDir = path.resolve((useVits ? env.EAI182X_VITS_MODEL_DIR : env.EAI182X_TTS_MODEL_DIR) ||
     path.join(path.dirname(binary), "model"));
+  const vitsModelArgs = [
+    "--step1_model", path.join(modelDir, "vits_ljs_step1_slid_fp.rknn"),
+    "--step1_weight", path.join(modelDir, "vits_ljs_step1_slid_fp.weight"),
+    "--step2_model", path.join(modelDir, "vits_ljs_step2_slid_fp.rknn"),
+    "--step2_weight", path.join(modelDir, "vits_ljs_step2_slid_fp.weight"),
+  ];
   const speaker = env.EAI182X_TTS_SPEAKER || "girl_base";
 
   return {
@@ -107,11 +120,14 @@ export function createEai182xTtsProvider({ env, ttsDir }: PluginContext): TTSPro
       return queueSpeech(async () => {
         const workDir = await mkdtemp(path.join(ttsDir, "eai182x-"));
         try {
-          await runDemo(binary, [modelDir, speaker, workDir, text], 120_000);
           const wav = path.join(workDir, "output.wav");
+          const args = useVits
+            ? [...vitsModelArgs, "--text", text, "--output", wav]
+            : [modelDir, speaker, workDir, text];
+          await runDemo(binary, args, 120_000);
           const duration = (await getAudioDurationInSeconds(wav)) * 1000;
           if (!Number.isFinite(duration) || duration <= 0) {
-            throw new Error("Qwen3-TTS did not produce playable audio");
+            throw new Error("TTS demo did not produce playable audio");
           }
           return { buffer: await readFile(wav), duration };
         } catch (error) {

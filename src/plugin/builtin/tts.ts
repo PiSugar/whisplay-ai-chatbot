@@ -181,7 +181,7 @@ export function registerTTSPlugins(): void {
     displayName: "EAI182X-M2",
     version: "1.0.0",
     type: "tts",
-    description: "Qwen3-TTS on the RK182X coprocessor",
+    description: "VITS LJSpeech on the RK182X coprocessor",
     audioFormat: "wav",
     activate: (ctx) => {
       const { createEai182xTtsProvider } = require("../../cloud-api/local/eai182x");
