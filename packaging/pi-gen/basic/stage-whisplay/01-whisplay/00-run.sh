@@ -7,6 +7,7 @@ case "${WHISPLAY_IMAGE_MODEL:-hat}" in
     ;;
   hat-plus)
     install -m 0755 ../files/install-whisplay-plus-driver.sh "${ROOTFS_DIR}/usr/local/lib/whisplay-image/"
+    install -m 0755 ../files/install-pisugar-battery.sh "${ROOTFS_DIR}/usr/local/lib/whisplay-image/"
     ;;
   *)
     echo "Unsupported Whisplay image model: $WHISPLAY_IMAGE_MODEL" >&2

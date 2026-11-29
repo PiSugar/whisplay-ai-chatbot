@@ -43,6 +43,7 @@ jobs:
             packaging/pi-gen/basic/stage-whisplay/files/install-sugar-wifi-conf.sh \
             packaging/pi-gen/basic/stage-whisplay/files/install-whisplay-driver.sh \
             packaging/pi-gen/basic/stage-whisplay/files/install-whisplay-plus-driver.sh \
+            packaging/pi-gen/basic/stage-whisplay/files/install-pisugar-battery.sh \
             packaging/pi-gen/basic/stage-whisplay/files/install-whisplay-u-boot.sh \
             packaging/pi-gen/basic/stage-whisplay/files/expand-rootfs-firstboot.sh \
             packaging/pi-gen/basic/stage-whisplay/files/provision-basic.sh
@@ -306,13 +307,14 @@ jobs:
               sudo test -L "$wants/${unit}.service"
             done
             sudo grep -Eq '^SupplementaryGroups=([[:alnum:]_-]+[[:space:]]+)*netdev([[:space:]]|$)' "$services/whisplay-daemon.service"
-            expect_absent "$boot/overlays/whisplay-plus.dtbo" "$root/etc/initramfs-tools/hooks/whisplay-plus"
+            expect_absent "$boot/overlays/whisplay-plus.dtbo" "$root/etc/initramfs-tools/hooks/whisplay-plus" "$root/etc/udev/rules.d/90-pisugar-battery.rules"
             sound_module=kernel/sound/soc/codecs/snd-soc-whisplay-soundcard.ko
           else
             check_file /usr/bin/chromium
             check_file /usr/share/applications/whisplay-ai-chatbot.desktop
             check_file /etc/modules-load.d/whisplay-hat-plus.conf
             check_file /etc/initramfs-tools/hooks/whisplay-plus
+            sudo grep -Fq 'RUN{builtin}+="kmod load pisugar_battery"' "$root/etc/udev/rules.d/90-pisugar-battery.rules"
             sudo test -f "$boot/overlays/whisplay-plus.dtbo"
             sudo grep -qxF 'dtoverlay=whisplay-plus' "$config"
             test "$(sudo grep -xcF 'dtoverlay=whisplay-plus,display_dsi=1' "$config")" -eq 2
@@ -353,9 +355,11 @@ jobs:
             if [ "$IMAGE_MODEL" = hat-plus ]; then
               sudo test -f "$module_dir/extra/st7701p_pisugar.ko"
               sudo grep -Fq 'extra/st7701p_pisugar.ko:' "$module_dir/modules.dep"
+              sudo test -s "$module_dir/extra/pisugar_battery.ko"
+              sudo grep -Fq 'extra/pisugar_battery.ko:' "$module_dir/modules.dep"
               expect_absent "$module_dir/kernel/sound/soc/codecs/snd-soc-whisplay-soundcard.ko"
             else
-              expect_absent "$module_dir/extra/st7701p_pisugar.ko"
+              expect_absent "$module_dir/extra/st7701p_pisugar.ko" "$module_dir/extra/pisugar_battery.ko"
             fi
           done <<< "$whisplay_kernel_releases"
 

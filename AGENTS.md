@@ -146,7 +146,10 @@ the same pi-gen stage and the `WHISPLAY_IMAGE_MODEL` build setting. The HAT
 image uses the classic Whisplay driver, U-Boot splash, hardware daemon, and
 app registration service. The HAT+ image builds the display and audio modules
 from the `whisplay-plus` repository for every packaged kernel ABI and starts
-the chatbot from a desktop launcher. Both images pin Whisplay U-Boot v0.6.0.
+the chatbot from a desktop launcher. It also installs the PiSugar battery module
+for each packaged kernel ABI, using the matching prebuilt release asset or
+building against the image's kernel headers when the asset is unavailable.
+The driver loads when the I²C adapter appears. Both images pin Whisplay U-Boot v0.6.0.
 For HAT+, pi-gen installs the matching Plymouth theme and rebuilds both
 firmware initramfs files with the panel and DSI drivers. Each image configures
 its own device-tree overlay and `WHISPLAY_HAT_MODEL` before flashing. The
