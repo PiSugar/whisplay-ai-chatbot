@@ -160,6 +160,41 @@ EAI182X_VITS_MODEL_DIR=/home/pi/eai182x/models/vits
 If you previously configured Qwen3-TTS, set `EAI182X_TTS_ENGINE=vits` to
 switch to VITS. Use Piper with the Huayan voice for offline Mandarin TTS.
 
+### Keep ASR and VITS resident
+
+Build the worker-enabled demos on the Pi using the Rockchip Model Zoo V1.2.0
+and the patch in this Whisplay checkout. The stock binaries use one process
+per clip. The patched binaries also support that mode.
+
+```bash
+whisplay_dir="$PWD" # Run from the Whisplay checkout
+worker_dir="$HOME/eai182x/rknn3-speech-workers"
+git clone --depth 1 --branch V1.2.0 https://github.com/airockchip/rknn3-model-zoo.git "$worker_dir"
+cd "$worker_dir" || exit 1
+git apply "$whisplay_dir/scripts/eai182x-speech-workers.patch"
+DISABLE_RGA=ON bash build-linux.sh -t rk3588 -a aarch64 -d Qwen3_ASR
+DISABLE_RGA=ON CXXFLAGS="-include cstring" bash build-linux.sh -t rk3588 -a aarch64 -d vits
+```
+
+Point both providers at the patched executables and enable resident mode.
+Keep the same model directory settings from the previous sections.
+
+```dotenv
+ASR_SERVER=eai182x
+TTS_SERVER=eai182x
+EAI182X_TTS_ENGINE=vits
+EAI182X_ASR_BINARY=/home/pi/eai182x/rknn3-speech-workers/install/rk3588_linux_aarch64/rknn_Qwen3_ASR_demo/rknn_qwen3_asr_demo
+EAI182X_VITS_BINARY=/home/pi/eai182x/rknn3-speech-workers/install/rk3588_linux_aarch64/rknn_vits_demo/rknn_vits_demo
+EAI182X_ASR_RESIDENT=true
+EAI182X_TTS_RESIDENT=true
+```
+
+Restart Whisplay and check for both `Resident model ready` messages. The
+models occupy card memory while Whisplay is running. Check `sudo rknn-smi info`
+after startup and after the first speech requests, especially if a chat or
+vision model also runs on the card. Set either resident flag to `false` to
+load that provider on demand. The resident TTS mode uses English VITS.
+
 ### Experimental Qwen3-TTS
 
 With the public Qwen3-TTS weights from RKNNAI `v1.1.0`, the Model Zoo V1.2.0

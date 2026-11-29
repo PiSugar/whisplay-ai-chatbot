@@ -391,13 +391,19 @@ For automatic listening, the stream can also request a graceful recorder stop
 after decoded speech and the configured trailing pause, even if the SoX
 amplitude threshold is held open by steady noise.
 
-### EAI182X-M2 TTS
+### EAI182X-M2 speech
 
 `TTS_SERVER=eai182x` defaults to English VITS LJSpeech. The provider runs the
 RKNN3 VITS CLI with its two model and weight pairs and returns its WAV for
 playback. The VITS binary and model directory can be set in `.env`.
 Existing Qwen3-TTS settings keep selecting the Qwen3 demo unless
 `EAI182X_TTS_ENGINE=vits` is set explicitly.
+
+ASR and VITS can keep their models resident with `EAI182X_ASR_RESIDENT=true`
+and `EAI182X_TTS_RESIDENT=true` and binaries built with the SDK patch in
+`scripts/eai182x-speech-workers.patch`. Whisplay starts the workers in order,
+serializes their requests, and starts a fresh worker on the next request after
+a failure that terminates the process.
 
 ## Testing Strategy
 

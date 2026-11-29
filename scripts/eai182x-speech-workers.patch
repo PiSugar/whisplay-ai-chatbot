@@ -1,0 +1,253 @@
+--- a/examples/Qwen3_ASR/cpp/main.cc
++++ b/examples/Qwen3_ASR/cpp/main.cc
+@@ -22,6 +22,8 @@
+ #include <sys/stat.h>
+ #include <sys/mman.h>
+ #include <unistd.h>
++#include <iostream>
++#include <vector>
+ 
+ #include "qwen3_asr.h"
+ #include "audio_utils.h"
+@@ -189,9 +191,9 @@
+     const char *embedding_path     = argv[6];
+     uint32_t    audio_core_mask    = strtoul(argv[7], nullptr, 16);
+     uint32_t    llm_core_mask      = strtoul(argv[8], nullptr, 16);
+-    const char *audio_path         = argv[9];
+-
+-    int ret;
++    const bool worker = std::string(argv[9]) == "--whisplay-worker";
++
++    int ret = -1;
+     rknn_perf_metrics_t perf;
+     memset(&perf, 0, sizeof(perf));
+ 
+@@ -200,27 +202,19 @@
+     memset(&rknn_app_ctx, 0, sizeof(rknn_app_context_t));
+ 
+     // Tokenizer
+-    Tokenizer* tokenizer;
++    Tokenizer* tokenizer = NULL;
+     VocabInfo vocab_info;
+ 
+     // Embedding
+     struct embedding_info embedding_info;
+     struct stat           emb_st;
+     memset(&embedding_info, 0x00, sizeof(embedding_info));
++    embedding_info.fd = -1;
+ 
+     // LLM Param
+     int n_params = 1;
+     rknn3_llm_param params;
+     memset(&params, 0, sizeof(rknn3_llm_param));
+-
+-    // Input Audio
+-    audio_buffer_t src_audio;
+-    memset(&src_audio, 0, sizeof(audio_buffer_t));
+-
+-    // Audio Embed
+-    size_t n_audio_tokens = 1;
+-    size_t n_embed_audio = 1;
+-    float16* audio_embeds = NULL;
+ 
+     // LLM Multi Model Tensor
+     int n_inputs = 1;
+@@ -288,49 +282,55 @@
+         goto out;
+     }
+ 
+-    // Read Audio
+-    ret = read_audio(audio_path, &src_audio);
+-    if (ret != 0) {
+-        printf("read audio fail! ret=%d audio_path=%s\n", ret, audio_path);
+-        goto out;
+-    }
+-
+-    if (src_audio.sample_rate > 0) {
+-        int max_audio_frames = src_audio.sample_rate * OFFLINE_MAX_AUDIO_SECONDS;
+-        if (src_audio.num_frames > max_audio_frames) {
+-            printf("audio is longer than %d seconds, truncate from %.2f s to %.2f s\n",
+-                   OFFLINE_MAX_AUDIO_SECONDS,
+-                   (float)src_audio.num_frames / src_audio.sample_rate,
+-                   (float)max_audio_frames / src_audio.sample_rate);
+-            src_audio.num_frames = max_audio_frames;
++    {
++        // RKNN3's offline inference uses keep_history=0 for each clip.
++        auto recognize = [&](const char *audio_path) {
++            audio_buffer_t audio = {};
++            const int read_status = read_audio(audio_path, &audio);
++            if (read_status != 0 || audio.num_frames <= 0 || audio.sample_rate <= 0) {
++                free(audio.data);
++                return -1;
++            }
++            const int max_frames = audio.sample_rate * OFFLINE_MAX_AUDIO_SECONDS;
++            if (audio.num_frames > max_frames) {
++                printf("audio is longer than %d seconds, truncating\n", OFFLINE_MAX_AUDIO_SECONDS);
++                audio.num_frames = max_frames;
++            }
++
++            const size_t audio_tokens = get_n_audio(&rknn_app_ctx.audio, audio.num_frames);
++            std::vector<float16> audio_embeds(audio_tokens * rknn_app_ctx.audio.embeds_shape[1]);
++            first_decode = true;
++            language_flag = true;
++            first_token = 0;
++            inference_start_time = getCurrentTimeUs();
++            memset(&perf, 0, sizeof(perf));
++            const int inference_status = inference_qwen3_asr_model(
++                &rknn_app_ctx, &audio, audio_embeds.data(), audio_tokens, n_inputs, &perf);
++            if (inference_status == 0 && first_token != 0) {
++                audio_duration_sec = static_cast<float>(audio.num_frames) / audio.sample_rate;
++                printf_perf(&perf, audio_duration_sec, inference_start_time);
++            }
++            free(audio.data);
++            return inference_status;
++        };
++
++        if (worker) {
++            puts("WHISPLAY_SPEECH_READY");
++            fflush(stdout);
++            std::string audio_path;
++            while (std::getline(std::cin, audio_path)) {
++                const int status = recognize(audio_path.c_str());
++                printf("\nWHISPLAY_SPEECH_DONE %d\n", status);
++                fflush(stdout);
++            }
++            ret = 0;
++        } else {
++            ret = recognize(argv[9]);
+         }
+     }
+ 
+-    // Audio Embed
+-    n_audio_tokens = get_n_audio(&(rknn_app_ctx.audio), src_audio.num_frames);
+-    n_embed_audio = n_audio_tokens * rknn_app_ctx.audio.embeds_shape[1];
+-    audio_embeds = (float16*)malloc((n_embed_audio) * sizeof(float16));
+-
+-    first_decode = true;
+-    language_flag = true;
+-    inference_start_time = getCurrentTimeUs();
+-    ret = inference_qwen3_asr_model(&rknn_app_ctx, &src_audio, audio_embeds, n_audio_tokens, n_inputs, &perf);
+-    if (ret != 0)
+-    {
+-        printf("inference qwen3_asr model fail! ret=%d\n", ret);
+-        goto out;
+-    }
+-
+-    audio_duration_sec = (src_audio.sample_rate > 0) ? 
+-        ((float)src_audio.num_frames / src_audio.sample_rate) : 0.0f;
+-    printf_perf(&perf, audio_duration_sec, inference_start_time);
+-
+ out:
+-    ret = release_qwen3_asr_model(&rknn_app_ctx);
+-    if (ret != 0)
+-    {
+-        printf("release qwen3_asr model fail! ret=%d\n", ret);
+-    }
++    release_qwen3_asr_model(&rknn_app_ctx);
+ 
+     if (embedding_info.fd != -1) {
+         if (embedding_info.embedding_data != MAP_FAILED && embedding_info.embedding_data != NULL) {
+@@ -347,16 +347,5 @@
+         tokenizer = NULL;
+     }
+ 
+-    if (audio_embeds != NULL)
+-    {
+-        free(audio_embeds);
+-    }
+-
+-    if (src_audio.data != NULL)
+-    {
+-        free(src_audio.data);
+-        src_audio.data = NULL;
+-    }
+-
+     return ret;
+ }
+--- a/examples/vits/cpp/main.cc
++++ b/examples/vits/cpp/main.cc
+@@ -1,6 +1,7 @@
+ #include <stdio.h>
+ #include <stdlib.h>
+ #include <string.h>
++#include <iostream>
+ 
+ #include "vits.h"
+ #include "text_processor.h"
+@@ -46,6 +47,7 @@
+     uint32_t core_mask = 0x1;
+     int speaker_id = DEFAULT_SPEAKER_ID;
+     bool user_specified_output = false;
++    bool worker = false;
+ 
+     // Parse command line arguments
+     for (int i = 1; i < argc; i++) {
+@@ -66,6 +68,8 @@
+             speaker_id = atoi(argv[++i]);
+         } else if (strcmp(argv[i], "--core_mask") == 0 && i + 1 < argc) {
+             core_mask = strtoul(argv[++i], NULL, 16);
++        } else if (strcmp(argv[i], "--whisplay-worker") == 0) {
++            worker = true;
+         } else if (strcmp(argv[i], "--help") == 0) {
+             print_usage(argv[0]);
+             return 0;
+@@ -167,34 +171,31 @@
+     }
+     printf("\n");
+ 
+-    // Run inference
+-    printf("Running inference...\n");
+-    std::vector<float> audio_output;
+-    ret = inference_vits(&vits_ctx, &processor, text, audio_output);
+-    if (ret != 0) {
+-        fprintf(stderr, "Inference failed\n");
+-        release_vits_model(&vits_ctx);
+-        return -1;
+-    }
+-
+-    // Save audio
+-    if (!audio_output.empty()) {
+-        printf("\nSaving audio...\n");
+-        ret = save_wav(output_path, audio_output, vits_ctx.sampling_rate);
+-        if (ret != 0) {
+-            fprintf(stderr, "Failed to save audio\n");
+-        }
++    auto synthesize = [&](const char *phrase, const char *wav_path) {
++        std::vector<float> audio_output;
++        const int status = inference_vits(&vits_ctx, &processor, phrase, audio_output);
++        if (status != 0 || audio_output.size() <= 256) {
++            fprintf(stderr, "VITS produced no speech\n");
++            return -1;
++        }
++        return save_wav(wav_path, audio_output, vits_ctx.sampling_rate);
++    };
++
++    if (worker) {
++        puts("WHISPLAY_SPEECH_READY");
++        fflush(stdout);
++        std::string request;
++        while (std::getline(std::cin, request)) {
++            const auto separator = request.find('\t');
++            const int status = separator == std::string::npos ? -1 : synthesize(
++                request.c_str() + separator + 1, request.substr(0, separator).c_str());
++            printf("\nWHISPLAY_SPEECH_DONE %d\n", status);
++            fflush(stdout);
++        }
++        ret = 0;
+     } else {
+-        printf("\nWarning: No audio output generated\n");
+-    }
+-
+-    // Release models
+-    printf("\nReleasing models...\n");
++        ret = synthesize(text, output_path);
++    }
+     release_vits_model(&vits_ctx);
+-
+-    printf("\n========================================\n");
+-    printf("Inference completed successfully!\n");
+-    printf("========================================\n");
+-
+-    return 0;
++    return ret;
+ }
