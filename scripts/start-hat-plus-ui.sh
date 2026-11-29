@@ -84,5 +84,7 @@ else
     CHROMIUM_ARGS+=(--ozone-platform=wayland)
   fi
 
-  exec "$BROWSER_BIN" "${CHROMIUM_ARGS[@]}" "$HAT_PLUS_URL"
+  script_dir=$(dirname "${BASH_SOURCE[0]}")
+  exec bash "$script_dir/with-node.sh" node "$script_dir/launch-hat-plus-chromium.js" \
+    "$BROWSER_BIN" "$HAT_PLUS_URL" "${CHROMIUM_ARGS[@]}"
 fi
