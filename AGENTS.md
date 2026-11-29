@@ -145,10 +145,18 @@ GitHub Actions builds separate Whisplay HAT and HAT+ images in a matrix using
 the same pi-gen stage and the `WHISPLAY_IMAGE_MODEL` build setting. The HAT
 image uses the classic Whisplay driver, U-Boot splash, hardware daemon, and
 app registration service. The HAT+ image builds the display and audio modules
-from the `whisplay-plus` repository for every packaged kernel ABI. It uses
-the Raspberry Pi firmware and a desktop launcher. Each image configures its
-own device-tree overlay and `WHISPLAY_HAT_MODEL` before flashing. The release
-job publishes both image assets together after both builds pass inspection.
+from the `whisplay-plus` repository for every packaged kernel ABI and starts
+the chatbot from a desktop launcher. It also installs the PiSugar battery module
+for each packaged kernel ABI, using the matching prebuilt release asset or
+building against the image's kernel headers when the asset is unavailable.
+The driver loads when the I²C adapter appears. The HAT+ image places the
+battery widget first in the desktop panel's default left widget list.
+Both images pin Whisplay U-Boot v0.6.0.
+For HAT+, pi-gen installs the matching Plymouth theme and rebuilds both
+firmware initramfs files with the panel and DSI drivers. Each image configures
+its own device-tree overlay and `WHISPLAY_HAT_MODEL` before flashing. The
+release job publishes both image assets together after both builds pass
+inspection.
 
 ### Run Commands
 ```bash
@@ -260,6 +268,18 @@ module.exports = {
 
 ## Hardware Abstraction Layer
 
+### EAI182X-M2 Inference
+
+Select `eai182x` independently for LLM, vision, ASR, or TTS. Chat and vision
+use RKLLM3 Server's local Chat Completions endpoint. The default model alias
+is `Qwen3.5-2B`. Set `EAI182X_LLM_MODEL=Qwen3.5-4B` when serving that variant.
+With the same model alias selected for both, the next chat turn carries the
+captured photo and retains
+the latest attachment in history. ASR and TTS invoke the RKNN3 Model Zoo
+Qwen3-ASR and VITS demos locally. The ASR provider transcribes finished recordings and
+normalizes input to mono 16 kHz PCM WAV. The TTS provider returns WAV to the
+existing audio playback path. See [EAI182X-M2 setup](docs/eai182x-m2.md).
+
 ### WhisplayBoard Class (`python/whisplay.py`)
 Cross-platform hardware abstraction supporting Raspberry Pi and Radxa boards:
 
@@ -290,6 +310,12 @@ whisplay.on_button_release(callback)
   while camera mode is active. Hat Plus does not use the double-click camera shortcut.
 - The Hat Plus browser UI exposes a camera entry button when `ENABLE_CAMERA=true`,
   plus shutter, back, and tap-to-focus controls in the camera preview.
+- The Hat Plus kiosk checks Chromium's first navigation over a private DevTools
+  pipe. It retries the local UI URL if Chromium starts on a blank or error page.
+- Hat Plus Settings offers clockwise app UI rotation at 0°, 90°, 180°, or 270°.
+  The kiosk browser persists the angle in local storage and reapplies it on
+  launch. CSS rotates the app surface and its settings overlay, and camera
+  focus taps are mapped back to the preview's coordinates.
 - `python/camera.py` accepts normalized `focus` coordinates and uses Picamera2 autofocus
   windows when the connected camera exposes autofocus controls.
 - With `ENABLE_CAMERA=true`, set `USB_CAMERA_DEVICE` to a V4L2 capture
@@ -371,6 +397,20 @@ for browser audio and streaming fallback. Model and Python paths are configurabl
 For automatic listening, the stream can also request a graceful recorder stop
 after decoded speech and the configured trailing pause, even if the SoX
 amplitude threshold is held open by steady noise.
+
+### EAI182X-M2 speech
+
+`TTS_SERVER=eai182x` defaults to English VITS LJSpeech. The provider runs the
+RKNN3 VITS CLI with its two model and weight pairs and returns its WAV for
+playback. The VITS binary and model directory can be set in `.env`.
+Existing Qwen3-TTS settings keep selecting the Qwen3 demo unless
+`EAI182X_TTS_ENGINE=vits` is set explicitly.
+
+ASR and VITS can keep their models resident with `EAI182X_ASR_RESIDENT=true`
+and `EAI182X_TTS_RESIDENT=true` and binaries built with the SDK patch in
+`scripts/eai182x-speech-workers.patch`. Whisplay starts the workers in order,
+serializes their requests, and starts a fresh worker on the next request after
+a failure that terminates the process.
 
 ## Testing Strategy
 
@@ -458,6 +498,14 @@ bash upgrade-env.sh
 3. Add to `src/cloud-api/server.ts` dispatcher
 4. Add type definitions to `src/type/index.ts`
 5. Document in `.env.template`
+
+### Chatbot-managed local speech services
+
+Faster Whisper and Piper HTTP can use dedicated Python environments through
+`FASTER_WHISPER_PYTHON_PATH` and `PIPER_HTTP_PYTHON_PATH`. For an Offline Plus
+image with Chatbot-managed speech, bind both services to loopback, select their
+models in `.env`, and leave the old ASR and TTS systemd units disabled. The desktop
+launcher can wait for the standalone Ollama service before starting Chatbot.
 
 ### Adding a New Tool for LLM
 1. Define tool schema in `src/config/llm-tools.ts`

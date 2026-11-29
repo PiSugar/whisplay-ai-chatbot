@@ -1,4 +1,5 @@
 import dotenv from "dotenv";
+import type { OpenAI } from "openai";
 import * as fs from "fs";
 import * as path from "path";
 import { isEmpty } from "lodash";
@@ -8,9 +9,9 @@ import {
   systemPrompt,
   updateLastMessageTime,
 } from "../../config/llm-config";
-import { FunctionCall, Message, ToolReturnTag } from "../../type";
+import { FunctionCall, Message } from "../../type";
 import { combineFunction, formatToolResultsForLog } from "../../utils";
-import { openai } from "./openai"; // Assuming openai is exported from openai.ts
+import { openai } from "./openai";
 import { llmFuncMap, llmTools } from "../../config/llm-tools";
 import {
   SummaryTextWithLLMFunction,
@@ -28,7 +29,6 @@ dotenv.config();
 const openaiLLMModel = process.env.OPENAI_LLM_MODEL || "gpt-4o"; // Default model
 const openaiEnableTools =
   (process.env.OPENAI_ENABLE_TOOLS || "true").toLowerCase() === "true";
-const shouldIncludeTools = openaiEnableTools;
 const useCapturedImageInChat =
   (process.env.USE_CAPTURED_IMAGE_IN_CHAT || "false").toLowerCase() === "true";
 const openaiUseStream =
@@ -104,28 +104,10 @@ const buildImageDataUrl = (imagePath: string): string => {
   return `data:${mimeType};base64,${base64}`;
 };
 
-const chatHistoryFileName = `openai_chat_history_${moment().format(
-  "YYYY-MM-DD_HH-mm-ss",
-)}.json`;
-
-const messages: Message[] = [
-  {
-    role: "system",
-    content: systemPrompt,
-  },
-];
-
-const resetChatHistory = (): void => {
-  messages.length = 0;
-  messages.push({
-    role: "system",
-    content: systemPrompt,
-  });
-};
-
 const buildResponsesInput = (
   sourceMessages: Message[],
   capturedImagePath: string,
+  openaiUseImagePath: boolean,
   lastUserMessageIndex: number | undefined,
 ): any[] => {
   const input: any[] = [];
@@ -199,319 +181,370 @@ const describeOpenaiError = (error: any): string => {
   return details.join("; ");
 };
 
-const chatWithLLMStream = async (
-  inputMessages: Message[] = [],
-  partialCallback: (partial: string) => void,
-  endCallback: () => void,
-  partialThinkingCallback?: (partialThinking: string) => void,
-  invokeFunctionCallback?: (functionName: string, result?: string) => void,
-  previousResponseId?: string,
-): Promise<void> => {
-  if (!openai) {
-    throw new Error("OpenAI API key is not set.");
-  }
-  if (shouldResetChatHistory()) {
-    resetChatHistory();
-  }
-  updateLastMessageTime();
-  let endResolve: () => void = () => {};
-  const promise = new Promise<void>((resolve) => {
-    endResolve = resolve;
-  }).finally(() => {
-    fs.writeFileSync(
-      path.join(chatHistoryDir, chatHistoryFileName),
-      JSON.stringify(messages, null, 2),
-    );
-  });
-  messages.push(...inputMessages);
-  // Trim messages to MAX_MESSAGES_LENGTH (keep first system prompt + last N messages)
-  if (openaiMaxMessagesLength > 0 && messages.length > openaiMaxMessagesLength + 1) {
-    const firstSystemMessage = messages[0];
-    const restMessages = messages.slice(1);
-    const trimmed = restMessages.slice(-openaiMaxMessagesLength);
+type ChatProviderOptions = {
+  client: OpenAI | null;
+  model: string;
+  provider: string;
+  apiMode?: "responses" | "chat-completions";
+  includeTools?: boolean;
+  stream?: boolean;
+  attachImages?: boolean;
+  useImagePath?: boolean;
+  rememberImages?: boolean;
+  maxMessages?: number;
+  contextWindow?: number;
+  maxToolCallDepth?: number;
+};
+
+/** Share OpenAI-compatible chat, tools, and history with local providers. */
+export function createOpenaiChatProvider({
+  client,
+  model,
+  provider,
+  apiMode = "chat-completions",
+  includeTools = true,
+  stream = true,
+  attachImages = false,
+  useImagePath = false,
+  rememberImages = false,
+  maxMessages = 0,
+  contextWindow,
+  maxToolCallDepth = Infinity,
+}: ChatProviderOptions) {
+  const chatHistoryFileName = `${provider}_chat_history_${moment().format(
+    "YYYY-MM-DD_HH-mm-ss",
+  )}.json`;
+
+  const messages: Message[] = [{ role: "system", content: systemPrompt }];
+  let photo: { message: Message; path: string } | undefined;
+
+  const resetChatHistory = (): void => {
+    photo = undefined;
     messages.length = 0;
-    messages.push(firstSystemMessage, ...trimmed);
-  }
-  await compactMessagesForContextWindow({
-    provider: "openai",
-    model: openaiLLMModel,
-    messages,
-    tools: shouldIncludeTools ? openaiTools : undefined,
-    invokeFunctionCallback,
-  });
-  const lastUserMessage = [...inputMessages]
-    .reverse()
-    .find((msg) => msg.role === "user");
-  const capturedImagePath =
-    useCapturedImageInChat && lastUserMessage && hasPendingCapturedImgForChat()
-      ? consumePendingCapturedImgForChat()
-      : "";
-  const multimodalLastUserContent = capturedImagePath
-    ? [
-        {
-          type: "text",
-          text: lastUserMessage?.content || "",
-        },
-        {
-          type: "image_url",
-          image_url: {
-            url: openaiUseImagePath ? capturedImagePath : buildImageDataUrl(capturedImagePath),
-          },
-        },
-      ]
-    : [
-        {
-          type: "text",
-          text: lastUserMessage?.content || "",
-        },
-      ];
+    messages.push({
+      role: "system",
+      content: systemPrompt,
+    });
+  };
 
-  const lastUserMessageIndex = messages
-    .map((msg, index) => ({ msg, index }))
-    .filter(({ msg }) => msg.role === "user")
-    .map(({ index }) => index)
-    .pop();
-
-  const requestMessages = messages.map((msg, index) => {
-    if (
-      capturedImagePath &&
-      msg.role === "user" &&
-      lastUserMessageIndex !== undefined &&
-      index === lastUserMessageIndex
-    ) {
-      return {
-        role: "user",
-        content: multimodalLastUserContent,
-      };
+  const chatWithLLMStream = async (
+    inputMessages: Message[] = [],
+    partialCallback: (partial: string) => void,
+    endCallback: () => void,
+    partialThinkingCallback?: (partialThinking: string) => void,
+    invokeFunctionCallback?: (functionName: string, result?: string) => void,
+    previousResponseId?: string,
+    toolCallDepth = 0,
+  ): Promise<void> => {
+    if (!client) {
+      throw new Error("OpenAI API key is not set.");
     }
-    return {
-      role: msg.role,
-      content: msg.content,
-      ...(msg.tool_call_id ? { tool_call_id: msg.tool_call_id } : {}),
-      ...(msg.tool_calls ? { tool_calls: msg.tool_calls } : {}),
-    };
-  });
-  let answer = "";
-  let functionCalls: FunctionCall[] = [];
-  let responseApiResponseId: string | undefined;
-  try {
-    if (openaiApiMode === "responses") {
-      const responseInput = buildResponsesInput(
-        previousResponseId ? inputMessages : messages,
-        capturedImagePath,
-        previousResponseId ? undefined : lastUserMessageIndex,
+    if (shouldResetChatHistory()) {
+      resetChatHistory();
+    }
+    updateLastMessageTime();
+    let endResolve: () => void = () => {};
+    const promise = new Promise<void>((resolve) => {
+      endResolve = resolve;
+    }).finally(() => {
+      fs.writeFileSync(
+        path.join(chatHistoryDir, chatHistoryFileName),
+        JSON.stringify(messages, null, 2),
       );
-      if (openaiUseStream) {
-        const responseStream = await openai.responses.create({
-          model: openaiLLMModel,
-          input: responseInput,
-          previous_response_id: previousResponseId,
+    });
+    messages.push(...inputMessages);
+    // Trim messages to MAX_MESSAGES_LENGTH (keep first system prompt + last N messages)
+    if (maxMessages > 0 && messages.length > maxMessages + 1) {
+      const firstSystemMessage = messages[0];
+      const restMessages = messages.slice(1);
+      const trimmed = restMessages.slice(-maxMessages);
+      messages.length = 0;
+      messages.push(firstSystemMessage, ...trimmed);
+    }
+    await compactMessagesForContextWindow({
+      provider,
+      contextWindowResolver: contextWindow ? async () => contextWindow : undefined,
+      model,
+      messages,
+      tools: includeTools ? openaiTools : undefined,
+      invokeFunctionCallback,
+    });
+    const lastUserMessage = [...inputMessages]
+      .reverse()
+      .find((msg) => msg.role === "user");
+    const capturedImagePath =
+      attachImages && lastUserMessage && hasPendingCapturedImgForChat()
+        ? consumePendingCapturedImgForChat()
+        : "";
+    const lastUserMessageIndex = messages.map((message) => message.role).lastIndexOf("user");
+    if (rememberImages && capturedImagePath && lastUserMessageIndex >= 0) {
+      photo = { message: messages[lastUserMessageIndex], path: capturedImagePath };
+    }
+    const imageMessage = rememberImages ? photo?.message : messages[lastUserMessageIndex];
+    const imagePath = rememberImages
+      ? (photo && fs.existsSync(photo.path) ? photo.path : "")
+      : capturedImagePath;
+
+    const requestMessages = messages.map((msg) => {
+      return {
+        role: msg.role,
+        content: imagePath && msg === imageMessage
+          ? [
+              { type: "text", text: rememberImages ? msg.content : lastUserMessage?.content || "" },
+              {
+                type: "image_url",
+                image_url: { url: useImagePath ? imagePath : buildImageDataUrl(imagePath) },
+              },
+            ]
+          : msg.content,
+        ...(msg.tool_call_id ? { tool_call_id: msg.tool_call_id } : {}),
+        ...(msg.tool_calls ? { tool_calls: msg.tool_calls } : {}),
+      };
+    });
+    let answer = "";
+    let functionCalls: FunctionCall[] = [];
+    let responseApiResponseId: string | undefined;
+    try {
+      if (apiMode === "responses") {
+        const responseInput = buildResponsesInput(
+          previousResponseId ? inputMessages : messages,
+          capturedImagePath,
+          useImagePath,
+          previousResponseId ? undefined : lastUserMessageIndex,
+        );
+        if (stream) {
+          const responseStream = await client.responses.create({
+            model,
+            input: responseInput,
+            previous_response_id: previousResponseId,
+            stream: true,
+            tools: includeTools ? openaiResponseTools : undefined,
+          });
+          for await (const event of responseStream) {
+            if (event.type === "response.created") {
+              responseApiResponseId = event.response.id;
+            } else if (event.type === "response.output_text.delta") {
+              partialCallback(event.delta);
+              answer += event.delta;
+            } else if (event.type === "response.reasoning_text.delta") {
+              partialThinkingCallback?.(event.delta);
+            } else if (
+              event.type === "response.output_item.done" &&
+              event.item.type === "function_call"
+            ) {
+              functionCalls.push(
+                responseFunctionCall(event.item, functionCalls.length),
+              );
+            } else if (event.type === "response.completed") {
+              responseApiResponseId = event.response.id;
+            } else if (event.type === "error") {
+              throw new Error(event.message);
+            } else if (event.type === "response.failed") {
+              throw new Error(
+                event.response.error?.message || "OpenAI response failed.",
+              );
+            }
+          }
+        } else {
+          const response = await client.responses.create({
+            model,
+            input: responseInput,
+            previous_response_id: previousResponseId,
+            stream: false,
+            tools: includeTools ? openaiResponseTools : undefined,
+          });
+          responseApiResponseId = response.id;
+          answer = response.output_text || "";
+          if (answer) partialCallback(answer);
+          functionCalls = response.output
+            .filter((item) => item.type === "function_call")
+            .map((item, index) => responseFunctionCall(item, index));
+        }
+      } else if (stream) {
+        const chatCompletion = await client.chat.completions.create({
+          model,
+          messages: requestMessages as any,
           stream: true,
-          tools: shouldIncludeTools ? openaiResponseTools : undefined,
+          tools: includeTools ? openaiTools : undefined,
         });
-        for await (const event of responseStream) {
-          if (event.type === "response.created") {
-            responseApiResponseId = event.response.id;
-          } else if (event.type === "response.output_text.delta") {
-            partialCallback(event.delta);
-            answer += event.delta;
-          } else if (event.type === "response.reasoning_text.delta") {
-            partialThinkingCallback?.(event.delta);
-          } else if (
-            event.type === "response.output_item.done" &&
-            event.item.type === "function_call"
+        const functionCallsPackages: any[] = [];
+        for await (const chunk of chatCompletion) {
+          const delta = chunk.choices[0]?.delta;
+          if (delta?.content) {
+            partialCallback(delta.content);
+            answer += delta.content;
+          }
+          if (
+            provider === "eai182x" &&
+            delta && "reasoning_content" in delta &&
+            typeof delta.reasoning_content === "string"
           ) {
-            functionCalls.push(
-              responseFunctionCall(event.item, functionCalls.length),
-            );
-          } else if (event.type === "response.completed") {
-            responseApiResponseId = event.response.id;
-          } else if (event.type === "error") {
-            throw new Error(event.message);
-          } else if (event.type === "response.failed") {
-            throw new Error(
-              event.response.error?.message || "OpenAI response failed.",
-            );
+            partialThinkingCallback?.(delta.reasoning_content);
+          }
+          if (delta?.tool_calls) {
+            functionCallsPackages.push(...delta.tool_calls);
           }
         }
+        functionCalls = combineFunction(functionCallsPackages);
       } else {
-        const response = await openai.responses.create({
-          model: openaiLLMModel,
-          input: responseInput,
-          previous_response_id: previousResponseId,
+        const chatCompletion = await client.chat.completions.create({
+          model,
+          messages: requestMessages as any,
           stream: false,
-          tools: shouldIncludeTools ? openaiResponseTools : undefined,
+          tools: includeTools ? openaiTools : undefined,
         });
-        responseApiResponseId = response.id;
-        answer = response.output_text || "";
-        if (answer) partialCallback(answer);
-        functionCalls = response.output
-          .filter((item) => item.type === "function_call")
-          .map((item, index) => responseFunctionCall(item, index));
-      }
-    } else if (openaiUseStream) {
-      const chatCompletion = await openai.chat.completions.create({
-        model: openaiLLMModel,
-        messages: requestMessages as any,
-        stream: true,
-        tools: shouldIncludeTools ? openaiTools : undefined,
-      });
-      const functionCallsPackages: any[] = [];
-      for await (const chunk of chatCompletion) {
-        const delta = chunk.choices[0]?.delta;
-        if (delta?.content) {
-          partialCallback(delta.content);
-          answer += delta.content;
-        }
-        if (delta?.tool_calls) {
-          functionCallsPackages.push(...delta.tool_calls);
+        if (chatCompletion.choices.length > 0) {
+          const msg = chatCompletion.choices[0].message;
+          answer = msg?.content || "";
+          if (answer) partialCallback(answer);
+          functionCalls = combineFunction((msg?.tool_calls as any) || []);
         }
       }
-      functionCalls = combineFunction(functionCallsPackages);
-    } else {
-      const chatCompletion = await openai.chat.completions.create({
-        model: openaiLLMModel,
-        messages: requestMessages as any,
-        stream: false,
-        tools: shouldIncludeTools ? openaiTools : undefined,
-      });
-      if (chatCompletion.choices.length > 0) {
-        const msg = chatCompletion.choices[0].message;
-        answer = msg?.content || "";
-        if (answer) partialCallback(answer);
-        functionCalls = combineFunction((msg?.tool_calls as any) || []);
-      }
+    } catch (error: any) {
+      const description = describeOpenaiError(error);
+      console.error(
+        `[${provider}] request failed model=${model} api_mode=${apiMode}: ${description}`,
+      );
+      throw error;
     }
-  } catch (error: any) {
-    const description = describeOpenaiError(error);
-    console.error(
-      `[OpenAI] request failed model=${openaiLLMModel} api_mode=${openaiApiMode}: ${description}`,
-    );
-    throw error;
-  }
-  messages.push({
-    role: "assistant",
-    content: answer,
-    tool_calls: isEmpty(functionCalls) ? undefined : functionCalls,
-  });
-  if (!isEmpty(functionCalls)) {
-    const results = await Promise.all(
-      functionCalls.map(async (call: FunctionCall) => {
-        const {
-          function: { arguments: argString, name },
-          id,
-        } = call;
-        let args: Record<string, any> = {};
-        try {
-          args = JSON.parse(argString || "{}");
-        } catch {
-          console.error(
-            `Error parsing arguments for function ${name}:`,
-            argString,
-          );
-        }
-        const func = llmFuncMap[name! as string];
-        invokeFunctionCallback?.(name! as string);
-        if (func) {
-          return [
+    const invokeTools = !isEmpty(functionCalls) && toolCallDepth < maxToolCallDepth;
+    messages.push({
+      role: "assistant",
+      content: answer,
+      tool_calls: invokeTools ? functionCalls : undefined,
+    });
+    if (invokeTools) {
+      const results = await Promise.all(
+        functionCalls.map(async (call: FunctionCall) => {
+          const {
+            function: { arguments: argString, name },
             id,
-            await func(args)
-              .then((res) => {
-                invokeFunctionCallback?.(name! as string, res);
-                return res;
-              })
-              .catch((err) => {
-                console.error(`Error executing function ${name}:`, err);
-                return `Error executing function ${name}: ${err.message}`;
-              }),
-          ];
-        } else {
-          console.error(`Function ${name} not found`);
-          return [id, `Function ${name} not found`];
-        }
-      }),
-    );
+          } = call;
+          let args: Record<string, any> = {};
+          try {
+            args = JSON.parse(argString || "{}");
+          } catch {
+            console.error(
+              `Error parsing arguments for function ${name}:`,
+              argString,
+            );
+          }
+          const func = llmFuncMap[name! as string];
+          invokeFunctionCallback?.(name! as string);
+          if (func) {
+            return [
+              id,
+              await func(args)
+                .then((res) => {
+                  invokeFunctionCallback?.(name! as string, res);
+                  return res;
+                })
+                .catch((err) => {
+                  console.error(`Error executing function ${name}:`, err);
+                  return `Error executing function ${name}: ${err.message}`;
+                }),
+            ];
+          } else {
+            console.error(`Function ${name} not found`);
+            return [id, `Function ${name} not found`];
+          }
+        }),
+      );
 
-    console.log("call results: ", formatToolResultsForLog(results, functionCalls));
-    const newMessages: Message[] = results.map(([id, result]: any) => ({
-      role: "tool",
-      content: result as string,
-      tool_call_id: id as string,
-    }));
+      console.log("call results: ", formatToolResultsForLog(results, functionCalls));
+      const newMessages: Message[] = results.map(([id, result]: any) => ({
+        role: "tool",
+        content: result as string,
+        tool_call_id: id as string,
+      }));
 
-    await chatWithLLMStream(
-      newMessages,
-      partialCallback,
-      () => {
-        endResolve();
-        endCallback();
-      },
-      partialThinkingCallback,
-      invokeFunctionCallback,
-      responseApiResponseId,
-    );
-    return;
-  } else {
-    endResolve();
-    endCallback();
-  }
-  return promise;
-};
+      await chatWithLLMStream(
+        newMessages,
+        partialCallback,
+        () => {
+          endResolve();
+          endCallback();
+        },
+        partialThinkingCallback,
+        invokeFunctionCallback,
+        responseApiResponseId,
+        toolCallDepth + 1,
+      );
+      return;
+    } else {
+      endResolve();
+      endCallback();
+    }
+    return promise;
+  };
 
-const summaryTextWithLLM: SummaryTextWithLLMFunction = async (
-  text: string,
-  promptPrefix: string,
-): Promise<string> => {
-  if (!openai) {
-    console.error("OpenAI API key is not set. Using original text.");
-    return text;
-  }
-  if (openaiApiMode === "responses") {
-    const response = await openai.responses
-      .create({
-        model: openaiLLMModel,
-        instructions: promptPrefix,
-        input: text,
-        stream: false,
-      })
-      .catch((error) => {
-        console.log("Error during OpenAI summary request:", describeOpenaiError(error));
-        return null;
-      });
-    if (!response) return text;
-    const summary = response.output_text || "";
-    console.log("OpenAI summary:", summary);
-    return summary || text;
-  }
+  const summaryTextWithLLM: SummaryTextWithLLMFunction = async (
+    text: string,
+    promptPrefix: string,
+  ): Promise<string> => {
+    if (!client) {
+      console.error("OpenAI API key is not set. Using original text.");
+      return text;
+    }
+    if (apiMode === "responses") {
+      const response = await client.responses
+        .create({
+          model,
+          instructions: promptPrefix,
+          input: text,
+          stream: false,
+        })
+        .catch((error) => {
+          console.log("Error during OpenAI summary request:", describeOpenaiError(error));
+          return null;
+        });
+      if (!response) return text;
+      const summary = response.output_text || "";
+      console.log("OpenAI summary:", summary);
+      return summary || text;
+    }
 
-  const chatCompletion = await openai.chat.completions.create({
-    model: openaiLLMModel,
-    messages: [
-      {
-        role: "system",
-        content: promptPrefix,
-      },
-      {
-        role: "user",
-        content: text,
-      },
-    ],
-    stream: false,
-  }).catch((error) => {
-    console.log("Error during OpenAI summary request:", describeOpenaiError(error));
-    return null;
-  });
-  if (!chatCompletion) {
-    return text;
-  }
-  if (chatCompletion.choices && chatCompletion.choices.length > 0) {
-    const summary = chatCompletion.choices[0].message?.content || "";
-    console.log("OpenAI summary:", summary);
-    return summary;
-  } else {
-    console.log("No summary returned from OpenAI. Using original text.");
-    return text;
-  }
-};
+    const chatCompletion = await client.chat.completions.create({
+      model,
+      messages: [
+        {
+          role: "system",
+          content: promptPrefix,
+        },
+        {
+          role: "user",
+          content: text,
+        },
+      ],
+      stream: false,
+    }).catch((error) => {
+      console.log("Error during OpenAI summary request:", describeOpenaiError(error));
+      return null;
+    });
+    if (!chatCompletion) {
+      return text;
+    }
+    if (chatCompletion.choices && chatCompletion.choices.length > 0) {
+      const summary = chatCompletion.choices[0].message?.content || "";
+      console.log("OpenAI summary:", summary);
+      return summary;
+    } else {
+      console.log("No summary returned from OpenAI. Using original text.");
+      return text;
+    }
+  };
 
-export default { chatWithLLMStream, resetChatHistory, summaryTextWithLLM };
+  return { chatWithLLMStream, resetChatHistory, summaryTextWithLLM };
+}
+
+export default createOpenaiChatProvider({
+  client: openai,
+  model: openaiLLMModel,
+  provider: "openai",
+  apiMode: openaiApiMode,
+  includeTools: openaiEnableTools,
+  stream: openaiUseStream,
+  attachImages: useCapturedImageInChat,
+  useImagePath: openaiUseImagePath,
+  maxMessages: openaiMaxMessagesLength,
+});

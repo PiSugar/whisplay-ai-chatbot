@@ -46,6 +46,8 @@ const envTemplatePath = path.resolve(__dirname, "..", ".env.template");
 const envPath = path.resolve(__dirname, "..", ".env");
 const envBackupDir = path.resolve(__dirname, "..", ".env.backups");
 const defaultSectionTitle = "Core";
+const eai182xFolderTitle = "EAI182X-M2";
+const eai182xSectionPrefix = `${eai182xFolderTitle} / `;
 
 const rl = createInterface({ input, output });
 
@@ -112,7 +114,7 @@ const topLevelGroups: TopLevelGroup[] = [
         "Raspberry Pi AI Hat+ 2 (Hailo-10H)",
         "LLM8850",
         "Picovoice (Leopard ASR + Orca TTS)",
-      ].includes(section.title),
+      ].includes(section.title) || section.title.startsWith(eai182xSectionPrefix),
   },
   {
     key: "ai-features",
@@ -494,17 +496,37 @@ function buildSectionMenuNodes(
   sections: TemplateSection[],
   envMap: EnvMap,
 ): SectionMenuNode[] {
-  if (groupTitle !== "AI Features") {
-    return sections.map((section) => {
-      const configuredCount = section.entries.filter((entry) => isConfigured(entry, envMap)).length;
-      return {
-        title: section.title,
-        hint: `${configuredCount}/${section.entries.length} configured`,
-        kind: "section",
-        section,
-      };
-    });
+  const countConfigured = (section: TemplateSection) =>
+    section.entries.filter((entry) => isConfigured(entry, envMap)).length;
+
+  const sectionNode = (section: TemplateSection): SectionMenuNode => ({
+    title: section.title,
+    hint: `${countConfigured(section)}/${section.entries.length} configured`,
+    kind: "section",
+    section,
+  });
+
+  if (groupTitle === "Local Providers") {
+    const acceleratorSections = sections.filter((section) => section.title.startsWith(eai182xSectionPrefix));
+    const nodes = sections.filter((section) => !acceleratorSections.includes(section)).map(sectionNode);
+    if (acceleratorSections.length > 0) {
+      const configured = acceleratorSections.reduce((sum, section) => sum + countConfigured(section), 0);
+      const total = acceleratorSections.reduce((sum, section) => sum + section.entries.length, 0);
+      const index = sections.indexOf(acceleratorSections[0]);
+      nodes.splice(index, 0, {
+        title: eai182xFolderTitle,
+        hint: `${configured}/${total} configured`,
+        kind: "folder",
+        sections: acceleratorSections.map((section) => ({
+          ...section,
+          title: section.title.slice(eai182xSectionPrefix.length),
+        })),
+      });
+    }
+    return nodes;
   }
+
+  if (groupTitle !== "AI Features") return sections.map(sectionNode);
 
   const isWebSearchProviderSection = (title: string): boolean =>
     title.startsWith("Tavily Search API") ||
@@ -516,19 +538,11 @@ function buildSectionMenuNodes(
   const providerSections = sections.filter((section) => isWebSearchProviderSection(section.title));
   const normalSections = sections.filter((section) => !isWebSearchProviderSection(section.title));
 
-  const nodes: SectionMenuNode[] = normalSections.map((section) => {
-    const configuredCount = section.entries.filter((entry) => isConfigured(entry, envMap)).length;
-    return {
-      title: section.title,
-      hint: `${configuredCount}/${section.entries.length} configured`,
-      kind: "section",
-      section,
-    };
-  });
+  const nodes = normalSections.map(sectionNode);
 
   if (providerSections.length > 0) {
     const configuredCount = providerSections.reduce(
-      (sum, section) => sum + section.entries.filter((entry) => isConfigured(entry, envMap)).length,
+      (sum, section) => sum + countConfigured(section),
       0,
     );
     const totalCount = providerSections.reduce((sum, section) => sum + section.entries.length, 0);

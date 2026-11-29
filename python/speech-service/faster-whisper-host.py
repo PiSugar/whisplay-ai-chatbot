@@ -109,6 +109,7 @@ def shutdown(sig, frame):
 if __name__ == "__main__":
   parser = argparse.ArgumentParser(description='Faster Whisper API Server')
   parser.add_argument('--port', type=int, default=8803, help='Port to run the server on')
+  parser.add_argument('--host', default='0.0.0.0', help='Address to bind the server to')
   args = parser.parse_args()
   
   signal.signal(signal.SIGTERM, shutdown)
@@ -117,7 +118,7 @@ if __name__ == "__main__":
   print(f"[STARTING] Starting Faster Whisper server on port {args.port}...")
   
   app.run(
-    host="0.0.0.0",
+    host=args.host,
     port=args.port,
     threaded=False  # Very important on Pi
   )
