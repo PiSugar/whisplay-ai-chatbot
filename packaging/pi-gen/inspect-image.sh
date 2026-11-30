@@ -6,6 +6,8 @@ name="$2"
 IMAGE_MODEL="$3"
 PROFILE="$4"
 GITHUB_SHA="$5"
+driver_ref="$6"
+u_boot_version="$7"
 metadata="$deploy/$name.os.json"
 archive="$(jq -er .image_filename "$metadata")"
 case "$archive" in
@@ -58,6 +60,7 @@ check_file /etc/asound.conf
 sudo grep -qxF "WHISPLAY_IMAGE_MODEL=$IMAGE_MODEL" "$root/etc/whisplay-image/basic-release"
 sudo grep -qxF "WHISPLAY_IMAGE_PROFILE=$PROFILE" "$root/etc/whisplay-image/basic-release"
 sudo grep -qxF "WHISPLAY_CHATBOT_REVISION=$GITHUB_SHA" "$root/etc/whisplay-image/basic-release"
+sudo grep -qxF "WHISPLAY_DRIVER_VERSION=$driver_ref" "$root/etc/whisplay-image/driver-release"
 sudo grep -qxF "WHISPLAY_HAT_MODEL=$IMAGE_MODEL" "$root/home/pi/whisplay-ai-chatbot/.env"
 sudo grep -q 'whisplaysound' "$root/etc/asound.conf"
 if [ "$PROFILE" = basic ]; then
@@ -72,7 +75,7 @@ else
   sudo test -z "$(sudo find "$services" "$root/usr/lib/systemd/system" \
     \( -iname '*whisper*.service' -o -iname '*piper*.service' \) -print)"
 fi
-sudo grep -qxF 'WHISPLAY_UBOOT_VERSION=v0.6.0' "$root/etc/whisplay-image/u-boot-release"
+sudo grep -qxF "WHISPLAY_UBOOT_VERSION=$u_boot_version" "$root/etc/whisplay-image/u-boot-release"
 sudo test -s "$boot/u-boot-whisplay-rpi-arm64.bin"
 sudo grep -qxF 'enable_uart=1' "$config"
 sudo grep -qxF 'uart_2ndstage=1' "$config"

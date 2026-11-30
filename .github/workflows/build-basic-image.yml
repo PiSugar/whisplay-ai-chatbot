@@ -19,9 +19,11 @@ jobs:
     permissions:
       contents: write
     outputs:
+      hat_driver: ${{ steps.versions.outputs.WHISPLAY_HAT_DRIVER_VERSION }}
       plus_driver: ${{ steps.versions.outputs.WHISPLAY_PLUS_DRIVER_VERSION }}
       power_manager: ${{ steps.versions.outputs.WHISPLAY_POWER_MANAGER_VERSION }}
       wifi_config: ${{ steps.versions.outputs.WHISPLAY_WIFI_VERSION }}
+      u_boot: ${{ steps.versions.outputs.WHISPLAY_UBOOT_VERSION }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -85,9 +87,11 @@ jobs:
       - name: Build and inspect the image
         env:
           IMAGE_NAME: ${{ matrix.image }}
+          WHISPLAY_HAT_DRIVER_VERSION: ${{ needs.prepare.outputs.hat_driver }}
           WHISPLAY_PLUS_DRIVER_VERSION: ${{ needs.prepare.outputs.plus_driver }}
           WHISPLAY_POWER_MANAGER_VERSION: ${{ needs.prepare.outputs.power_manager }}
           WHISPLAY_WIFI_VERSION: ${{ needs.prepare.outputs.wifi_config }}
+          WHISPLAY_UBOOT_VERSION: ${{ needs.prepare.outputs.u_boot }}
         run: |
           while IFS= read -r -d '' script; do
             bash -n "$script"

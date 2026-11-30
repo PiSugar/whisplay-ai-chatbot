@@ -153,7 +153,9 @@ for each packaged kernel ABI, using the matching prebuilt release asset or
 building against the image's kernel headers when the asset is unavailable.
 The driver loads when the I²C adapter appears. The HAT+ image places the
 battery widget first in the desktop panel's default left widget list.
-All four images pin Whisplay U-Boot v0.6.0.
+Each tag build resolves the latest stable release of each Whisplay driver,
+PiSugar Power Manager, Sugar Wi-Fi Config, and PiSugar U-Boot before starting
+the image matrix. Release notes list the versions recorded in the built images.
 For HAT+, pi-gen installs the matching Plymouth theme and rebuilds both
 firmware initramfs files with the panel and DSI drivers. Each image configures
 its own device-tree overlay and `WHISPLAY_HAT_MODEL` before flashing. Both Pi 5

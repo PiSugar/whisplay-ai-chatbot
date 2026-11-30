@@ -7,7 +7,7 @@ Choose the asset that matches your display and HAT. Both images are built from 6
 | Whisplay HAT with the SPI LCD | `whisplay-basic.img.xz` | Select **AI Chatbot** in the Whisplay launcher. |
 | Whisplay HAT+ with the MIPI DSI touchscreen | `whisplay-basic-plus.img.xz` | Open **Whisplay AI Chatbot** from the Raspberry Pi desktop or applications menu. |
 
-From v2.5.2, both images use Whisplay U-Boot v0.6.0. Whisplay HAT shows the SPI logo in U-Boot and uses the Whisplay hardware daemon. Whisplay HAT+ shows a centered Whisplay logo on the DSI touchscreen during early Linux startup through Plymouth. It uses native HAT+ display, touch, and audio drivers and Chromium for the fullscreen interface. [U-Boot release notes](https://github.com/PiSugar/whisplay-u-boot/releases/tag/v0.6.0)
+Whisplay HAT shows the SPI logo in PiSugar U-Boot and uses the Whisplay hardware daemon. Whisplay HAT+ shows a centered Whisplay logo on the DSI touchscreen during early Linux startup through Plymouth. It uses native HAT+ display, touch, and audio drivers and Chromium for the fullscreen interface. See the image's release notes for the installed component versions. [Image releases](https://github.com/PiSugar/whisplay-ai-chatbot/releases)
 
 Check the supported HAT+ boards and ribbon connections before powering on. [Whisplay Plus driver guide](https://github.com/PiSugar/whisplay-plus#install)
 

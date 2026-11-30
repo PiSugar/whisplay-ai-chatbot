@@ -16,14 +16,15 @@ case "$image_name" in
 esac
 
 compression=xz
-driver_ref=
 if [ "$profile" = offline ]; then
   compression=gz
-  case "$model" in
-    hat) driver_ref=v3.2.6 ;;
-    hat-plus) driver_ref="${WHISPLAY_PLUS_DRIVER_VERSION:?}" ;;
-  esac
 fi
+
+case "$model" in
+  hat) driver_ref="${WHISPLAY_HAT_DRIVER_VERSION:?}" ;;
+  hat-plus) driver_ref="${WHISPLAY_PLUS_DRIVER_VERSION:?}" ;;
+esac
+u_boot_version="${WHISPLAY_UBOOT_VERSION:?}"
 
 git -C "$pigen_dir" apply "$packaging_dir/pi-gen-docker.patch"
 cp -R "$packaging_dir/basic/stage-whisplay" "$pigen_dir/"
@@ -49,6 +50,7 @@ image_date="$(git -C "$source_dir" log -1 --format=%cs)"
   power_manager="${WHISPLAY_POWER_MANAGER_VERSION:?}"
   printf 'export WHISPLAY_PISUGAR_VERSION=%q\n' "${power_manager#v}"
   printf 'export WHISPLAY_WIFI_RELEASE=%q\n' "download/${WHISPLAY_WIFI_VERSION:?}"
+  printf 'export WHISPLAY_UBOOT_VERSION=%q\n' "$u_boot_version"
   printf 'export WHISPLAY_RECLAIM_EXPORT_ROOTFS=1\n'
 } > "$pigen_dir/config"
 bash -n "$pigen_dir/config"
@@ -58,4 +60,5 @@ if [ "${IMAGE_PREPARE_ONLY:-0}" = 1 ]; then
 fi
 
 (cd "$pigen_dir" && ./build-docker.sh)
-"$packaging_dir/inspect-image.sh" "$pigen_dir/deploy" "$image_name" "$model" "$profile" "$revision"
+"$packaging_dir/inspect-image.sh" "$pigen_dir/deploy" "$image_name" "$model" "$profile" "$revision" \
+  "$driver_ref" "$u_boot_version"

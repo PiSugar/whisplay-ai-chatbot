@@ -3,7 +3,7 @@ set -euo pipefail
 
 image_model="${1:-hat}"
 repo="${WHISPLAY_UBOOT_REPO:-PiSugar/whisplay-u-boot}"
-version="${WHISPLAY_UBOOT_VERSION:-v0.6.0}"
+version="${WHISPLAY_UBOOT_VERSION:?}"
 asset="${WHISPLAY_UBOOT_ASSET:-u-boot-whisplay-rpi-arm64.bin}"
 logo_asset="${WHISPLAY_UBOOT_LOGO_ASSET:-logo_lcd_240_280_rgb565.bmp}"
 github_base="https://github.com"
@@ -47,11 +47,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-if [ "$version" = "latest" ]; then
-  release_path="${repo}/releases/latest/download"
-else
-  release_path="${repo}/releases/download/${version}"
-fi
+release_path="${repo}/releases/download/${version}"
 install_release_asset() {
   local name="$1"
   local local_file="$tmpdir/$name"
