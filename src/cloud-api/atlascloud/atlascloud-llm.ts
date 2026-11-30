@@ -12,10 +12,7 @@ import {
 import { FunctionCall, Message, ToolReturnTag } from "../../type";
 import { combineFunction, formatToolResultsForLog } from "../../utils";
 import { llmFuncMap, llmTools } from "../../config/llm-tools";
-import {
-  ChatWithLLMStreamFunction,
-  SummaryTextWithLLMFunction,
-} from "../interface";
+import { SummaryTextWithLLMFunction } from "../interface";
 import { chatHistoryDir } from "../../utils/dir";
 import {
   consumePendingCapturedImgForChat,
@@ -105,12 +102,40 @@ const resetChatHistory = (): void => {
   });
 };
 
-const chatWithLLMStream: ChatWithLLMStreamFunction = async (
+/**
+ * Keep the last `maxLength` messages, but never start in the middle of a tool
+ * exchange: an assistant message with tool_calls and its `tool` results stay
+ * together (the window grows backwards to include the requesting assistant).
+ */
+const trimMessagesKeepingToolExchanges = (
+  history: Message[],
+  maxLength: number,
+): Message[] => {
+  let start = Math.max(0, history.length - maxLength);
+  while (start > 0 && history[start]?.role === "tool") {
+    start--;
+  }
+  // Also keep the user message that triggered the tool call, so a tool
+  // follow-up (and a photo attached to that turn) still has its prompt.
+  if (
+    start > 0 &&
+    history[start]?.role === "assistant" &&
+    history[start]?.tool_calls?.length &&
+    history[start - 1]?.role === "user"
+  ) {
+    start--;
+  }
+  return history.slice(start);
+};
+
+const chatWithLLMStream = async (
   inputMessages: Message[] = [],
   partialCallback: (partial: string) => void,
   endCallback: () => void,
   partialThinkingCallback?: (partialThinking: string) => void,
   invokeFunctionCallback?: (functionName: string, result?: string) => void,
+  // Internal: photo captured for this turn, re-attached to tool follow-ups.
+  turnImagePath: string = "",
 ): Promise<void> => {
   if (!atlascloud) {
     console.error("[Atlas Cloud] API key is not set.");
@@ -138,7 +163,10 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
   ) {
     const firstSystemMessage = messages[0];
     const restMessages = messages.slice(1);
-    const trimmed = restMessages.slice(-atlascloudMaxMessagesLength);
+    const trimmed = trimMessagesKeepingToolExchanges(
+      restMessages,
+      atlascloudMaxMessagesLength,
+    );
     messages.length = 0;
     messages.push(firstSystemMessage, ...trimmed);
   }
@@ -155,14 +183,27 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
     .reverse()
     .find((msg) => msg.role === "user");
   const capturedImagePath =
-    useCapturedImageInChat && lastUserMessage && hasPendingCapturedImgForChat()
+    turnImagePath ||
+    (useCapturedImageInChat && lastUserMessage && hasPendingCapturedImgForChat()
       ? consumePendingCapturedImgForChat()
-      : "";
+      : "");
+  const lastUserMessageIndex = messages
+    .map((msg, index) => ({ msg, index }))
+    .filter(({ msg }) => msg.role === "user")
+    .map(({ index }) => index)
+    .pop();
+  // On a tool follow-up inputMessages has no user message; use the turn's
+  // user message already in history.
+  const turnUserText =
+    lastUserMessage?.content ??
+    (lastUserMessageIndex !== undefined
+      ? messages[lastUserMessageIndex].content
+      : "");
   const multimodalLastUserContent = capturedImagePath
     ? [
         {
           type: "text",
-          text: lastUserMessage?.content || "",
+          text: turnUserText || "",
         },
         {
           type: "image_url",
@@ -174,15 +215,9 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
     : [
         {
           type: "text",
-          text: lastUserMessage?.content || "",
+          text: turnUserText || "",
         },
       ];
-
-  const lastUserMessageIndex = messages
-    .map((msg, index) => ({ msg, index }))
-    .filter(({ msg }) => msg.role === "user")
-    .map(({ index }) => index)
-    .pop();
 
   const requestMessages = messages.map((msg, index) => {
     if (
@@ -264,7 +299,11 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
       const msg = chatCompletion.choices[0].message;
       answer = msg?.content || "";
       partialCallback(answer);
-      functionCalls = combineFunction((msg?.tool_calls as any) || []);
+      // A complete response carries whole tool calls without a streaming
+      // `index`; use them directly (the fragment combiner would drop them).
+      functionCalls = ((msg?.tool_calls as any[]) || []).map(
+        (call: any, i: number) => ({ ...call, index: call.index ?? i }),
+      );
     }
   }
   messages.push({
@@ -328,6 +367,8 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
     );
     if (responseContent) {
       newMessages.push({ role: "assistant", content: responseContent });
+      // Keep the tool call, its results and the final reply together in history.
+      messages.push(...newMessages);
       await stimulateStreamResponse({
         content: responseContent,
         partialCallback,
@@ -346,6 +387,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
       },
       partialThinkingCallback,
       invokeFunctionCallback,
+      capturedImagePath,
     );
     return;
   } else {
