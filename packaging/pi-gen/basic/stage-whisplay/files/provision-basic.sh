@@ -273,9 +273,7 @@ fi
 
 /usr/local/lib/whisplay-image/install-sugar-wifi-conf.sh
 /usr/local/lib/whisplay-image/install-whisplay-u-boot.sh "$image_model"
-if [ "$image_model" = hat-plus ] || [ "${WHISPLAY_IMAGE_PROFILE:-basic}" = offline ]; then
-  /usr/local/lib/whisplay-image/install-pisugar-battery.sh
-fi
+/usr/local/lib/whisplay-image/install-pisugar-battery.sh
 
 cat > /etc/systemd/system/chatbot.service <<'EOF'
 [Unit]

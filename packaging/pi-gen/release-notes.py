@@ -51,12 +51,19 @@ def read_image(directory, uploaded, name):
     if size != image["image_download_size"]:
         raise ValueError(f"Uploaded image size mismatch for {name}")
 
+    driver = versions["WHISPLAY_DRIVER_VERSION"]
+    if not driver:
+        raise ValueError(f"Missing Whisplay driver version for {name}")
+    if re.fullmatch(r"[0-9a-f]{40}", driver):
+        driver = f"`{driver[:10]}`"
+    driver_repo = {"hat": "Whisplay", "hat-plus": "whisplay-plus"}[versions["WHISPLAY_IMAGE_MODEL"]]
+
     rows = [
         ("Raspberry Pi OS Desktop (ARM64)", image["debian_version"]),
         ("Raspberry Pi kernel", image["kernel_version"]),
         ("Whisplay AI Chatbot", versions["WHISPLAY_RELEASE_VERSION"]),
         ("Node.js", versions["NODE_VERSION"]),
-        ("Whisplay driver", versions["WHISPLAY_DRIVER_VERSION"]),
+        ("Whisplay driver", f"{driver_repo} {driver}"),
         ("PiSugar Power Manager", versions["PISUGAR_POWER_MANAGER_VERSION"]),
         ("Sugar Wi-Fi Config", versions["SUGAR_WIFI_CONFIG_VERSION"]),
         ("PiSugar U-Boot (whisplay-u-boot)", versions["WHISPLAY_UBOOT_VERSION"]),

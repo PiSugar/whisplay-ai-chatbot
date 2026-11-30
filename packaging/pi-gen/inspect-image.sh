@@ -89,6 +89,7 @@ expect_absent() {
 }
 
 expect_absent "$services/whisplay-select-hat.service" "$boot/whisplay-hat.txt" "$wants/wm8960-soundcard.service"
+sudo grep -Fq 'RUN{builtin}+="kmod load pisugar_battery"' "$root/etc/udev/rules.d/90-pisugar-battery.rules"
 if sudo grep -Eq '^dtoverlay=(wm8960-soundcard|es8389-soundcard)([,[:space:]]|$)' "$config"; then
   echo "Found a deprecated audio overlay in $config" >&2
   exit 1
@@ -104,7 +105,6 @@ if [ "$IMAGE_MODEL" = hat ]; then
   done
   if [ "$PROFILE" = basic ]; then
     sudo test -L "$wants/whisplay-chatbot-register.service"
-    expect_absent "$root/etc/udev/rules.d/90-pisugar-battery.rules"
   else
     sudo grep -Fq '"autostart_app_id": "whisplay-ai-chatbot"' "$root/home/pi/.whisplay-daemon/settings.json"
     expect_absent "$wants/whisplay-chatbot-register.service"
@@ -127,7 +127,6 @@ else
   fi
   check_file /etc/modules-load.d/whisplay-hat-plus.conf
   check_file /etc/initramfs-tools/hooks/whisplay-plus
-  sudo grep -Fq 'RUN{builtin}+="kmod load pisugar_battery"' "$root/etc/udev/rules.d/90-pisugar-battery.rules"
   sudo test -f "$boot/overlays/whisplay-plus.dtbo"
   sudo grep -qxF 'dtoverlay=whisplay-plus' "$config"
   test "$(sudo grep -xcF 'dtoverlay=whisplay-plus,display_dsi=1' "$config")" -eq 2
@@ -172,14 +171,10 @@ while IFS= read -r kernel_release; do
   else
     expect_absent "$module_dir/extra/st7701p_pisugar.ko"
   fi
-  if [ "$IMAGE_MODEL" = hat-plus ] || [ "$PROFILE" = offline ]; then
-    battery_module="$module_dir/extra/pisugar_battery.ko"
-    sudo grep -Fq 'extra/pisugar_battery.ko:' "$module_dir/modules.dep"
-    vermagic="$(sudo modinfo -F vermagic "$battery_module")"
-    test "${vermagic%% *}" = "$kernel_release"
-  else
-    expect_absent "$module_dir/extra/pisugar_battery.ko"
-  fi
+  battery_module="$module_dir/extra/pisugar_battery.ko"
+  sudo grep -Fq 'extra/pisugar_battery.ko:' "$module_dir/modules.dep"
+  vermagic="$(sudo modinfo -F vermagic "$battery_module")"
+  test "${vermagic%% *}" = "$kernel_release"
 done <<< "$whisplay_kernel_releases"
 
 chatbot_exec_path_raw="$(sudo awk -F= '
@@ -234,10 +229,8 @@ if [ "$IMAGE_MODEL" = hat-plus ]; then
   chromium_version="$(package_version chromium)"
   printf 'CHROMIUM_VERSION=%s\n' "$chromium_version" >> "$software"
 fi
-if [ "$IMAGE_MODEL" = hat-plus ] || [ "$PROFILE" = offline ]; then
-  battery_abis="$(paste -sd, <<< "$whisplay_kernel_releases")"
-  printf 'PISUGAR_KERNEL_MODULE=%s\n' "$battery_abis" >> "$software"
-fi
+battery_abis="$(paste -sd, <<< "$whisplay_kernel_releases")"
+printf 'PISUGAR_KERNEL_MODULE=%s\n' "$battery_abis" >> "$software"
 if [ "$PROFILE" = offline ]; then
   sudo cat "$root/etc/whisplay-image/offline-release" >> "$software"
 fi

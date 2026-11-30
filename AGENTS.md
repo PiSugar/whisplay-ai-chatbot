@@ -148,7 +148,7 @@ selects Basic or Pi 5 Offline. The Basic HAT
 image uses the classic Whisplay driver, U-Boot splash, hardware daemon, and
 app registration service. The HAT+ image builds the display and audio modules
 from the `whisplay-plus` repository for every packaged kernel ABI and starts
-the chatbot from a desktop launcher. It also installs the PiSugar battery module
+the chatbot from a desktop launcher. All four images install the PiSugar battery module
 for each packaged kernel ABI, using the matching prebuilt release asset or
 building against the image's kernel headers when the asset is unavailable.
 The driver loads when the I²C adapter appears. The HAT+ image places the
@@ -157,7 +157,7 @@ All four images pin Whisplay U-Boot v0.6.0.
 For HAT+, pi-gen installs the matching Plymouth theme and rebuilds both
 firmware initramfs files with the panel and DSI drivers. Each image configures
 its own device-tree overlay and `WHISPLAY_HAT_MODEL` before flashing. Both Pi 5
-Offline images add the battery kernel module, bundled models, and chatbot-managed
+Offline images add bundled models and chatbot-managed
 Faster Whisper and Piper HTTP. Gemma thinking defaults to off. The HAT daemon
 autostarts the offline chatbot, and the HAT+ starts it at desktop login.
 
