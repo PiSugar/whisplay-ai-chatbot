@@ -32,7 +32,7 @@ Tutorial (offline version build on RPi 5):
 Choose the image for your HAT from the [release assets](https://github.com/PiSugar/whisplay-ai-chatbot/releases/latest).
 
 - **Whisplay HAT (SPI LCD)** — `whisplay-basic.img.xz`
-- **Whisplay HAT+ (MIPI DSI touchscreen)** — `whisplay-plus-basic.img.xz`
+- **Whisplay HAT+ (MIPI DSI touchscreen)** — `whisplay-basic-plus.img.xz`
 
 See the [basic image startup guide](docs/basic-image.md) for flashing and setup, or the [project wiki](https://github.com/PiSugar/whisplay-ai-chatbot/wiki) for other images.
 

@@ -5,10 +5,11 @@ packaging_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source_dir="$(cd "$packaging_dir/../.." && pwd)"
 pigen_dir="$(realpath "$1")"
 image_name="$2"
+hostname="$image_name"
 
 case "$image_name" in
   whisplay-basic) model=hat; profile=basic ;;
-  whisplay-plus-basic) model=hat-plus; profile=basic ;;
+  whisplay-basic-plus) model=hat-plus; profile=basic; hostname=whisplay-plus-basic ;;
   whisplay-pi5-offline) model=hat; profile=offline ;;
   whisplay-pi5-offline-plus) model=hat-plus; profile=offline ;;
   *) echo "Unknown image: $image_name" >&2; exit 2 ;;
@@ -36,7 +37,7 @@ image_date="$(git -C "$source_dir" log -1 --format=%cs)"
 {
   cat "$packaging_dir/basic/pi-gen.env"
   printf 'IMG_NAME=%q\nTARGET_HOSTNAME=%q\nIMG_FILENAME=%q\nARCHIVE_FILENAME=%q\n' \
-    "$image_name" "$image_name" "$image_name" "$image_name"
+    "$image_name" "$hostname" "$image_name" "$image_name"
   printf 'IMG_DATE=%q\nDEPLOY_COMPRESSION=%q\n' "$image_date" "$compression"
   printf 'export WHISPLAY_IMAGE_MODEL=%q\nWHISPLAY_IMAGE_PROFILE=%q\nWHISPLAY_DRIVER_REF=%q\n' \
     "$model" "$profile" "$driver_ref"

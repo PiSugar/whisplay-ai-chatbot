@@ -7,16 +7,16 @@ from pathlib import Path
 
 
 IMAGES = (
-    ("whisplay-basic", "Basic (Whisplay HAT)"),
-    ("whisplay-plus-basic", "Basic (Whisplay HAT+)"),
-    ("whisplay-pi5-offline", "Pi 5 Offline (Whisplay HAT)"),
-    ("whisplay-pi5-offline-plus", "Pi 5 Offline Plus (Whisplay HAT+)"),
+    ("whisplay-basic", "Basic (HAT)"),
+    ("whisplay-basic-plus", "Basic Plus (HAT+)"),
+    ("whisplay-pi5-offline", "Pi 5 Offline (HAT)"),
+    ("whisplay-pi5-offline-plus", "Pi 5 Offline Plus (HAT+)"),
 )
 START = "<!-- whisplay-images:start -->"
 END = "<!-- whisplay-images:end -->"
 
 
-def render_image(directory, uploaded, name, title):
+def read_image(directory, uploaded, name):
     image = json.loads((directory / f"{name}.os.json").read_text())
     versions = dict(
         line.split("=", 1)
@@ -75,23 +75,27 @@ def render_image(directory, uploaded, name, title):
     if any(not value for _, value in rows):
         raise ValueError(f"Missing software version for {name}")
 
-    lines = [f"### {title}", "", f"Download size: {size / 2**30:.2f} GiB.", ""]
+    download = f"`{archive}`"
     if parts:
-        lines += [
-            f"Download all {len(parts)} `{archive}.part-*` files and both SHA-256 files.",
-            "",
-            "```sh",
-            f"shasum -a 256 -c {archive}.parts.sha256",
-            f"cat {archive}.part-* > {archive}",
-            f"shasum -a 256 -c {archive}.sha256",
-            "```",
-        ]
-    else:
-        lines += [f"Download `{archive}` and verify it with `shasum -a 256 -c {archive}.sha256`."]
-    lines += ["", "| Software | Version and bundled model |", "| --- | --- |"]
-    lines.extend(f"| {label} | {value} |" for label, value in rows)
-    lines += ["", f"The Debian package list is included as `{name}.info`."]
-    return "\n".join(lines)
+        download += f" ({len(parts)} parts)"
+    return {
+        "Download": download,
+        "Compressed size": f"{size / 2**30:.2f} GiB",
+        **dict(rows),
+    }
+
+
+def render_table(directory, uploaded):
+    images = [read_image(directory, uploaded, name) for name, _ in IMAGES]
+    labels = dict.fromkeys(label for image in images for label in image)
+    # Keep shared software above hardware- and offline-specific rows.
+    header = "| " + " | ".join(["Software and downloads", *(title for _, title in IMAGES)]) + " |"
+    divider = "| " + " | ".join(["---"] * (len(IMAGES) + 1)) + " |"
+    rows = [
+        "| " + " | ".join([label, *(image.get(label, "—") for image in images)]) + " |"
+        for label in labels
+    ]
+    return "\n".join([header, divider, *rows])
 
 
 def main():
@@ -101,18 +105,19 @@ def main():
     sections = [
         START,
         "## Raspberry Pi images",
-        "Extract the verified `.img.xz` or `.img.gz` before flashing it with Raspberry Pi Imager.",
-        "The offline images include local models and require a Raspberry Pi 5. "
-        "The chatbot manages Faster Whisper and Piper HTTP.",
+        render_table(directory, uploaded),
+        "Verify the archive with its `.sha256` file, then extract it to `.img` and flash it with Raspberry Pi Imager. "
+        "For a split download, verify the parts against `.parts.sha256` and join the `.part-*` files in numeric order first.",
+        "The Pi 5 Offline images require a Raspberry Pi 5 and include chatbot-managed speech services. "
+        "Each image includes a separate `.info` package list.",
+        END,
     ]
-    sections.extend(render_image(directory, uploaded, *image) for image in IMAGES)
-    sections.append(END)
     managed = "\n\n".join(sections)
 
     body = release["body"] or ""
     existing = re.compile(re.escape(START) + r".*?" + re.escape(END), re.DOTALL)
     if existing.search(body):
-        print(existing.sub(lambda _: managed, body))
+        print(existing.sub(lambda _: managed, body).rstrip())
     else:
         # Replace the older generated Basic section while keeping the changelog.
         legacy = r"(?m)^## Basic images\r?\n(?:(?!^## )[^\n]*\n)*?^\[Basic image startup guide\]\([^\n]+\)\r?$"

@@ -54,7 +54,7 @@ jobs:
       matrix:
         image:
           - whisplay-basic
-          - whisplay-plus-basic
+          - whisplay-basic-plus
           - whisplay-pi5-offline
           - whisplay-pi5-offline-plus
     steps:
