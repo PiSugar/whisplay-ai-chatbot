@@ -1,0 +1,68 @@
+--- a/build-docker.sh
++++ b/build-docker.sh
+@@ -49,7 +49,7 @@
+ 	exit 1
+ else
+ 	# shellcheck disable=SC1090
+-	source ${CONFIG_FILE}
++	source "${CONFIG_FILE}"
+ fi
+ 
+ CONTAINER_NAME=${CONTAINER_NAME:-pigen_work}
+@@ -82,7 +82,7 @@
+ # Modify original build-options to allow config file to be mounted in the docker container
+ BUILD_OPTS="$(echo "${BUILD_OPTS:-}" | sed -E 's@\-c\s?([^ ]+)@-c /config@')"
+ 
+-${DOCKER} build --build-arg BASE_IMAGE=docker.io/debian:trixie -t pi-gen "${DIR}"
++${DOCKER} build --build-arg "BASE_IMAGE=${PI_GEN_BASE_IMAGE:-docker.io/debian:trixie}" -t pi-gen "${DIR}"
+ 
+ if [ "${CONTAINER_EXISTS}" != "" ]; then
+   DOCKER_CMDLINE_NAME="${CONTAINER_NAME}_cont"
+--- a/stage0/prerun.sh
++++ b/stage0/prerun.sh
+@@ -6,5 +6,5 @@
+ fi
+ 
+ if [ ! -d "${ROOTFS_DIR}" ]; then
+-	bootstrap ${RELEASE} "${ROOTFS_DIR}" http://deb.debian.org/debian/
++	bootstrap ${RELEASE} "${ROOTFS_DIR}" https://deb.debian.org/debian/
+ fi
+--- a/stage0/00-configure-apt/files/debian.sources
++++ b/stage0/00-configure-apt/files/debian.sources
+@@ -1,11 +1,11 @@
+ Types: deb
+-URIs: http://deb.debian.org/debian/
++URIs: https://deb.debian.org/debian/
+ Suites: RELEASE RELEASE-updates
+ Components: main contrib non-free non-free-firmware
+ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
+ 
+ Types: deb
+-URIs: http://deb.debian.org/debian-security/
++URIs: https://deb.debian.org/debian-security/
+ Suites: RELEASE-security
+ Components: main contrib non-free non-free-firmware
+ Signed-By: /usr/share/keyrings/debian-archive-keyring.pgp
+--- a/stage0/00-configure-apt/00-run.sh
++++ b/stage0/00-configure-apt/00-run.sh
+@@ -1,6 +1,7 @@
+ #!/bin/bash -e
+ 
+ true > "${ROOTFS_DIR}/etc/apt/sources.list"
++printf 'Acquire::Retries "4";\n' > "${ROOTFS_DIR}/etc/apt/apt.conf.d/80-whisplay-retries"
+ install -m 644 files/debian.sources "${ROOTFS_DIR}/etc/apt/sources.list.d/"
+ install -m 644 files/raspi.sources "${ROOTFS_DIR}/etc/apt/sources.list.d/"
+ sed -i "s/RELEASE/${RELEASE}/g" "${ROOTFS_DIR}/etc/apt/sources.list.d/debian.sources"
+--- a/export-image/prerun.sh
++++ b/export-image/prerun.sh
+@@ -97,3 +97,10 @@
+ mount -v "$BOOT_DEV" "${ROOTFS_DIR}/boot/firmware" -t vfat
+ 
+ rsync -rtx "${EXPORT_ROOTFS_DIR}/boot/firmware/" "${ROOTFS_DIR}/boot/firmware/"
++
++# The final image owns its own copy after boot files have been synced.
++# Hosted runners reclaim this disposable rootfs before compression.
++if [ "${WHISPLAY_RECLAIM_EXPORT_ROOTFS:-0}" = "1" ]; then
++	test "${EXPORT_ROOTFS_DIR}" = "${WORK_DIR}/stage-whisplay/rootfs"
++	rm -rf -- "${EXPORT_ROOTFS_DIR}"
++fi

@@ -109,7 +109,7 @@ whisplay-ai-chatbot/
 │   ├── docker-compose.yml        # Ollama, faster-whisper, piper
 │   ├── faster-whisper-http/      # Faster Whisper HTTP server
 │   └── piper-http/               # Piper TTS HTTP server
-├── packaging/pi-gen/basic/       # GitHub Actions Raspberry Pi OS basic image customization
+├── packaging/pi-gen/             # Basic and Pi 5 Offline image builds and releases
 ├── wiki/                         # Documentation (GitHub wiki)
 ├── data/                         # Runtime data (recordings, images, knowledge)
 └── patches/                      # patch-package patches
@@ -138,11 +138,13 @@ yarn build
 bash build.sh
 
 # CI image build inputs
-# See packaging/pi-gen/basic/ for the basic Raspberry Pi OS release image customization
+# See packaging/pi-gen/ for the Raspberry Pi OS release pipeline
 ```
 
-GitHub Actions builds separate Whisplay HAT and HAT+ images in a matrix using
-the same pi-gen stage and the `WHISPLAY_IMAGE_MODEL` build setting. The HAT
+Version tags trigger four parallel builds on native ARM64 GitHub-hosted runners.
+Both hardware variants share the base pi-gen stage.
+`WHISPLAY_IMAGE_MODEL` selects the hardware, and `WHISPLAY_IMAGE_PROFILE`
+selects Basic or Pi 5 Offline. The Basic HAT
 image uses the classic Whisplay driver, U-Boot splash, hardware daemon, and
 app registration service. The HAT+ image builds the display and audio modules
 from the `whisplay-plus` repository for every packaged kernel ABI and starts
@@ -151,12 +153,19 @@ for each packaged kernel ABI, using the matching prebuilt release asset or
 building against the image's kernel headers when the asset is unavailable.
 The driver loads when the I²C adapter appears. The HAT+ image places the
 battery widget first in the desktop panel's default left widget list.
-Both images pin Whisplay U-Boot v0.6.0.
+All four images pin Whisplay U-Boot v0.6.0.
 For HAT+, pi-gen installs the matching Plymouth theme and rebuilds both
 firmware initramfs files with the panel and DSI drivers. Each image configures
-its own device-tree overlay and `WHISPLAY_HAT_MODEL` before flashing. The
-release job publishes both image assets together after both builds pass
-inspection.
+its own device-tree overlay and `WHISPLAY_HAT_MODEL` before flashing. Both Pi 5
+Offline images add the battery kernel module, bundled models, and chatbot-managed
+Faster Whisper and Piper HTTP. Gemma thinking defaults to off. The HAT daemon
+autostarts the offline chatbot, and the HAT+ starts it at desktop login.
+
+The release job publishes after all four images pass inspection and their uploads
+are verified. Asset names stay fixed within a tag. Reruns replace matching assets
+and remove obsolete parts for the same image. Images at or above the GitHub
+per-file limit are split into 1900 MiB parts. Release notes use software versions
+from the finished images and keep the existing changelog.
 
 ### Run Commands
 ```bash

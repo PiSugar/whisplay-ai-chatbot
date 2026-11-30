@@ -13,9 +13,21 @@ Check the supported HAT+ boards and ribbon connections before powering on. [Whis
 
 The HAT+ image includes the PiSugar battery kernel module for each shipped kernel. With a supported PiSugar 2 or 3 connected, the battery icon appears at the far left of the Raspberry Pi desktop panel by default. [PiSugar kernel modules](https://github.com/PiSugar/pisugar-kernel-module)
 
+## Pi 5 Offline alternatives
+
+The same version-tag release also includes `whisplay-pi5-offline.img.gz` for
+Whisplay HAT and `whisplay-pi5-offline-plus.img.gz` for Whisplay HAT+. They
+bundle Faster Whisper `tiny`, Gemma `gemma4:e2b`, Piper `en_US-amy-medium`,
+and openWakeWord `hey_jarvis`. The chatbot manages both speech servers.
+Gemma thinking is disabled by default.
+
+The releases list the packaged software for each image. For a split image,
+download every part and follow the release notes to verify and join them before
+extracting the `.img` file.
+
 ## Flash and start
 
-1. Download the matching `.img.xz` and its `.sha256` file from the same release. Use Raspberry Pi Imager to flash the image, or extract it to `.img` for a tool that needs an uncompressed file.
+1. Download the matching `.img.xz` and its `.sha256` file from the same release. If it is split, use the release notes to verify and join the parts first. Use Raspberry Pi Imager to flash the image, or extract it to `.img` for a tool that needs an uncompressed file.
 2. Power off the Pi, connect the HAT and its display, then insert the flashed SD card and power on. The image already has the driver configuration for that HAT.
 3. Connect to Wi-Fi and run `whisplay configure` to set up your AI providers. The project is installed at `~/whisplay-ai-chatbot`.
 4. Open the chatbot using the launcher listed above. After a configuration change, restart it from the matching launcher.

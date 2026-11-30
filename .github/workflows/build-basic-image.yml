@@ -1,512 +1,149 @@
-name: Build Basic Image
+name: Build and Release Raspberry Pi Images
 
 on:
   push:
-    branches:
-      - master
-      - develop
     tags:
-      - "v*"
-  workflow_dispatch:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-[0-9A-Za-z]*'
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: raspberry-pi-images-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    outputs:
+      plus_driver: ${{ steps.versions.outputs.WHISPLAY_PLUS_DRIVER_VERSION }}
+      power_manager: ${{ steps.versions.outputs.WHISPLAY_POWER_MANAGER_VERSION }}
+      wifi_config: ${{ steps.versions.outputs.WHISPLAY_WIFI_VERSION }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Resolve the image software versions
+        id: versions
+        run: packaging/pi-gen/resolve-versions.sh >> "$GITHUB_OUTPUT"
+
+      - name: Prepare the tag release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          if ! gh release view "$RELEASE_TAG" --json tagName >/dev/null; then
+            flags=(--draft --verify-tag --generate-notes)
+            [[ "$RELEASE_TAG" != *-* ]] || flags+=(--prerelease)
+            gh release create "$RELEASE_TAG" "${flags[@]}" --title "$RELEASE_TAG"
+          fi
+
   build-image:
-    runs-on: ubuntu-22.04
+    name: Build ${{ matrix.image }}
+    needs: prepare
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 300
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
         image:
-          - model: hat
-            name: whisplay-basic
-          - model: hat-plus
-            name: whisplay-plus-basic
-    outputs:
-      release_tag: ${{ steps.meta.outputs.release_tag }}
-      release_name: ${{ steps.meta.outputs.release_name }}
-      prerelease: ${{ steps.meta.outputs.prerelease }}
-      source_branch: ${{ steps.meta.outputs.source_branch }}
+          - whisplay-basic
+          - whisplay-plus-basic
+          - whisplay-pi5-offline
+          - whisplay-pi5-offline-plus
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
         with:
-          fetch-depth: 0
+          persist-credentials: false
 
-      - name: Validate shell scripts
-        run: |
-          for script in \
-            packaging/pi-gen/basic/stage-whisplay/prerun.sh \
-            packaging/pi-gen/basic/stage-whisplay/01-whisplay/00-run.sh \
-            packaging/pi-gen/basic/stage-whisplay/01-whisplay/00-run-chroot.sh \
-            packaging/pi-gen/basic/stage-whisplay/files/install-sugar-wifi-conf.sh \
-            packaging/pi-gen/basic/stage-whisplay/files/install-whisplay-driver.sh \
-            packaging/pi-gen/basic/stage-whisplay/files/install-whisplay-plus-driver.sh \
-            packaging/pi-gen/basic/stage-whisplay/files/install-pisugar-battery.sh \
-            packaging/pi-gen/basic/stage-whisplay/files/install-whisplay-u-boot.sh \
-            packaging/pi-gen/basic/stage-whisplay/files/expand-rootfs-firstboot.sh \
-            packaging/pi-gen/basic/stage-whisplay/files/provision-basic.sh
-          do
-            bash -n "$script"
-          done
-
-      - name: Set release metadata
-        id: meta
-        run: |
-          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
-            release_tag="${GITHUB_REF_NAME}"
-            release_name="${GITHUB_REF_NAME}"
-            prerelease="false"
-            source_ref="${GITHUB_REF_NAME}"
-            source_branch=""
-          else
-            branch_slug="$(printf '%s' "${GITHUB_REF_NAME}" | tr '/[:space:]' '-' | tr -cd '[:alnum:]._-')"
-            release_tag="${branch_slug}-latest"
-            release_name="${branch_slug}-latest"
-            prerelease="true"
-            source_ref="${GITHUB_REF_NAME}"
-            source_branch="${GITHUB_REF_NAME}"
-          fi
-
-          {
-            echo "release_tag=$release_tag"
-            echo "release_name=$release_name"
-            echo "prerelease=$prerelease"
-            echo "source_ref=$source_ref"
-            echo "source_branch=$source_branch"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Free runner disk space
-        run: |
-          set -euxo pipefail
-          echo "Disk usage before cleanup:"
-          df -h
-
-          sudo rm -rf \
-            /usr/local/lib/android \
-            /usr/local/share/boost \
-            /usr/local/share/chromium \
-            /usr/share/dotnet \
-            /usr/share/miniconda \
-            /usr/share/swift \
-            /opt/ghc \
-            /usr/local/.ghcup \
-            /opt/hostedtoolcache \
-            /opt/az
-
-          sudo docker system prune -af --volumes || true
-          sudo apt-get clean
-          sudo rm -rf /var/lib/apt/lists/*
-
-          echo "Disk usage after cleanup:"
-          df -h
-
-      - name: Install build dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            binfmt-support \
-            bmap-tools \
-            initramfs-tools-core \
-            qemu-user-static \
-            xz-utils \
-            zstd
-
-      - name: Register qemu-aarch64 for binfmt_misc
-        run: |
-          qemu_static="$(command -v qemu-aarch64-static)"
-          sudo ln -sf "$qemu_static" /usr/local/bin/qemu-aarch64
-          command -v qemu-aarch64
-          command -v qemu-aarch64-static
-          sudo mount binfmt_misc -t binfmt_misc /proc/sys/fs/binfmt_misc || true
-          sudo update-binfmts --import qemu-aarch64 || true
-          sudo update-binfmts --enable qemu-aarch64 || true
-          test -f /proc/sys/fs/binfmt_misc/qemu-aarch64
-          cat /proc/sys/fs/binfmt_misc/qemu-aarch64
-
-      - name: Checkout pi-gen arm64
+      - name: Check out ARM64 pi-gen
         uses: actions/checkout@v4
         with:
           repository: RPi-Distro/pi-gen
-          ref: arm64
+          ref: c0d2c9f2cffc08bc56850b0a3eb23178f4226e8a
           path: pi-gen
+          persist-credentials: false
 
-      - name: Prepare pi-gen customization
+      - name: Reclaim runner disk space
+        run: |
+          df -h . /var/lib/docker
+          sudo rm -rf -- /usr/local/lib/android /usr/local/swift /usr/share/dotnet /opt/ghc "${RUNNER_TOOL_CACHE:?}"
+          docker image prune --all --force
+          df -h . /var/lib/docker
+
+      - name: Install image inspection tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends initramfs-tools-core kmod
+
+      - name: Build and inspect the image
         env:
-          WHISPLAY_RELEASE_VERSION: ${{ steps.meta.outputs.release_name }}
-          WHISPLAY_SOURCE_REF: ${{ steps.meta.outputs.source_ref }}
-          IMAGE_NAME: ${{ matrix.image.name }}
-          IMAGE_MODEL: ${{ matrix.image.model }}
+          IMAGE_NAME: ${{ matrix.image }}
+          WHISPLAY_PLUS_DRIVER_VERSION: ${{ needs.prepare.outputs.plus_driver }}
+          WHISPLAY_POWER_MANAGER_VERSION: ${{ needs.prepare.outputs.power_manager }}
+          WHISPLAY_WIFI_VERSION: ${{ needs.prepare.outputs.wifi_config }}
         run: |
-          cp -R packaging/pi-gen/basic/stage-whisplay pi-gen/stage-whisplay
-          chmod +x \
-            pi-gen/stage-whisplay/prerun.sh \
-            pi-gen/stage-whisplay/01-whisplay/00-run.sh \
-            pi-gen/stage-whisplay/01-whisplay/00-run-chroot.sh \
-            pi-gen/stage-whisplay/files/install-sugar-wifi-conf.sh \
-            pi-gen/stage-whisplay/files/install-whisplay-driver.sh \
-            pi-gen/stage-whisplay/files/install-whisplay-u-boot.sh \
-            pi-gen/stage-whisplay/files/expand-rootfs-firstboot.sh \
-            pi-gen/stage-whisplay/files/provision-basic.sh
-          touch pi-gen/stage2/SKIP_IMAGES
-          touch pi-gen/stage3/SKIP_IMAGES
-          cat packaging/pi-gen/basic/pi-gen.env > pi-gen/config
-          {
-            printf 'IMG_NAME=%q\nTARGET_HOSTNAME=%q\n' "$IMAGE_NAME" "$IMAGE_NAME"
-            printf 'export WHISPLAY_IMAGE_MODEL=%q\n' "$IMAGE_MODEL"
-            printf 'export WHISPLAY_CHATBOT_REPO=%q\n' "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
-            printf 'export WHISPLAY_CHATBOT_REF=%q\n' "$WHISPLAY_SOURCE_REF"
-            printf 'export WHISPLAY_CHATBOT_REVISION=%q\n' "$(git rev-parse HEAD)"
-            printf 'export WHISPLAY_RELEASE_VERSION=%q\n' "$WHISPLAY_RELEASE_VERSION"
-          } >> pi-gen/config
-          grep -n "install_networkmanager_polkit_rule\\|49-whisplay-networkmanager" pi-gen/stage-whisplay/files/provision-basic.sh
+          while IFS= read -r -d '' script; do
+            bash -n "$script"
+          done < <(find packaging/pi-gen -type f -name '*.sh' -print0)
+          packaging/pi-gen/build-image.sh pi-gen "$IMAGE_NAME"
 
-      - name: Build image with pi-gen
-        working-directory: pi-gen
-        run: sudo ./build-docker.sh
-
-      - name: Prepare release assets
-        env:
-          ASSET_NAME: ${{ matrix.image.name }}.img.xz
-        run: |
-          set -euo pipefail
-          deploy_dir="pi-gen/deploy"
-          echo "Deploy directory contents:"
-          find "$deploy_dir" -maxdepth 1 -type f | sort
-          raw_img="$(find "$deploy_dir" -maxdepth 1 -type f -name '*.img' -printf '%T@ %p\n' | sort -nr | head -n 1 | cut -d' ' -f2- || true)"
-          compressed_img="$(find "$deploy_dir" -maxdepth 1 -type f -name '*.img.xz' -printf '%T@ %p\n' | sort -nr | head -n 1 | cut -d' ' -f2- || true)"
-
-          if [ -z "$compressed_img" ]; then
-            echo "No compressed image found in $deploy_dir" >&2
-            exit 1
-          fi
-
-          if [ -n "$raw_img" ] && [ ! -f "$raw_img" ]; then
-            echo "Ignoring invalid raw image path: $raw_img"
-            raw_img=""
-          fi
-
-          if [ -n "$raw_img" ] && command -v bmaptool >/dev/null 2>&1; then
-            bmaptool create -o "${raw_img}.bmap" "$raw_img"
-          fi
-
-          mkdir -p release-assets
-          cp "$compressed_img" "release-assets/${ASSET_NAME}"
-          (cd release-assets && sha256sum "${ASSET_NAME}" > "${ASSET_NAME}.sha256")
-
-          if [ -n "$raw_img" ] && [ -f "${raw_img}.bmap" ]; then
-            cp "${raw_img}.bmap" "release-assets/${ASSET_NAME%.xz}.bmap"
-          fi
-
-          if [ -n "$raw_img" ]; then
-            rm -f "$raw_img" "${raw_img}.bmap"
-          fi
-
-      - name: Free pi-gen workspace
-        run: |
-          set -euxo pipefail
-          sudo rm -rf pi-gen/work
-          sudo docker system prune -af --volumes || true
-          df -h
-
-      - name: Inspect image contents
-        env:
-          ASSET_NAME: ${{ matrix.image.name }}.img.xz
-          IMAGE_MODEL: ${{ matrix.image.model }}
-        run: |
-          set -euo pipefail
-          asset="release-assets/${ASSET_NAME}"
-          rm -f "${asset%.xz}"
-          xz -dk "$asset"
-          raw_img="${asset%.xz}"
-          loopdev="$(sudo losetup --find --show --partscan "$raw_img")"
-          cleanup() {
-            sudo umount /mnt/whisplay-boot >/dev/null 2>&1 || true
-            sudo umount /mnt/whisplay-root >/dev/null 2>&1 || true
-            sudo losetup -d "$loopdev" >/dev/null 2>&1 || true
-          }
-          trap cleanup EXIT
-
-          echo "Loop device: $loopdev"
-          sudo lsblk "$loopdev"
-          root_part="$(sudo lsblk -lnpo NAME,TYPE "$loopdev" | awk '$2 == "part" { print $1 }' | sed -n '2p')"
-          boot_part="$(sudo lsblk -lnpo NAME,TYPE "$loopdev" | awk '$2 == "part" { print $1 }' | sed -n '1p')"
-          if [ -z "$root_part" ]; then
-            echo "Could not detect root partition on $loopdev" >&2
-            sudo fdisk -l "$raw_img" || true
-            exit 1
-          fi
-          if [ -z "$boot_part" ]; then
-            echo "Could not detect boot partition on $loopdev" >&2
-            sudo fdisk -l "$raw_img" || true
-            exit 1
-          fi
-
-          sudo mkdir -p /mnt/whisplay-root
-          sudo mount -o ro "$root_part" /mnt/whisplay-root
-          sudo mkdir -p /mnt/whisplay-boot
-          sudo mount -o ro "$boot_part" /mnt/whisplay-boot
-
-          check_file() {
-            local path="$1"
-            if [ ! -e "/mnt/whisplay-root${path}" ]; then
-              echo "Missing expected path: ${path}" >&2
-              return 1
-            fi
-          }
-
-          root=/mnt/whisplay-root
-          boot=/mnt/whisplay-boot
-          config="$boot/config.txt"
-          services="$root/etc/systemd/system"
-          wants="$services/multi-user.target.wants"
-
-          check_file /etc/systemd/system/chatbot.service
-          check_file /etc/systemd/system/whisplay-expand-rootfs.service
-          check_file /usr/local/sbin/whisplay-expand-rootfs
-          check_file /etc/whisplay-image/basic-release
-          check_file /etc/whisplay-image/u-boot-release
-          check_file /etc/cloud/cloud.cfg
-          check_file /usr/bin/nmcli
-          check_file /etc/polkit-1/rules.d/49-whisplay-networkmanager.rules
-          check_file /etc/asound.conf
-          sudo grep -qxF "WHISPLAY_IMAGE_MODEL=$IMAGE_MODEL" "$root/etc/whisplay-image/basic-release"
-          sudo grep -qxF "WHISPLAY_CHATBOT_REVISION=$GITHUB_SHA" "$root/etc/whisplay-image/basic-release"
-          sudo grep -qxF "WHISPLAY_HAT_MODEL=$IMAGE_MODEL" "$root/home/pi/whisplay-ai-chatbot/.env"
-          sudo grep -q 'whisplaysound' "$root/etc/asound.conf"
-          sudo test -L "$wants/whisplay-expand-rootfs.service"
-          sudo grep -qxF 'WHISPLAY_UBOOT_VERSION=v0.6.0' "$root/etc/whisplay-image/u-boot-release"
-          sudo test -s "$boot/u-boot-whisplay-rpi-arm64.bin"
-          sudo grep -qxF 'enable_uart=1' "$config"
-          sudo grep -qxF 'uart_2ndstage=1' "$config"
-          sudo grep -qxF 'kernel=u-boot-whisplay-rpi-arm64.bin' "$config"
-
-          expect_absent() {
-            local path
-            for path in "$@"; do
-              if sudo test -e "$path" || sudo test -L "$path"; then
-                echo "Unexpected path in ${IMAGE_MODEL} image: $path" >&2
-                return 1
-              fi
-            done
-          }
-
-          expect_absent "$services/whisplay-select-hat.service" "$boot/whisplay-hat.txt" "$wants/wm8960-soundcard.service"
-          if sudo grep -Eq '^dtoverlay=(wm8960-soundcard|es8389-soundcard)([,[:space:]]|$)' "$config"; then
-            echo "Found a deprecated audio overlay in $config" >&2
-            exit 1
-          fi
-
-          if [ "$IMAGE_MODEL" = hat ]; then
-            sudo test -f "$boot/logo_lcd_240_280_rgb565.bmp"
-            sudo test -f "$boot/overlays/whisplay-soundcard.dtbo"
-            sudo grep -qxF 'dtoverlay=whisplay-soundcard' "$config"
-            for unit in whisplay-daemon whisplay-chatbot-register whisplay-soundcard-warmup; do
-              check_file "/etc/systemd/system/${unit}.service"
-              sudo test -L "$wants/${unit}.service"
-            done
-            sudo grep -Eq '^SupplementaryGroups=([[:alnum:]_-]+[[:space:]]+)*netdev([[:space:]]|$)' "$services/whisplay-daemon.service"
-            expect_absent "$boot/overlays/whisplay-plus.dtbo" "$root/etc/initramfs-tools/hooks/whisplay-plus" "$root/etc/udev/rules.d/90-pisugar-battery.rules"
-            sound_module=kernel/sound/soc/codecs/snd-soc-whisplay-soundcard.ko
-          else
-            check_file /usr/bin/chromium
-            check_file /usr/share/applications/whisplay-ai-chatbot.desktop
-            panel_config="$(sudo sed -n '/^\[panel\]$/,/^\[/p' "$root/etc/xdg/wf-panel-pi/wf-panel-pi.ini")"
-            grep -Eq '^widgets_left=batt([[:space:]]|$)' <<< "$panel_config"
-            if grep -Eq '^widgets_right=([[:graph:]]+[[:space:]]+)*batt([[:space:]]|$)' <<< "$panel_config"; then
-              echo "Found a duplicate battery widget on the right side of the desktop panel" >&2
-              exit 1
-            fi
-            check_file /etc/modules-load.d/whisplay-hat-plus.conf
-            check_file /etc/initramfs-tools/hooks/whisplay-plus
-            sudo grep -Fq 'RUN{builtin}+="kmod load pisugar_battery"' "$root/etc/udev/rules.d/90-pisugar-battery.rules"
-            sudo test -f "$boot/overlays/whisplay-plus.dtbo"
-            sudo grep -qxF 'dtoverlay=whisplay-plus' "$config"
-            test "$(sudo grep -xcF 'dtoverlay=whisplay-plus,display_dsi=1' "$config")" -eq 2
-            sudo grep -qxF 'st7701p_pisugar' "$root/etc/modules-load.d/whisplay-hat-plus.conf"
-            sudo grep -qxF 'snd-soc-whisplay-soundcard' "$root/etc/modules-load.d/whisplay-hat-plus.conf"
-            expect_absent "$boot/overlays/whisplay-soundcard.dtbo" "$boot/logo_lcd_240_280_rgb565.bmp" "$root/home/pi/Whisplay"
-            for unit in whisplay-daemon whisplay-chatbot-register whisplay-soundcard-warmup; do
-              expect_absent "$services/${unit}.service" "$root/usr/lib/systemd/system/${unit}.service" "$wants/${unit}.service"
-            done
-            if sudo grep -Eq '^dtoverlay=whisplay-soundcard([,[:space:]]|$)' "$config"; then
-              echo "Found a Whisplay HAT boot setting in the HAT+ image" >&2
-              exit 1
-            fi
-            for option in quiet splash plymouth.ignore-serial-consoles; do
-              sudo tr '[:blank:]' '\n' < "$boot/cmdline.txt" | grep -xF "$option" >/dev/null
-            done
-            for initramfs in initramfs8 initramfs_2712; do
-              contents="$(sudo lsinitramfs "$boot/$initramfs")"
-              grep -Eq '(^|/)st7701p_pisugar\.ko(\.[[:alnum:]]+)?$' <<< "$contents"
-              for file in whisplay-plus.plymouth whisplay-plus.script logo.png; do
-                grep -Fq "usr/share/plymouth/themes/whisplay-plus/$file" <<< "$contents"
-              done
-            done
-            sound_module=extra/snd-soc-whisplay-soundcard.ko
-          fi
-
-          whisplay_kernel_releases="$(sudo find /mnt/whisplay-root/lib/modules -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -V)"
-          if [ -z "$whisplay_kernel_releases" ]; then
-            echo "No kernel module directories found in image" >&2
-            sudo find /mnt/whisplay-root/lib/modules -mindepth 1 -maxdepth 2 -print >&2 || true
-            exit 1
-          fi
-          while IFS= read -r kernel_release; do
-            [ -n "$kernel_release" ] || continue
-            module_dir="$root/lib/modules/$kernel_release"
-            sudo test -f "$module_dir/$sound_module"
-            sudo grep -Fq "$sound_module:" "$module_dir/modules.dep"
-            if [ "$IMAGE_MODEL" = hat-plus ]; then
-              sudo test -f "$module_dir/extra/st7701p_pisugar.ko"
-              sudo grep -Fq 'extra/st7701p_pisugar.ko:' "$module_dir/modules.dep"
-              sudo test -s "$module_dir/extra/pisugar_battery.ko"
-              sudo grep -Fq 'extra/pisugar_battery.ko:' "$module_dir/modules.dep"
-              expect_absent "$module_dir/kernel/sound/soc/codecs/snd-soc-whisplay-soundcard.ko"
-            else
-              expect_absent "$module_dir/extra/st7701p_pisugar.ko" "$module_dir/extra/pisugar_battery.ko"
-            fi
-          done <<< "$whisplay_kernel_releases"
-
-          chatbot_exec_path_raw="$(sudo awk -F= '
-            $1 == "ExecStart" {
-              gsub(/\r$/, "", $2);
-              sub(/^\/bin\/bash[[:space:]]+/, "", $2);
-              print $2;
-              exit;
-            }
-          ' /mnt/whisplay-root/etc/systemd/system/chatbot.service)"
-          chatbot_exec_path="$(printf '%s' "$chatbot_exec_path_raw" | tr -d '\r' | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e 's/^"//' -e 's/"$//')"
-
-          if [ -z "$chatbot_exec_path" ] || ! echo "$chatbot_exec_path" | grep -q "run_chatbot.sh"; then
-            echo "chatbot.service does not contain a valid run_chatbot.sh ExecStart" >&2
-            echo "Raw parsed ExecStart path: ${chatbot_exec_path_raw:-<empty>}" >&2
-            echo "Normalized ExecStart path: ${chatbot_exec_path:-<empty>}" >&2
-            sudo cat /mnt/whisplay-root/etc/systemd/system/chatbot.service >&2
-            exit 1
-          fi
-
-          printf 'Resolved chatbot ExecStart path (normalized): [%q]\n' "$chatbot_exec_path"
-          if [ -z "$chatbot_exec_path" ] || ! sudo test -e "/mnt/whisplay-root${chatbot_exec_path}"; then
-            echo "run_chatbot.sh from chatbot.service is missing: ${chatbot_exec_path:-<empty>}" >&2
-            printf 'Debug missing path (escaped): [%q]\n' "/mnt/whisplay-root${chatbot_exec_path}" >&2
-            echo "Debug: /home layout in image" >&2
-            sudo find /mnt/whisplay-root/home -maxdepth 4 -mindepth 1 -print || true
-            echo "Debug: run_chatbot.sh candidates" >&2
-            sudo find /mnt/whisplay-root -maxdepth 6 -type f -name run_chatbot.sh -print || true
-            echo "Debug: ls on expected target" >&2
-            sudo ls -la "/mnt/whisplay-root${chatbot_exec_path}" >&2 || true
-            sudo cat /mnt/whisplay-root/etc/systemd/system/chatbot.service >&2 || true
-            exit 1
-          fi
-
-          if ! sudo grep -q 'org.freedesktop.NetworkManager.' /mnt/whisplay-root/etc/polkit-1/rules.d/49-whisplay-networkmanager.rules; then
-            echo "NetworkManager polkit rule is missing expected action prefix" >&2
-            sudo cat /mnt/whisplay-root/etc/polkit-1/rules.d/49-whisplay-networkmanager.rules >&2
-            exit 1
-          fi
-
-          sudo ls -la /mnt/whisplay-root/etc/whisplay-image
-          rm -f "$raw_img"
-
-      - name: Upload build artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: basic-image-release-assets-${{ matrix.image.model }}
-          path: release-assets/*
-          if-no-files-found: error
-
-  publish-release:
-    needs: build-image
-    if: needs.build-image.outputs.prerelease == 'false' || needs.build-image.outputs.source_branch == 'develop'
-    runs-on: ubuntu-22.04
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-
-      - name: Sync prerelease tag
-        if: needs.build-image.outputs.prerelease == 'true'
-        env:
-          RELEASE_TAG: ${{ needs.build-image.outputs.release_tag }}
-        run: |
-          git tag -f "$RELEASE_TAG" "$GITHUB_SHA"
-          git push origin "refs/tags/${RELEASE_TAG}" --force
-
-      - name: Download build artifact
-        uses: actions/download-artifact@v4
-        with:
-          pattern: basic-image-release-assets-*
-          merge-multiple: true
-          path: release-assets
-
-      - name: Publish release
+      - name: Upload or replace the release assets
         env:
           GH_TOKEN: ${{ github.token }}
-          PRERELEASE: ${{ needs.build-image.outputs.prerelease }}
-          RELEASE_NAME: ${{ needs.build-image.outputs.release_name }}
-          RELEASE_TAG: ${{ needs.build-image.outputs.release_tag }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          IMAGE_NAME: ${{ matrix.image }}
+        run: packaging/pi-gen/upload-image.sh pi-gen/deploy "$IMAGE_NAME"
+
+      - name: Save release metadata
+        uses: actions/upload-artifact@v4
+        with:
+          name: image-metadata-${{ matrix.image }}
+          path: |
+            pi-gen/deploy/*.software.env
+            pi-gen/deploy/*.os.json
+            pi-gen/deploy/*.assets.tsv
+          if-no-files-found: error
+          overwrite: true
+
+  publish-release:
+    name: Publish all four images
+    needs: build-image
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: image-metadata-*
+          merge-multiple: true
+          path: image-metadata
+
+      - name: Validate the remote assets and update the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
-          set -euo pipefail
-          (
-            cd release-assets
-            for image in whisplay-basic.img.xz whisplay-plus-basic.img.xz; do
-              test -s "$image"
-              sha256sum --check --status "$image.sha256"
-            done
-          )
-
-          notes_dir="$(mktemp -d)"
-          trap 'rm -rf "$notes_dir"' EXIT
-          cat > "$notes_dir/basic-image.md" <<EOF
-          ## Basic images
-
-          Choose the image for your hardware before flashing the SD card.
-
-          - \`whisplay-basic.img.xz\` — Whisplay HAT with the SPI LCD and Whisplay launcher.
-          - \`whisplay-plus-basic.img.xz\` — Whisplay HAT+ with its native display, touch, and audio drivers. Open **Whisplay AI Chatbot** from the Raspberry Pi desktop.
-
-          Both images use Whisplay U-Boot v0.6.0. The SPI image displays its logo in U-Boot. The HAT+ image displays a centered Whisplay logo on the DSI touchscreen during early Linux startup through Plymouth.
-
-          To switch HAT models, flash the matching image.
-
-          [Basic image startup guide](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/docs/basic-image.md)
-          EOF
-
-          release_flags=(--title "$RELEASE_NAME" --verify-tag)
-          if [ "$PRERELEASE" = "true" ]; then
-            release_flags+=(--prerelease)
-          fi
-
-          if gh release view "$RELEASE_TAG" --json body > "$notes_dir/release.json"; then
-            gh release upload "$RELEASE_TAG" release-assets/* --clobber
-
-            jq -r '.body // ""' "$notes_dir/release.json" |
-              awk '
-                /^## Basic image startup\r?$/ { skip=1; next }
-                skip && /^\[Basic image startup guide\]\(/ { skip=0; next }
-                /^## / { skip=0 }
-                !skip
-              ' > "$notes_dir/existing.md"
-            if ! grep -qxF '## Basic images' "$notes_dir/existing.md"; then
-              printf '\n' >> "$notes_dir/existing.md"
-              cat "$notes_dir/basic-image.md" >> "$notes_dir/existing.md"
-              release_flags+=(--notes-file "$notes_dir/existing.md")
-            fi
-            gh release edit "$RELEASE_TAG" "${release_flags[@]}"
-          else
-            gh release create "$RELEASE_TAG" release-assets/* "${release_flags[@]}" \
-              --generate-notes --notes-file "$notes_dir/basic-image.md"
-          fi
+          release_data="$RUNNER_TEMP/image-release.json"
+          release_notes="$RUNNER_TEMP/image-release.md"
+          gh release view "$RELEASE_TAG" --json assets,body > "$release_data"
+          python3 packaging/pi-gen/release-notes.py image-metadata "$release_data" > "$release_notes"
+          gh release edit "$RELEASE_TAG" --draft=false --notes-file "$release_notes"
 
   notify-discord:
-    needs:
-      - build-image
-      - publish-release
-    if: startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-22.04
+    needs: publish-release
+    runs-on: ubuntu-24.04
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -517,7 +154,7 @@ jobs:
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_CHANGELOG_WEBHOOK }}
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ needs.build-image.outputs.release_tag }}
+          RELEASE_TAG: ${{ github.ref_name }}
         run: |
           set -euo pipefail
 

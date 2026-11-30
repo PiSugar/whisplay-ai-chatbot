@@ -9,6 +9,7 @@ export UCF_FORCE_CONFOLD=1
 repo_proxy="https://repo.pisugar.uk"
 github_base="https://github.com"
 repo_path="PiSugar/sugar-wifi-conf"
+release_path="${WHISPLAY_WIFI_RELEASE:-latest/download}"
 install_dir="/opt/sugar-wifi-config"
 service_name="sugar-wifi-config.service"
 service_file="/etc/systemd/system/${service_name}"
@@ -47,15 +48,15 @@ download_with_fallback() {
 
 download_with_fallback \
   "${install_dir}/sugar-wifi-conf" \
-  "${repo_proxy}/${repo_path}/releases/latest/download/sugar-wifi-conf-${suffix}" \
-  "${github_base}/${repo_path}/releases/latest/download/sugar-wifi-conf-${suffix}"
+  "${repo_proxy}/${repo_path}/releases/${release_path}/sugar-wifi-conf-${suffix}" \
+  "${github_base}/${repo_path}/releases/${release_path}/sugar-wifi-conf-${suffix}"
 chmod +x "${install_dir}/sugar-wifi-conf"
 
 if [ ! -f "${install_dir}/custom_config.json" ]; then
   download_with_fallback \
     "${install_dir}/custom_config.json" \
-    "${repo_proxy}/${repo_path}/releases/latest/download/custom_config.json" \
-    "${github_base}/${repo_path}/releases/latest/download/custom_config.json"
+    "${repo_proxy}/${repo_path}/releases/${release_path}/custom_config.json" \
+    "${github_base}/${repo_path}/releases/${release_path}/custom_config.json"
 fi
 
 ln -sf "${install_dir}/sugar-wifi-conf" /usr/local/bin/sugar-wifi-conf

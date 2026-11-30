@@ -1,0 +1,124 @@
+"""Verify the uploaded image assets and maintain the generated release notes."""
+
+import json
+import re
+import sys
+from pathlib import Path
+
+
+IMAGES = (
+    ("whisplay-basic", "Basic (Whisplay HAT)"),
+    ("whisplay-plus-basic", "Basic (Whisplay HAT+)"),
+    ("whisplay-pi5-offline", "Pi 5 Offline (Whisplay HAT)"),
+    ("whisplay-pi5-offline-plus", "Pi 5 Offline Plus (Whisplay HAT+)"),
+)
+START = "<!-- whisplay-images:start -->"
+END = "<!-- whisplay-images:end -->"
+
+
+def render_image(directory, uploaded, name, title):
+    image = json.loads((directory / f"{name}.os.json").read_text())
+    versions = dict(
+        line.split("=", 1)
+        for line in (directory / f"{name}.software.env").read_text().splitlines()
+    )
+    expected = {
+        asset: int(size)
+        for asset, size in (
+            line.split("\t")
+            for line in (directory / f"{name}.assets.tsv").read_text().splitlines()
+        )
+    }
+    for asset, size in expected.items():
+        if uploaded.get(asset) != size or not 0 < size < 2**31:
+            raise ValueError(f"Missing or invalid upload: {asset}")
+
+    archive = image["image_filename"]
+    if archive not in (f"{name}.img.xz", f"{name}.img.gz"):
+        raise ValueError(f"Unexpected archive for {name}: {archive}")
+    required = {f"{name}.info", f"{name}.os.json", f"{name}.software.env", f"{archive}.sha256"}
+    if not required <= expected.keys():
+        raise ValueError(f"Missing checksums or software metadata for {name}")
+    parts = sorted(asset for asset in expected if asset.startswith(f"{archive}.part-"))
+    if parts:
+        if archive in expected or parts != [
+            f"{archive}.part-{number:02}" for number in range(1, len(parts) + 1)
+        ] or f"{archive}.parts.sha256" not in expected:
+            raise ValueError(f"Invalid split for {name}")
+        size = sum(expected[part] for part in parts)
+    else:
+        size = expected.get(archive)
+    if size != image["image_download_size"]:
+        raise ValueError(f"Uploaded image size mismatch for {name}")
+
+    rows = [
+        ("Raspberry Pi OS Desktop (ARM64)", image["debian_version"]),
+        ("Raspberry Pi kernel", image["kernel_version"]),
+        ("Whisplay AI Chatbot", versions["WHISPLAY_RELEASE_VERSION"]),
+        ("Node.js", versions["NODE_VERSION"]),
+        ("Whisplay driver", versions["WHISPLAY_DRIVER_VERSION"]),
+        ("PiSugar Power Manager", versions["PISUGAR_POWER_MANAGER_VERSION"]),
+        ("Sugar Wi-Fi Config", versions["SUGAR_WIFI_CONFIG_VERSION"]),
+        ("PiSugar U-Boot (whisplay-u-boot)", versions["WHISPLAY_UBOOT_VERSION"]),
+    ]
+    if "CHROMIUM_VERSION" in versions:
+        rows.append(("Chromium", versions["CHROMIUM_VERSION"]))
+    if "PISUGAR_KERNEL_MODULE" in versions:
+        rows.append(("PiSugar battery kernel module", versions["PISUGAR_KERNEL_MODULE"].replace(",", ", ")))
+    if versions["WHISPLAY_IMAGE_PROFILE"] == "offline":
+        rows.extend([
+            ("Faster Whisper", f'{versions["FASTER_WHISPER_VERSION"]} · `{versions["FASTER_WHISPER_MODEL"]}`'),
+            ("Ollama", f'{versions["OLLAMA_VERSION"]} · `{versions["OLLAMA_MODEL"]}` (thinking disabled)'),
+            ("Piper HTTP", f'{versions["PIPER_HTTP_VERSION"]} · `{versions["PIPER_VOICE"]}`'),
+            ("openWakeWord", f'{versions["OPENWAKEWORD_VERSION"]} · `{versions["OPENWAKEWORD_MODEL"]}`'),
+        ])
+    if any(not value for _, value in rows):
+        raise ValueError(f"Missing software version for {name}")
+
+    lines = [f"### {title}", "", f"Download size: {size / 2**30:.2f} GiB.", ""]
+    if parts:
+        lines += [
+            f"Download all {len(parts)} `{archive}.part-*` files and both SHA-256 files.",
+            "",
+            "```sh",
+            f"shasum -a 256 -c {archive}.parts.sha256",
+            f"cat {archive}.part-* > {archive}",
+            f"shasum -a 256 -c {archive}.sha256",
+            "```",
+        ]
+    else:
+        lines += [f"Download `{archive}` and verify it with `shasum -a 256 -c {archive}.sha256`."]
+    lines += ["", "| Software | Version and bundled model |", "| --- | --- |"]
+    lines.extend(f"| {label} | {value} |" for label, value in rows)
+    lines += ["", f"The Debian package list is included as `{name}.info`."]
+    return "\n".join(lines)
+
+
+def main():
+    directory, release_path = map(Path, sys.argv[1:])
+    release = json.loads(release_path.read_text())
+    uploaded = {asset["name"]: asset["size"] for asset in release["assets"] if asset["state"] == "uploaded"}
+    sections = [
+        START,
+        "## Raspberry Pi images",
+        "Extract the verified `.img.xz` or `.img.gz` before flashing it with Raspberry Pi Imager.",
+        "The offline images include local models and require a Raspberry Pi 5. "
+        "The chatbot manages Faster Whisper and Piper HTTP.",
+    ]
+    sections.extend(render_image(directory, uploaded, *image) for image in IMAGES)
+    sections.append(END)
+    managed = "\n\n".join(sections)
+
+    body = release["body"] or ""
+    existing = re.compile(re.escape(START) + r".*?" + re.escape(END), re.DOTALL)
+    if existing.search(body):
+        print(existing.sub(lambda _: managed, body))
+    else:
+        # Replace the older generated Basic section while keeping the changelog.
+        legacy = r"(?m)^## Basic images\r?\n(?:(?!^## )[^\n]*\n)*?^\[Basic image startup guide\]\([^\n]+\)\r?$"
+        body = re.sub(legacy, "", body).rstrip()
+        print(f"{body}\n\n{managed}" if body else managed)
+
+
+if __name__ == "__main__":
+    main()

@@ -18,13 +18,18 @@ if [ ! -f "$boot_config" ]; then
   boot_config="/boot/config.txt"
 fi
 
-if [ ! -d "$whisplay_dir/.git" ]; then
+if [ -n "${WHISPLAY_DRIVER_REF:-}" ]; then
+  git clone --depth 1 --branch "$WHISPLAY_DRIVER_REF" https://github.com/PiSugar/Whisplay.git "$whisplay_dir"
+elif [ ! -d "$whisplay_dir/.git" ]; then
   mkdir -p /home/pi
   git clone --depth 1 https://github.com/PiSugar/Whisplay.git "$whisplay_dir"
 else
   git -C "$whisplay_dir" fetch --depth 1 origin
   git -C "$whisplay_dir" reset --hard origin/HEAD
 fi
+install -d /etc/whisplay-image
+driver_commit="$(git -C "$whisplay_dir" rev-parse HEAD)"
+printf 'WHISPLAY_DRIVER_VERSION=%s\n' "${WHISPLAY_DRIVER_REF:-$driver_commit}" > /etc/whisplay-image/driver-release
 chown -R pi:pi "$whisplay_dir"
 
 install_unified_driver() {

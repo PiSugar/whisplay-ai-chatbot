@@ -231,7 +231,11 @@ sed -i'' \
   -e '/^local_ip=/d' \
   -e '/Now navigate to .*8421/d' \
   "$pisugar_installer"
-bash "$pisugar_installer" -c release
+pisugar_args=(-c release)
+if [ -n "${WHISPLAY_PISUGAR_VERSION:-}" ]; then
+  pisugar_args+=(--non-interactive --version "$WHISPLAY_PISUGAR_VERSION")
+fi
+bash "$pisugar_installer" "${pisugar_args[@]}"
 rm -f "$pisugar_installer"
 
 for service_defaults in /etc/default/pisugar-server /etc/default/pisugar-poweroff; do
@@ -269,7 +273,7 @@ fi
 
 /usr/local/lib/whisplay-image/install-sugar-wifi-conf.sh
 /usr/local/lib/whisplay-image/install-whisplay-u-boot.sh "$image_model"
-if [ "$image_model" = hat-plus ]; then
+if [ "$image_model" = hat-plus ] || [ "${WHISPLAY_IMAGE_PROFILE:-basic}" = offline ]; then
   /usr/local/lib/whisplay-image/install-pisugar-battery.sh
 fi
 
@@ -326,10 +330,14 @@ EOF
   ln -sf /etc/systemd/system/whisplay-chatbot-register.service /etc/systemd/system/multi-user.target.wants/whisplay-chatbot-register.service
 fi
 
+wifi_version="${WHISPLAY_WIFI_RELEASE:-}"
+wifi_version="${wifi_version#download/}"
 mkdir -p /etc/whisplay-image
 cat > /etc/whisplay-image/basic-release <<EOF
 WHISPLAY_RELEASE_VERSION=$repo_version
 WHISPLAY_IMAGE_MODEL=$image_model
+WHISPLAY_IMAGE_PROFILE=${WHISPLAY_IMAGE_PROFILE:-basic}
+SUGAR_WIFI_CONFIG_VERSION=${wifi_version:-latest}
 WHISPLAY_CHATBOT_REF=$repo_ref
 WHISPLAY_CHATBOT_REVISION=$repo_revision
 WHISPLAY_CHATBOT_REPO=$repo_url
