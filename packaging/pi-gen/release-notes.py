@@ -14,6 +14,7 @@ IMAGES = (
 )
 START = "<!-- whisplay-images:start -->"
 END = "<!-- whisplay-images:end -->"
+SPLIT_IMAGE_GUIDE = "https://github.com/PiSugar/whisplay-ai-chatbot/blob/master/docs/split-image-downloads.md"
 
 
 def read_image(directory, uploaded, name):
@@ -113,8 +114,10 @@ def main():
         START,
         "## Raspberry Pi images",
         render_table(directory, uploaded),
-        "Verify the archive with its `.sha256` file, then extract it to `.img` and flash it with Raspberry Pi Imager. "
-        "For a split download, verify the parts against `.parts.sha256` and join the `.part-*` files in numeric order first.",
+        "Images that exceed GitHub’s per-file upload limit are split into numbered parts. "
+        "Download all parts for your image and join them in order. Verify the archive with its `.sha256` file, "
+        "then extract it to `.img` and flash it with Raspberry Pi Imager. "
+        f"[Split-image guide for Windows, macOS, and Linux]({SPLIT_IMAGE_GUIDE})",
         "The Pi 5 Offline images require a Raspberry Pi 5 and include chatbot-managed speech services. "
         "Each image includes a separate `.info` package list.",
         END,
