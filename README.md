@@ -110,6 +110,7 @@ WHISPLAY_HAT_MODEL=hat-plus
 Start the app with `bash run_chatbot.sh`. The fullscreen touchscreen UI opens automatically and is also available at `http://<raspberry-pi-ip>:17881/` by default.
 
 - Press and hold either the physical button or the on-screen microphone button to speak, then release it to send the recording.
+- A physical button press or a detected wake word wakes the display during desktop screen blanking. On an existing or manual installation, install `wtype` for labwc/Wayland (`sudo apt install wtype`) or `xdotool` for X11 (`sudo apt install xdotool`).
 - Use the three-dot settings button to adjust volume and brightness or exit the app. Whisplay Plus keeps the current speaker volume when the app starts.
 - If `ENABLE_CAMERA=true`, use the camera button beside Settings to open the preview. Tap the preview to focus, then use the physical button or the on-screen shutter button to take a photo.
 - GPIO17 must be available for the physical button. Stop or reconfigure any other hardware service that owns GPIO17.

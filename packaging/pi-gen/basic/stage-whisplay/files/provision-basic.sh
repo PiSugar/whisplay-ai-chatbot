@@ -145,7 +145,7 @@ case "$image_model" in
     install_whisplay_daemon
     ;;
   hat-plus)
-    apt-get install -y chromium wfplug-batt
+    apt-get install -y chromium wfplug-batt wtype xdotool
     /usr/local/lib/whisplay-image/install-whisplay-plus-driver.sh "$(dirname "$boot_config")"
     systemctl set-default graphical.target
     ;;

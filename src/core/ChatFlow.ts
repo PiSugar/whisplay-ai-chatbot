@@ -12,6 +12,7 @@ import { StreamResponser } from "./StreamResponsor";
 import { recordingsDir } from "../utils/dir";
 import dotEnv from "dotenv";
 import { WakeWordListener } from "../device/wakeword";
+import { wakeScreen } from "../device/screen-wake";
 import {
   WhisplayIMBridgeServer,
   type WhisplayIMApprovalRequest,
@@ -158,6 +159,7 @@ class ChatFlow implements ChatFlowContext {
       this.wakeWordListener = new WakeWordListener();
       this.wakeWordListener.on("wake", () => {
         if (this.currentFlowName === "sleep" && !this.autoCapture) {
+          wakeScreen();
           this.startWakeSession();
         }
       });

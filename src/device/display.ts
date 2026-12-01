@@ -7,6 +7,7 @@ import { WebDisplayServer } from "./web-display";
 import { HatPlusDisplayServer } from "./hat-plus-display";
 import type { ConversationRequest, ConversationResponse, ConversationMessage } from "../type/conversation";
 import { webAudioBridge } from "./web-audio-bridge";
+import { wakeScreen } from "./screen-wake";
 import { detectHatModel, isHatPlusUiEnabled } from "../utils/hat-detect";
 import dotEnv from "dotenv";
 
@@ -297,7 +298,7 @@ export class WhisplayDisplay {
         try {
           const message = JSON.parse(line);
           if (message.event === "button_pressed") {
-            this.handleButtonPressedEvent();
+            this.handleButtonPressedEvent(true);
           } else if (message.event === "button_released") {
             this.handleButtonReleasedEvent();
           }
@@ -386,7 +387,7 @@ export class WhisplayDisplay {
           try {
             const json = JSON.parse(line);
             if (json.event === "button_pressed") {
-              this.handleButtonPressedEvent();
+              this.handleButtonPressedEvent(true);
             }
             if (json.event === "button_released") {
               this.handleButtonReleasedEvent();
@@ -633,10 +634,11 @@ export class WhisplayDisplay {
     this.hatPlusDisplay?.updateStatus(this.currentStatus);
   }
 
-  private handleButtonPressedEvent(): void {
+  private handleButtonPressedEvent(physical = false): void {
     this.buttonDown = true;
     this.buttonPressTimeArray.push(Date.now());
     console.log("emit pressed");
+    if (physical) wakeScreen();
     this.buttonPressedCallback();
   }
 

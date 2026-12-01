@@ -69,6 +69,7 @@ test("saving Auto Listening changes only its env key and keeps the env file priv
 function loadChatFlow(env, conversations) {
   let configure;
   let changeConversation;
+  let screenWakeCount = 0;
   const exports = {};
   const flowPath = path.join(__dirname, "../../dist/core/ChatFlow.js");
   vm.runInNewContext(fs.readFileSync(flowPath, "utf8"), {
@@ -86,6 +87,13 @@ function loadChatFlow(env, conversations) {
         return require("../../dist/core/chat-flow/conversation-transcript");
       }
       if (id === "../cloud-api/llm") return { conversations };
+      if (id === "../device/screen-wake") return { wakeScreen() { screenWakeCount++; } };
+      if (id === "../device/wakeword") return {
+        WakeWordListener: class extends require("node:events").EventEmitter {
+          start() {}
+          stop() {}
+        },
+      };
       if (id === "../utils/image") return { clearPendingCapturedImgForChat() {} };
       if (id === "../config/auto-listening") return { isAutoListeningEnabled: () => false };
       if (id === "./chat-flow/stateMachine") {
@@ -101,8 +109,18 @@ function loadChatFlow(env, conversations) {
     },
   });
   const flow = new exports.default();
-  return { flow, configure, changeConversation };
+  return { flow, configure, changeConversation, getScreenWakeCount: () => screenWakeCount };
 }
+
+test("a wake word wakes the screen only when it starts a listening session", () => {
+  const { flow, getScreenWakeCount } = loadChatFlow({ WAKE_WORD_ENABLED: "true" });
+  flow.wakeWordListener.emit("wake");
+  assert.equal(flow.currentFlowName, "wake_listening");
+  assert.equal(getScreenWakeCount(), 1);
+
+  flow.wakeWordListener.emit("wake");
+  assert.equal(getScreenWakeCount(), 1);
+});
 
 test("the Settings callback changes the live mode and each session uses its own end phrases", () => {
   const { flow, configure } = loadChatFlow({

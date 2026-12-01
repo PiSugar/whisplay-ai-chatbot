@@ -319,6 +319,10 @@ whisplay.on_button_release(callback)
   and backlight under desktop control.
 - The physical button keeps push-to-talk behavior while idle and becomes the shutter
   while camera mode is active. Hat Plus does not use the double-click camera shortcut.
+- Physical button presses and accepted wake words wake the display when Linux
+  has bound a DSI device to the Whisplay Plus panel driver. The app uses `wtype`
+  on labwc/Wayland and `xdotool` on X11 to signal activity so the desktop can
+  resume and restart its screen-blanking timer.
 - The Hat Plus browser UI exposes a camera entry button when `ENABLE_CAMERA=true`,
   plus shutter, back, and tap-to-focus controls in the camera preview.
 - The Hat Plus kiosk checks Chromium's first navigation over a private DevTools
