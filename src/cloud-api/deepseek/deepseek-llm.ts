@@ -18,7 +18,10 @@ import {
   hasPendingCapturedImgForChat,
 } from "../../utils/image";
 import { compactMessagesForContextWindow } from "../context-window";
-import { SummaryTextWithLLMFunction } from "../interface";
+import {
+  ChatWithLLMStreamFunction,
+  SummaryTextWithLLMFunction,
+} from "../interface";
 import { proxyFetch } from "../proxy-fetch";
 import {
   deepseek,
@@ -360,7 +363,7 @@ const runChatCompletionsRequest = async (
   return { answer, reasoning, functionCalls, serverToolCalls };
 };
 
-const chatWithLLMStream = async (
+const chatWithLLMStream: ChatWithLLMStreamFunction = async (
   inputMessages: Message[] = [],
   partialCallback: (partial: string) => void,
   endCallback: () => void,

@@ -12,7 +12,10 @@ import { gemini, geminiModel } from "./gemini";
 import { llmFuncMap, llmToolsForGemini } from "../../config/llm-tools";
 import dotenv from "dotenv";
 import { FunctionCall, Message } from "../../type";
-import { SummaryTextWithLLMFunction } from "../interface";
+import {
+  ChatWithLLMStreamFunction,
+  SummaryTextWithLLMFunction,
+} from "../interface";
 import {
   Content,
   FunctionCallingConfigMode,
@@ -136,7 +139,7 @@ const compactGeminiHistory = async (
   chat = createGeminiChatInstance(nextHistory, nextSystemPrompt);
 };
 
-const chatWithLLMStream = async (
+const chatWithLLMStream: ChatWithLLMStreamFunction = async (
   inputMessages: Message[] = [],
   partialCallback: (partialAnswer: string) => void,
   endCallback: () => void,

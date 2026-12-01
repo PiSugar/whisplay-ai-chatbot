@@ -13,7 +13,10 @@ import { combineFunction, formatToolResultsForLog } from "../../utils";
 import { llmTools, llmFuncMap } from "../../config/llm-tools";
 import dotenv from "dotenv";
 import { FunctionCall, Message } from "../../type";
-import { SummaryTextWithLLMFunction } from "../interface";
+import {
+  ChatWithLLMStreamFunction,
+  SummaryTextWithLLMFunction,
+} from "../interface";
 import { chatHistoryDir } from "../../utils/dir";
 import { compactMessagesForContextWindow } from "../context-window";
 
@@ -44,7 +47,7 @@ const resetChatHistory = (): void => {
   });
 };
 
-const chatWithLLMStream = async (
+const chatWithLLMStream: ChatWithLLMStreamFunction = async (
   inputMessages: Message[] = [],
   partialCallback: (partialAnswer: string) => void,
   endCallback: () => void,

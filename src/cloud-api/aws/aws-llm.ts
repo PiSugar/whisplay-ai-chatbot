@@ -14,7 +14,10 @@ import type { ConverseStreamCommandInput, SystemContentBlock } from "@aws-sdk/cl
 import { maxToolRounds, shouldResetChatHistory, systemPrompt, updateLastMessageTime } from "../../config/llm-config";
 import { llmTools, llmFuncMap } from "../../config/llm-tools";
 import { FunctionCall, Message, ToolReturnTag } from "../../type";
-import { SummaryTextWithLLMFunction } from "../interface";
+import {
+  ChatWithLLMStreamFunction,
+  SummaryTextWithLLMFunction,
+} from "../interface";
 import { chatHistoryDir } from "../../utils/dir";
 import { extractToolResponse, stimulateStreamResponse } from "../../config/common";
 import { AWS_REGION, getAwsCredentials, hasAwsCredentials, awsBedrockModel } from "./aws";
@@ -145,7 +148,7 @@ const toBedrockTools = (): ToolConfiguration | undefined => {
   return { tools };
 };
 
-const chatWithLLMStream = async (
+const chatWithLLMStream: ChatWithLLMStreamFunction = async (
   inputMessages: Message[] = [],
   partialCallback: (partialAnswer: string) => void,
   endCallback: () => void,

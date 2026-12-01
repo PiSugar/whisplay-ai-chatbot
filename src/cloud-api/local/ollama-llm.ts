@@ -549,6 +549,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
   endCallback: () => void,
   partialThinkingCallback?: (partialThinking: string) => void,
   invokeFunctionCallback?: (functionName: string, result?: string) => void,
+  toolCallRounds = 0,
 ): Promise<void> => {
   if (activeAnswer) {
     console.warn("[Ollama] New question before the previous answer finished; cancelling the previous answer.");
@@ -568,7 +569,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
       endCallback,
       partialThinkingCallback,
       invokeFunctionCallback,
-      { round: 0, signatures: new Set<string>(), signal: answer.controller.signal },
+      { round: toolCallRounds, signatures: new Set<string>(), signal: answer.controller.signal },
     );
   } finally {
     if (activeAnswer === answer) activeAnswer = null;

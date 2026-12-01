@@ -15,6 +15,7 @@ import { combineFunction, formatToolResultsForLog } from "../../utils";
 import { openai } from "./openai";
 import { llmFuncMap, llmTools } from "../../config/llm-tools";
 import {
+  ChatWithLLMStreamFunction,
   SummaryTextWithLLMFunction,
 } from "../interface";
 import { chatHistoryDir } from "../../utils/dir";
@@ -226,16 +227,16 @@ export function createOpenaiChatProvider({
     });
   };
 
-  const chatWithLLMStream = async (
+  const chatWithLLMStreamInternal = async (
     inputMessages: Message[] = [],
     partialCallback: (partial: string) => void,
     endCallback: () => void,
     partialThinkingCallback?: (partialThinking: string) => void,
     invokeFunctionCallback?: (functionName: string, result?: string) => void,
+    toolCallRounds = 0,
     previousResponseId?: string,
-    toolCallDepth = 0,
   ): Promise<void> => {
-    const canCallTools = includeTools && toolCallDepth < maxToolRounds;
+    const canCallTools = includeTools && toolCallRounds < maxToolRounds;
     if (!client) {
       throw new Error("OpenAI API key is not set.");
     }
@@ -458,7 +459,7 @@ export function createOpenaiChatProvider({
         tool_call_id: id as string,
       }));
 
-      await chatWithLLMStream(
+      await chatWithLLMStreamInternal(
         newMessages,
         partialCallback,
         () => {
@@ -467,8 +468,8 @@ export function createOpenaiChatProvider({
         },
         partialThinkingCallback,
         invokeFunctionCallback,
+        toolCallRounds + 1,
         responseApiResponseId,
-        toolCallDepth + 1,
       );
       return;
     } else {
@@ -477,6 +478,8 @@ export function createOpenaiChatProvider({
     }
     return promise;
   };
+
+  const chatWithLLMStream: ChatWithLLMStreamFunction = chatWithLLMStreamInternal;
 
   const summaryTextWithLLM: SummaryTextWithLLMFunction = async (
     text: string,

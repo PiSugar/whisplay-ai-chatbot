@@ -13,7 +13,10 @@ import {
 import { FunctionCall, Message, ToolReturnTag } from "../../type";
 import { combineFunction, formatToolResultsForLog } from "../../utils";
 import { llmFuncMap, llmTools } from "../../config/llm-tools";
-import { SummaryTextWithLLMFunction } from "../interface";
+import {
+  ChatWithLLMStreamFunction,
+  SummaryTextWithLLMFunction,
+} from "../interface";
 import { chatHistoryDir } from "../../utils/dir";
 import {
   consumePendingCapturedImgForChat,
@@ -129,15 +132,15 @@ const trimMessagesKeepingToolExchanges = (
   return history.slice(start);
 };
 
-const chatWithLLMStream = async (
+const chatWithLLMStreamInternal = async (
   inputMessages: Message[] = [],
   partialCallback: (partial: string) => void,
   endCallback: () => void,
   partialThinkingCallback?: (partialThinking: string) => void,
   invokeFunctionCallback?: (functionName: string, result?: string) => void,
-  // Internal: photo captured for this turn, re-attached to tool follow-ups.
-  turnImagePath: string = "",
   toolCallRounds = 0,
+  // Internal: photo captured for this turn, re-attached to tool follow-ups.
+  turnImagePath = "",
 ): Promise<void> => {
   if (!atlascloud) {
     console.error("[Atlas Cloud] API key is not set.");
@@ -367,7 +370,7 @@ const chatWithLLMStream = async (
       return;
     }
 
-    await chatWithLLMStream(
+    await chatWithLLMStreamInternal(
       newMessages,
       partialCallback,
       () => {
@@ -376,8 +379,8 @@ const chatWithLLMStream = async (
       },
       partialThinkingCallback,
       invokeFunctionCallback,
-      capturedImagePath,
       toolCallRounds + 1,
+      capturedImagePath,
     );
     return;
   } else {
@@ -386,6 +389,8 @@ const chatWithLLMStream = async (
   }
   return promise;
 };
+
+const chatWithLLMStream: ChatWithLLMStreamFunction = chatWithLLMStreamInternal;
 
 const summaryTextWithLLM: SummaryTextWithLLMFunction = async (
   text: string,
