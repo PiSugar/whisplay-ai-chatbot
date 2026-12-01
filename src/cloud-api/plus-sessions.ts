@@ -21,7 +21,10 @@ export function createPlusSessionProvider(provider: LLMProvider): LLMProvider {
           if (signal?.aborted) return;
           const restore = loadedId !== id;
           loadedId = undefined;
-          if (restore) await provider.resetChatHistory();
+          if (restore) {
+            if (provider.resetSessionHistory) await provider.resetSessionHistory();
+            else await provider.resetChatHistory();
+          }
           if (signal?.aborted) return;
           let reply = "";
           let ended = false;

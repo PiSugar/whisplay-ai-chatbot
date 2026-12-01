@@ -76,6 +76,10 @@ function createGeminiChatInstance(
 
 let chat = createGeminiChatInstance();
 
+const resetSessionHistory = (): void => {
+  chat = createGeminiChatInstance();
+};
+
 const contentText = (content: Content): string => {
   return (content.parts || [])
     .map((part: any) => part.text || "")
@@ -368,4 +372,4 @@ const summaryTextWithLLM: SummaryTextWithLLMFunction = async (
   }
 };
 
-export default { chatWithLLMStream, resetChatHistory, summaryTextWithLLM };
+export default { chatWithLLMStream, resetChatHistory, resetSessionHistory, summaryTextWithLLM };

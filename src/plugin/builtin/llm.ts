@@ -116,6 +116,7 @@ export function registerLLMPlugins(): void {
       return {
         chatWithLLMStream: mod.chatWithLLMStream,
         resetChatHistory: mod.resetChatHistory,
+        resetSessionHistory: mod.resetSessionHistory,
         summaryTextWithLLM: mod.summaryTextWithLLM,
       };
     },

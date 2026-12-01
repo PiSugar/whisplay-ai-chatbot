@@ -38,6 +38,8 @@ export interface LLMProvider {
     invokeFunctionCallback?: (functionName: string, result?: string) => void,
   ) => Promise<any>;
   resetChatHistory: () => void;
+  /** Clear provider state before the Plus adapter restores another conversation. */
+  resetSessionHistory?: () => void | Promise<void>;
   conversations?: {
     list(): ConversationList;
     change(request: ConversationRequest): void;
