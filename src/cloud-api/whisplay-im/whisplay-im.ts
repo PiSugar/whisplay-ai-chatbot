@@ -32,6 +32,7 @@ const resetChatHistory = (): void => {};
 
 export const sendWhisplayIMMessage = async (
   inputMessages: Message[] = [],
+  conversationId?: string,
 ): Promise<boolean> => {
   const lastUserMessage = [...inputMessages]
     .reverse()
@@ -50,6 +51,7 @@ export const sendWhisplayIMMessage = async (
     const body: Record<string, any> = {
       message: lastUserMessage?.content || "",
       messages: inputMessages,
+      ...(conversationId ? { conversationId } : {}),
     };
 
     // Attach image as base64 if available

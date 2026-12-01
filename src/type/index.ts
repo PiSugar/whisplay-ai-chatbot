@@ -36,6 +36,8 @@ export enum ASRServer {
 }
 
 export enum LLMServer {
+  agentmeshinference = "agent-mesh-inference",
+  agentmesha2a = "agent-mesh-a2a",
   eai182x = "eai182x",
   test = "test",
   volcengine = "volcengine",

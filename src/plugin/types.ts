@@ -6,6 +6,7 @@
  */
 
 import { Message, LLMTool, TTSResult } from "../type";
+import type { ConversationList, ConversationRequest } from "../type/conversation";
 
 // ========== Plugin Categories ==========
 
@@ -37,6 +38,10 @@ export interface LLMProvider {
     invokeFunctionCallback?: (functionName: string, result?: string) => void,
   ) => Promise<any>;
   resetChatHistory: () => void;
+  conversations?: {
+    list(): ConversationList;
+    change(request: ConversationRequest): void;
+  };
   summaryTextWithLLM?: (text: string, promptPrefix: string) => Promise<string>;
 }
 

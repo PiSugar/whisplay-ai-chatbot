@@ -4,6 +4,18 @@ import { LLMTool } from "../../type";
 
 export function registerLLMToolsPlugins(): void {
   pluginRegistry.register({
+    name: "agent-mesh-mcp",
+    displayName: "Agent Mesh MCP",
+    version: "1.0.0",
+    type: "llm-tools",
+    activate: ctx => {
+      const { createMeshTools } = require("../../cloud-api/agent-mesh/mcp");
+      const tools = createMeshTools(ctx.env);
+      return { getTools: () => tools };
+    },
+  } as LLMToolsPlugin);
+
+  pluginRegistry.register({
     name: "volume-control",
     displayName: "Volume Control Tools",
     version: "1.0.0",

@@ -26,6 +26,7 @@ import {
 } from "../../device/audio";
 import { chatWithLLMStream, startRecordingStream } from "../../cloud-api/server";
 import { isImMode, summaryTextWithLLM } from "../../cloud-api/llm";
+import { chatTurn } from "../../cloud-api/chat-turn";
 import { getSystemPromptWithKnowledge } from "../Knowledge";
 import { enableRAG } from "../../cloud-api/knowledge";
 import { cameraDir } from "../../utils/dir";
@@ -468,13 +469,16 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
     ctx.musicDisplayText = "";
     ctx.resetToolCallDisplay();
     ctx.answerDisplayText = "";
+    ctx.recordConversationInput?.(ctx.asrText);
     display({
       status: "answering...",
       RGB: "#00c8a3",
     });
     const currentAnswerId = ctx.answerId;
+    const turn = new AbortController();
+    ctx.answerAbort = turn;
     const isCurrentAnswer = (): boolean =>
-      currentAnswerId === ctx.answerId && ctx.currentFlowName === "answer";
+      !turn.signal.aborted && currentAnswerId === ctx.answerId && ctx.currentFlowName === "answer";
     if (isImMode) {
       onButtonPressed(() => listenFromButton(ctx));
       onButtonReleased(noop);
@@ -487,8 +491,9 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
             content: ctx.asrText,
           },
         ];
-      sendWhisplayIMMessage(prompt)
+      sendWhisplayIMMessage(prompt, ctx.getActiveConversationId?.())
         .then((ok) => {
+          if (!ok) ctx.discardExternalConversationRequest?.(currentAnswerId);
           if (!isCurrentAnswer()) return;
           if (ok) {
             display({
@@ -530,6 +535,7 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
     const llmDonePromise = new Promise<void>((resolve) => {
       resolveLlmDone = resolve;
     });
+    turn.signal.addEventListener("abort", () => resolveLlmDone(), { once: true });
     ctx.partialThinking = "";
     ctx.thinkingSentences = [];
     Promise.all([
@@ -576,7 +582,7 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
             content: ctx.asrText,
           },
         ]);
-        chatWithLLMStream(
+        chatTurn.run(turn.signal, () => chatWithLLMStream(
           prompt,
           trackingPartial,
           () => {
@@ -636,7 +642,8 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
               ctx.finishToolCallDisplay(functionName);
             }
           },
-        ).catch((error) => {
+        )).catch((error) => {
+          if (turn.signal.aborted) return;
           console.error("[answer] LLM stream failed:", error);
           if (isCurrentAnswer()) {
             endPartial();
@@ -678,6 +685,7 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
       }
     });
     onButtonPressed(() => {
+      turn.abort();
       stopPlaying();
       clearPendingCapturedImgForChat();
       display({ image_icon_visible: false });
@@ -764,6 +772,7 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
       return;
     }
     const turn = ++ctx.answerId;
+    ctx.recordExternalConversationReply?.();
     ctx.resetToolCallDisplay();
     ctx.answerDisplayText = "";
     display({

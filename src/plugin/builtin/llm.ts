@@ -5,6 +5,21 @@ const NOT_CONFIGURED_MSG = "LLM service is not configured. Please set LLM_SERVER
 
 export function registerLLMPlugins(): void {
   pluginRegistry.register({
+    name: "agent-mesh-inference",
+    displayName: "Agent Mesh Inference",
+    version: "1.0.0",
+    type: "llm",
+    activate: ctx => require("../../cloud-api/agent-mesh/inference").createMeshInferenceProvider(ctx.env),
+  } as LLMPlugin);
+  pluginRegistry.register({
+    name: "agent-mesh-a2a",
+    displayName: "Agent Mesh A2A",
+    version: "1.0.0",
+    type: "llm",
+    activate: ctx => require("../../cloud-api/agent-mesh/a2a").createMeshA2AProvider(ctx.env),
+  } as LLMPlugin);
+
+  pluginRegistry.register({
     name: "test",
     displayName: "Test LLM (Not Configured)",
     version: "1.0.0",

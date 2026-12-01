@@ -37,6 +37,7 @@ Choose the image for your HAT from the [release assets](https://github.com/PiSug
 See the [basic image startup guide](docs/basic-image.md) for flashing and setup, or the [project wiki](https://github.com/PiSugar/whisplay-ai-chatbot/wiki) for other images.
 
 - [Zipformer offline ASR setup](docs/zipformer-asr.md)
+- [Agent Mesh setup for MCP, remote inference, and A2A](docs/agent-mesh.md)
 
 ## Drivers
 
