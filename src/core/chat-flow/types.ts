@@ -24,6 +24,7 @@ export interface ChatFlowContext {
   partialThinking: string;
   thinkingSentences: string[];
   answerId: number;
+  answerAbort?: AbortController;
   enableCamera: boolean;
   autoListeningEnabled: boolean;
   autoCapture?: { cancel: () => void; closed: Promise<void> };
@@ -47,6 +48,10 @@ export interface ChatFlowContext {
   answerDisplayText: string;
   recordingRecognition?: { resolve: () => Promise<string>; cancel: () => void };
 
+  recordConversationInput?: (text: string) => void;
+  recordExternalConversationReply?: () => void;
+  getActiveConversationId?: () => string | undefined;
+  discardExternalConversationRequest?: (answerId: number) => void;
   transitionTo: (flowName: FlowName) => void;
   composeAnswerDisplayText: (text?: string) => string;
   updateAnswerDisplayText: (text: string) => void;

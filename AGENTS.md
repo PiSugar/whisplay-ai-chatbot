@@ -327,6 +327,11 @@ whisplay.on_button_release(callback)
   The kiosk browser persists the angle in local storage and reapplies it on
   launch. CSS rotates the app surface and its settings overlay, and camera
   focus taps are mapped back to the preview's coordinates.
+- Hat Plus enables in-memory conversations automatically. The list button
+  shows first-input titles and timestamps. The browser defaults to chat bubbles
+  and saves the chosen display mode locally. The backend sends the active
+  transcript on connect or switch and sends updates while replies stream.
+  Providers with a single mutable history restore text dialogue on switch.
 - `python/camera.py` accepts normalized `focus` coordinates and uses Picamera2 autofocus
   windows when the connected camera exposes autofocus controls.
 - With `ENABLE_CAMERA=true`, set `USB_CAMERA_DEVICE` to a V4L2 capture
@@ -517,6 +522,15 @@ Faster Whisper and Piper HTTP can use dedicated Python environments through
 image with Chatbot-managed speech, bind both services to loopback, select their
 models in `.env`, and leave the old ASR and TTS systemd units disabled. The desktop
 launcher can wait for the standalone Ollama service before starting Chatbot.
+
+### Agent Mesh
+
+An opt-in MCP plugin exposes configured remote tools to function-calling
+providers. The `agent-mesh-inference` provider reuses OpenAI-compatible
+streaming, and `agent-mesh-a2a` calls a configured A2A 0.3 JSON-RPC agent.
+Both use a separately installed local Agent Mesh node and support in-memory
+conversation switching from the list button next to Hat Plus Settings. Remote requests share the
+active voice turn's cancellation signal. See [Agent Mesh setup](docs/agent-mesh.md).
 
 ### Adding a New Tool for LLM
 1. Define tool schema in `src/config/llm-tools.ts`

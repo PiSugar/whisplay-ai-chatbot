@@ -1,7 +1,36 @@
+const conversationBtn = document.getElementById("conversationBtn");
+const conversationOverlay = document.getElementById("conversationOverlay");
+const conversationClose = document.getElementById("conversationClose");
+const conversationList = document.getElementById("conversationList");
+const newConversationBtn = document.getElementById("newConversationBtn");
+const conversationError = document.getElementById("conversationError");
+let conversations = null;
+let conversationPending = false;
+let conversationIdle = false;
+let transcriptId;
+let hasTranscript = false;
+let latestDisplayState;
+let lastChatStatusText = "";
+const bubbleNodes = new Map();
+const conversationDateFormat = new Intl.DateTimeFormat("en-US", {
+  month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+});
+
+function conversationTime(createdAt) {
+  if (!Number.isFinite(createdAt)) return "";
+  const date = new Date(createdAt);
+  return Number.isNaN(date.getTime()) ? "" : conversationDateFormat.format(date).replace(", ", " ");
+}
+
 // ── DOM references ──────────────────────────────────────────────────────────
 const statusText = document.getElementById("statusText");
 const emojiText = document.getElementById("emojiText");
 const textContent = document.getElementById("textContent");
+const textViewport = document.querySelector(".text-viewport");
+let conversationDragging = false;
+const chatMessages = document.getElementById("chatMessages");
+const chatStatus = document.getElementById("chatStatus");
+const displayModeSetting = document.getElementById("displayModeSetting");
 const batteryFill = document.getElementById("batteryFill");
 const batteryText = document.getElementById("batteryText");
 const netIcon = document.getElementById("netIcon");
@@ -81,8 +110,8 @@ function emojiToSvgUrl(emoji) {
 // Append text with emojis replaced by SVG images (same set as the emoji-area).
 function appendTextWithEmoji(text, container) {
   if (!text) return;
-  // Match regional flag pairs OR extended pictographic with optional modifiers/ZWJ chains
-  const emojiRe = /(?:\p{RI}{2}|\p{ExtPict}(?:\p{EMod}|\uFE0F|\u200D(?:\p{ExtPict}|\p{RI}{2}))*)/gu;
+  // Match keycaps, flags, and pictographs with modifiers or joiners.
+  const emojiRe = /(?:[#*0-9]\uFE0F?\u20E3|\p{RI}{2}|\p{ExtPict}(?:\p{EMod}|\uFE0F|\u200D(?:\p{ExtPict}|\p{RI}{2}))*)/gu;
   let lastIdx = 0;
   let m;
   while ((m = emojiRe.exec(text)) !== null) {
@@ -94,6 +123,7 @@ function appendTextWithEmoji(text, container) {
     img.className = 'inline-emoji';
     img.src = emojiToSvgUrl(emoji);
     img.alt = emoji;
+    img.draggable = false;
     img.onerror = function () {
       const stripped = emoji.replace(/\uFE0F/g, '');
       if (stripped !== emoji) {
@@ -109,6 +139,12 @@ function appendTextWithEmoji(text, container) {
   if (lastIdx < text.length) {
     container.appendChild(document.createTextNode(text.slice(lastIdx)));
   }
+}
+
+function renderInlineText(container, text) {
+  const fragment = document.createDocumentFragment();
+  appendTextWithEmoji(text, fragment);
+  container.replaceChildren(fragment);
 }
 
 let lastEmoji = "";
@@ -300,7 +336,8 @@ function renderToolTaggedText(container, text) {
 }
 
 function isNearTextBottom(viewport) {
-  return viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 4;
+  return !conversationDragging &&
+    viewport.scrollHeight - viewport.clientHeight - viewport.scrollTop <= 4;
 }
 
 function jumpTextToBottom(viewport) {
@@ -322,10 +359,7 @@ function updateText(text, toolPlaceholders) {
   lastText = nextText;
   lastSourceText = sourceText;
 
-  if (shouldFollowBottom) {
-    // Layout is synchronous here; assigning scrollTop jumps without animation.
-    jumpTextToBottom(viewport);
-  }
+  if (shouldFollowBottom && !textContent.hidden) jumpTextToBottom(viewport);
 }
 
 // ── WebSocket ───────────────────────────────────────────────────────────────
@@ -355,11 +389,17 @@ function updateMusicBar(progress, durationMs) {
 }
 
 function applyState(data) {
+  conversationIdle = data?.status === "idle";
+  updateConversationControls();
   if (!data || !data.ready) return;
 
   statusText.textContent = data.status || "";
   updateEmoji(data.emoji || "");
+  const followChat = !chatMessages.hidden && isNearTextBottom(textViewport);
+  latestDisplayState = data;
   updateText(data.text || "", data.tool_placeholders);
+  updateChatStatus();
+  if (followChat) jumpTextToBottom(textViewport);
 
   // LED dot
   const ledColor = normalizeColor(data.RGB);
@@ -442,6 +482,7 @@ function connectWebSocket() {
     // Request current volume when connected
     sendJson({ type: "get_volume" });
     sendJson({ type: "get_auto_listening" });
+    sendJson({ type: "get_conversations" });
   });
 
   ws.addEventListener("message", (event) => {
@@ -458,6 +499,24 @@ function connectWebSocket() {
       const pct = Math.round(message.percent || 0);
       volumeSlider.value = pct;
       volumeValue.textContent = `${pct}%`;
+    } else if (message.type === "conversations") {
+      const selectionRequested = conversationPending;
+      conversationPending = false;
+      updateConversationList(message.conversations);
+      showConversationError(message.error);
+      if (message.conversations) {
+        setTranscript(message.conversations.activeId, message.messages);
+      } else {
+        setTranscript(undefined, undefined);
+      }
+      if (selectionRequested && !message.error && conversationOverlay.classList.contains("open")) closeConversations();
+    } else if (message.type === "conversation_metadata") {
+      updateConversationList(message.conversations);
+    } else if (message.type === "conversation_message" && message.id === transcriptId) {
+      const follow = isNearTextBottom(textViewport);
+      appendBubble(message.message);
+      updateChatStatus();
+      if (follow && !chatMessages.hidden) jumpTextToBottom(textViewport);
     } else if (message.type === "auto_listening") {
       autoListeningToggle.setAttribute("aria-checked", String(message.enabled === true));
       autoListeningToggle.disabled = false;
@@ -484,6 +543,9 @@ function connectWebSocket() {
   });
 
   ws.addEventListener("close", () => {
+    conversationIdle = false;
+    conversationPending = false;
+    updateConversationControls();
     autoListeningToggle.disabled = true;
     stopCameraFeed();
     reconnectTimer = setTimeout(connectWebSocket, 1000);
@@ -654,6 +716,177 @@ autoListeningToggle.addEventListener("click", () => {
   sendJson({ type: "set_auto_listening", enabled });
 });
 
+function openConversations() {
+  conversationOverlay.inert = false;
+  conversationOverlay.setAttribute("aria-hidden", "false");
+  conversationOverlay.classList.add("open");
+  conversationBtn.setAttribute("aria-expanded", "true");
+  conversationClose.focus({ preventScroll: true });
+  const selected = conversationList.querySelector("[aria-current='true']");
+  if (selected) {
+    const listTop = conversationList.scrollTop;
+    if (selected.offsetTop < listTop) conversationList.scrollTop = selected.offsetTop;
+    else if (selected.offsetTop + selected.offsetHeight > listTop + conversationList.clientHeight) {
+      conversationList.scrollTop = selected.offsetTop + selected.offsetHeight - conversationList.clientHeight;
+    }
+  }
+}
+
+function closeConversations() {
+  conversationBtn.setAttribute("aria-expanded", "false");
+  (conversations ? conversationBtn : menuBtn).focus({ preventScroll: true });
+  conversationOverlay.classList.remove("open");
+  conversationOverlay.inert = true;
+  conversationOverlay.setAttribute("aria-hidden", "true");
+}
+
+conversationBtn.addEventListener("click", openConversations);
+conversationClose.addEventListener("click", closeConversations);
+conversationOverlay.addEventListener("click", (event) => {
+  if (event.target === conversationOverlay) closeConversations();
+});
+conversationOverlay.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    closeConversations();
+  } else if (event.key === "Tab") {
+    const buttons = [...conversationOverlay.querySelectorAll("button:not(:disabled)")];
+    const first = buttons[0];
+    const last = buttons.at(-1);
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus({ preventScroll: true });
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus({ preventScroll: true });
+    }
+  }
+});
+
+function updateConversationControls() {
+  const unavailable = !conversationIdle || conversationPending;
+  for (const row of conversationList.querySelectorAll("button")) {
+    row.disabled = unavailable;
+  }
+  newConversationBtn.disabled = unavailable || !conversations?.canCreate;
+}
+
+function changeConversation(action, id) {
+  if (!conversations || !conversationIdle || conversationPending || ws?.readyState !== WebSocket.OPEN) return;
+  conversationPending = true;
+  conversationError.hidden = true;
+  updateConversationControls();
+  sendJson({ type: "change_conversation", action, id });
+}
+
+conversationList.addEventListener("click", (event) => {
+  const row = event.target.closest("button[data-id]");
+  if (row) changeConversation("select", row.dataset.id);
+});
+newConversationBtn.addEventListener("click", () => changeConversation("create"));
+
+function updateConversationList(next) {
+  const keyboardId = conversationList.contains(document.activeElement) ? document.activeElement.dataset.id : undefined;
+  const previousScroll = conversationList.scrollTop;
+  conversations = next;
+  if (!conversations && conversationOverlay.classList.contains("open")) closeConversations();
+  conversationBtn.hidden = !conversations;
+
+  const rows = (conversations?.entries ?? []).slice().reverse().map(entry => {
+    const item = document.createElement("li");
+    const button = document.createElement("button");
+    button.type = "button";
+    button.dataset.id = entry.id;
+    if (entry.id === conversations.activeId) button.setAttribute("aria-current", "true");
+    const title = document.createElement("span");
+    title.className = "conversation-row-title";
+    title.textContent = entry.title;
+    button.append(title);
+    const date = conversationTime(entry.createdAt);
+    if (date) {
+      const timestamp = document.createElement("time");
+      timestamp.className = "conversation-row-time";
+      timestamp.dateTime = new Date(entry.createdAt).toISOString();
+      timestamp.textContent = date;
+      button.append(timestamp);
+    }
+    item.append(button);
+    return item;
+  });
+  conversationList.replaceChildren(...rows);
+  updateConversationControls();
+  conversationList.scrollTop = previousScroll;
+  rows.map(row => row.firstElementChild)
+    .find(button => button.dataset.id === keyboardId)?.focus({ preventScroll: true });
+}
+
+function showConversationError(error) {
+  conversationError.textContent = error || "";
+  conversationError.hidden = !error;
+}
+
+function appendBubble(message) {
+  let bubble = bubbleNodes.get(message.key);
+  if (!bubble) {
+    bubble = document.createElement("div");
+    bubble.className = message.role === "user" ? "chat-bubble user-bubble" : "chat-bubble assistant-bubble";
+    bubbleNodes.set(message.key, bubble);
+    chatMessages.append(bubble);
+  }
+  renderInlineText(bubble, message.text);
+}
+
+function setTranscript(id, messages) {
+  const changed = transcriptId !== id;
+  transcriptId = id;
+  hasTranscript = Array.isArray(messages);
+  const follow = changed || isNearTextBottom(textViewport);
+  const previousScroll = textViewport.scrollTop;
+  bubbleNodes.clear();
+  chatMessages.replaceChildren();
+  if (hasTranscript) messages.forEach(appendBubble);
+  updateChatStatus();
+  if (!chatMessages.hidden) {
+    if (follow) jumpTextToBottom(textViewport);
+    else textViewport.scrollTop = previousScroll;
+  }
+}
+
+function updateChatStatus() {
+  const status = latestDisplayState?.status?.toLowerCase() || "";
+  const show = !hasTranscript || (!bubbleNodes.size && status === "idle") ||
+    status === "listening" || status === "recognizing" || status === "error";
+  const text = show ? latestDisplayState?.text || "" : "";
+  if (text !== lastChatStatusText) {
+    renderInlineText(chatStatus, text);
+    lastChatStatusText = text;
+  }
+  chatStatus.hidden = chatMessages.hidden || !text;
+}
+
+const displayModeKey = "whisplay-hat-plus.display-mode";
+
+function applyDisplayMode(mode) {
+  const classic = mode === "classic";
+  chatMessages.hidden = classic;
+  textContent.hidden = !classic;
+  displayModeSetting.querySelector(`input[value="${classic ? "classic" : "bubbles"}"]`).checked = true;
+  updateChatStatus();
+  jumpTextToBottom(textViewport);
+}
+
+try {
+  applyDisplayMode(localStorage.getItem(displayModeKey));
+} catch {
+  applyDisplayMode("bubbles");
+}
+
+displayModeSetting.addEventListener("change", (event) => {
+  const mode = event.target.value;
+  applyDisplayMode(mode);
+  try { localStorage.setItem(displayModeKey, mode); } catch { /* current view remains selected */ }
+});
+
 const rotationStorageKey = "whisplay-hat-plus.screen-rotation";
 
 function applyScreenRotation(value) {
@@ -683,17 +916,76 @@ rotationSetting.addEventListener("change", (event) => {
   }
 });
 
+function scrollGestureAxis(angle) {
+  return {
+    axis: angle === "90" || angle === "270" ? "clientX" : "clientY",
+    direction: angle === "90" || angle === "180" ? 1 : -1,
+  };
+}
+
+// Handle both native touch and touchscreens that report their input as a mouse.
+function enablePointerScrolling(viewport, onDrag = () => {}) {
+  let drag;
+  let suppressClick = false;
+
+  viewport.addEventListener("pointerdown", (event) => {
+    if (!event.isPrimary || event.button !== 0 || drag) return;
+    suppressClick = false;
+    if (event.target.closest('input[type="range"]') || viewport.scrollHeight <= viewport.clientHeight) return;
+    const { axis, direction } = scrollGestureAxis(document.body.dataset.rotation);
+    drag = { id: event.pointerId, axis, direction, last: event[axis], moved: false };
+  });
+
+  viewport.addEventListener("pointermove", (event) => {
+    if (drag?.id !== event.pointerId) return;
+    const offset = event[drag.axis] - drag.last;
+    if (!drag.moved) {
+      if (Math.abs(offset) < 6) return;
+      drag.moved = true;
+      suppressClick = true;
+      viewport.setPointerCapture(event.pointerId);
+      onDrag(true);
+    }
+    drag.last = event[drag.axis];
+    viewport.scrollTop += offset * drag.direction;
+  });
+
+  const stop = (event) => {
+    if (drag?.id !== event.pointerId) return;
+    if (drag.moved) onDrag(false);
+    drag = undefined;
+  };
+  viewport.addEventListener("pointerup", stop);
+  viewport.addEventListener("pointercancel", stop);
+  viewport.addEventListener("pointerleave", (event) => {
+    if (!drag?.moved) stop(event);
+  });
+  viewport.addEventListener("lostpointercapture", (event) => {
+    if (event.target === viewport) stop(event);
+  });
+  viewport.addEventListener("click", (event) => {
+    if (!suppressClick || !event.detail) return;
+    suppressClick = false;
+    event.preventDefault();
+    event.stopPropagation();
+  }, { capture: true });
+}
+
+enablePointerScrolling(textViewport, dragging => { conversationDragging = dragging; });
+enablePointerScrolling(menuOverlay.querySelector(".menu-panel"));
+
 // Scroll along the rotated UI's vertical axis on the touchscreen.
-for (const viewport of document.querySelectorAll(".text-viewport, .menu-panel")) {
+const rotatedViewportSelector = "#conversationOverlay .menu-panel, .conversation-list";
+for (const viewport of document.querySelectorAll(rotatedViewportSelector)) {
   let scrollToTouch = null;
   viewport.addEventListener("touchstart", (event) => {
     scrollToTouch = null;
     const angle = document.body.dataset.rotation;
     if (angle === "0" || event.touches.length !== 1 ||
-        event.target === volumeSlider || viewport.scrollHeight <= viewport.clientHeight) return;
+        event.target === volumeSlider || event.target.closest(rotatedViewportSelector) !== viewport ||
+        viewport.scrollHeight <= viewport.clientHeight) return;
 
-    const axis = angle === "180" ? "clientY" : "clientX";
-    const direction = angle === "270" ? -1 : 1;
+    const { axis, direction } = scrollGestureAxis(angle);
     let last = event.touches[0][axis];
     let dragging = false;
     scrollToTouch = (touch) => {

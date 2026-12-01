@@ -83,6 +83,10 @@ function createGeminiChatInstance(
 
 let chat = createGeminiChatInstance();
 
+const resetSessionHistory = (): void => {
+  chat = createGeminiChatInstance();
+};
+
 const contentText = (content: Content): string => {
   return (content.parts || [])
     .map((part: any) => part.text || "")
@@ -159,8 +163,21 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
   updateLastMessageTime();
 
   const chatHistory = chat.getHistory();
+  const lastUserIndex = inputMessages.map(message => message.role).lastIndexOf("user");
+  const preceding = lastUserIndex > 0 ? inputMessages.slice(0, lastUserIndex) : [];
   const knowledgePrompt = inputMessages.find((msg) => msg.role === "system");
-  if (knowledgePrompt) {
+  if (preceding.some(message => message.role === "assistant")) {
+    const dialogue = preceding.filter(message => message.role === "user" || message.role === "assistant");
+    const instructions = preceding.filter(message => message.role === "system").map(message => message.content);
+    chat = createGeminiChatInstance(
+      [...chatHistory, ...dialogue.map(message => ({
+        role: message.role === "user" ? "user" : "model",
+        parts: [{ text: message.content }],
+      }))],
+      [systemPrompt, ...instructions].join("\n\n"),
+    );
+    inputMessages = inputMessages.slice(lastUserIndex);
+  } else if (knowledgePrompt) {
     chatHistory.push({
       parts: [{ text: knowledgePrompt.content }],
       role: "system",
@@ -371,4 +388,4 @@ const summaryTextWithLLM: SummaryTextWithLLMFunction = async (
   }
 };
 
-export default { chatWithLLMStream, resetChatHistory, summaryTextWithLLM };
+export default { chatWithLLMStream, resetChatHistory, resetSessionHistory, summaryTextWithLLM };

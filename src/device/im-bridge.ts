@@ -17,6 +17,7 @@ type WhisplayIMPayload = {
   messages?: Array<{ role: string; content: string }>;
   emoji?: string;
   imageBase64?: string;
+  conversationId?: string;
 };
 
 export type WhisplayIMApprovalRequest = {
@@ -115,9 +116,10 @@ export class WhisplayIMBridgeServer extends EventEmitter {
           if (pathname === this.sendPath) {
             const reply = payload.reply || payload.message || "";
             const imageBase64 = (payload as any).imageBase64 || "";
-            const replyEvent: { reply: string; emoji: string; imagePath?: string } = {
+            const replyEvent: { reply: string; emoji: string; imagePath?: string; conversationId?: string } = {
               reply,
               emoji: payload.emoji || "",
+              conversationId: typeof payload.conversationId === "string" ? payload.conversationId : undefined,
             };
             if (imageBase64) {
               const localPath = this.saveBase64Image(imageBase64);
@@ -262,6 +264,7 @@ export class WhisplayIMBridgeServer extends EventEmitter {
     const responseBody: any = {
       message: payload.message || "",
       messages: payload.messages || [],
+      ...(payload.conversationId ? { conversationId: payload.conversationId } : {}),
     };
     // Re-encode locally saved image as base64 for poll response
     const localImagePath = (payload as any)._localImagePath || "";

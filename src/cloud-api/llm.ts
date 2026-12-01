@@ -1,16 +1,20 @@
 import { noop } from "lodash";
 import dotenv from "dotenv";
 import { LLMServer } from "../type";
+import type { LLMProvider } from "../plugin/types";
 import {
   ChatWithLLMStreamFunction,
   ResetChatHistoryFunction,
   SummaryTextWithLLMFunction,
 } from "./interface";
-import { pluginRegistry, LLMProvider } from "../plugin";
+import { pluginRegistry } from "../plugin";
+import { isHatPlusUiEnabled } from "../utils/hat-detect";
+import { createPlusSessionProvider } from "./plus-sessions";
 
 dotenv.config();
 
 let _chatWithLLMStream: ChatWithLLMStreamFunction = noop as any;
+let conversations: LLMProvider["conversations"];
 let resetChatHistory: ResetChatHistoryFunction = noop as any;
 let summaryTextWithLLM: SummaryTextWithLLMFunction = async (text, _) => text;
 
@@ -57,16 +61,32 @@ console.log(`Current LLM Server: ${llmServer}`);
 
 // Activate LLM plugin
 try {
-  const llmProvider = pluginRegistry.activatePluginSync<"llm">("llm", llmServer);
+  const provider = pluginRegistry.activatePluginSync<"llm">("llm", llmServer);
+  const llmProvider = !provider.conversations && isHatPlusUiEnabled()
+    ? createPlusSessionProvider(provider)
+    : provider;
   _chatWithLLMStream = llmProvider.chatWithLLMStream;
   resetChatHistory = llmProvider.resetChatHistory;
+  conversations = llmProvider.conversations;
   if (llmProvider.summaryTextWithLLM) {
     summaryTextWithLLM = llmProvider.summaryTextWithLLM;
   }
 } catch (e: any) {
   console.warn(e.message);
+  if (llmServer === LLMServer.agentmeshinference || llmServer === LLMServer.agentmesha2a) {
+    const fallback: LLMProvider = {
+      chatWithLLMStream: async (_messages, partial, end) => {
+        partial("Check the Agent Mesh settings and restart Whisplay.");
+        end();
+      },
+      resetChatHistory: noop,
+    };
+    const provider = isHatPlusUiEnabled() ? createPlusSessionProvider(fallback) : fallback;
+    _chatWithLLMStream = provider.chatWithLLMStream;
+    conversations = provider.conversations;
+  }
 }
 
 const isImMode = llmServer === LLMServer.whisplayim;
 
-export { chatWithLLMStream, resetChatHistory, summaryTextWithLLM, isImMode };
+export { chatWithLLMStream, resetChatHistory, summaryTextWithLLM, isImMode, conversations };

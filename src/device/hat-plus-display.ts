@@ -18,6 +18,7 @@ import {
   type WebAudioBridgeServer,
 } from "./web-audio-bridge";
 import type { Status } from "./display";
+import type { ConversationRequest, ConversationResponse } from "../type/conversation";
 
 type ButtonHandler = () => void;
 
@@ -28,6 +29,7 @@ interface HatPlusDisplayOptions {
   onButtonPress: ButtonHandler;
   onButtonRelease: ButtonHandler;
   onAutoListeningChange: (enabled: boolean) => void;
+  onConversationRequest: (request?: ConversationRequest) => ConversationResponse;
   onCameraModeRequest: () => void;
   onCameraShutterRequest: () => void;
   onCameraBackRequest: () => void;
@@ -46,6 +48,7 @@ export class HatPlusDisplayServer implements WebAudioBridgeServer {
   private onButtonPress: ButtonHandler;
   private onButtonRelease: ButtonHandler;
   private onAutoListeningChange: (enabled: boolean) => void;
+  private onConversationRequest: HatPlusDisplayOptions["onConversationRequest"];
   private onCameraModeRequest: () => void;
   private onCameraShutterRequest: () => void;
   private onCameraBackRequest: () => void;
@@ -62,6 +65,7 @@ export class HatPlusDisplayServer implements WebAudioBridgeServer {
     this.onButtonPress = options.onButtonPress;
     this.onButtonRelease = options.onButtonRelease;
     this.onAutoListeningChange = options.onAutoListeningChange;
+    this.onConversationRequest = options.onConversationRequest;
     this.onCameraModeRequest = options.onCameraModeRequest;
     this.onCameraShutterRequest = options.onCameraShutterRequest;
     this.onCameraBackRequest = options.onCameraBackRequest;
@@ -304,6 +308,18 @@ export class HatPlusDisplayServer implements WebAudioBridgeServer {
     }
     if (data?.type === "play_complete") {
       webAudioBridge.handlePlayComplete(data.playId);
+      return;
+    }
+    if (data?.type === "get_conversations") {
+      socket.send(JSON.stringify({ type: "conversations", ...this.onConversationRequest() }));
+      return;
+    }
+    if (data?.type === "change_conversation" &&
+        (data.action === "create" || (data.action === "select" && typeof data.id === "string"))) {
+      const result = this.onConversationRequest({ action: data.action, id: data.id });
+      const payload = JSON.stringify({ type: "conversations", ...result });
+      if (result.error) socket.send(payload);
+      else this.broadcastToWebClients(payload);
       return;
     }
     if (data?.type === "get_volume") {

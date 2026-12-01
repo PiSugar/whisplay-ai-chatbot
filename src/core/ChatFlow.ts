@@ -3,10 +3,10 @@ import {
   getRecordFileDurationMs,
   splitSentences,
 } from "./../utils/index";
-import { display, onAutoListeningChange } from "../device/display";
+import { display, onAutoListeningChange, onConversationRequest, publishConversation } from "../device/display";
 import { isAutoListeningEnabled } from "../config/auto-listening";
 import { recognizeAudio, ttsProcessor } from "../cloud-api/server";
-import { isImMode } from "../cloud-api/llm";
+import { conversations, isImMode } from "../cloud-api/llm";
 import { DEFAULT_EMOJI, extractEmojis } from "../utils";
 import { StreamResponser } from "./StreamResponsor";
 import { recordingsDir } from "../utils/dir";
@@ -18,9 +18,12 @@ import {
 } from "../device/im-bridge";
 import { FlowStateMachine } from "./chat-flow/stateMachine";
 import { flowStates } from "./chat-flow/states";
+import { ConversationTranscript } from "./chat-flow/conversation-transcript";
 import { ChatFlowContext, FlowName } from "./chat-flow/types";
 import { stopMusicPlayback, isMusicPlaying } from "../device/music-player";
 import type { Status } from "../device/display";
+import type { ConversationRequest, ConversationResponse, ConversationMessage } from "../type/conversation";
+import { clearPendingCapturedImgForChat } from "../utils/image";
 
 dotEnv.config();
 
@@ -49,6 +52,7 @@ class ChatFlow implements ChatFlowContext {
   partialThinking: string = "";
   thinkingSentences: string[] = [];
   answerId: number = 0;
+  answerAbort?: AbortController;
   enableCamera: boolean = false;
   autoListeningEnabled = isAutoListeningEnabled();
   autoCapture?: ChatFlowContext["autoCapture"];
@@ -96,6 +100,10 @@ class ChatFlow implements ChatFlowContext {
   private toolDisplaySeq = 0;
   private answerDisplayTimer?: ReturnType<typeof setTimeout>;
   private lastAnswerDisplayAt = 0;
+  private readonly transcript = new ConversationTranscript();
+  private transcriptReplyKey?: string;
+  private pendingImConversations: { answerId: number; id: string }[] = [];
+  private externalReplySequence = 0;
   private shutdownPromise: Promise<void> | null = null;
 
   constructor(options: { enableCamera?: boolean } = {}) {
@@ -142,6 +150,7 @@ class ChatFlow implements ChatFlowContext {
     }
 
     onAutoListeningChange(this.setAutoListening);
+    if (conversations) onConversationRequest(this.handleConversationRequest);
     this.transitionTo("sleep");
 
     const wakeEnabled = (process.env.WAKE_WORD_ENABLED || "").toLowerCase();
@@ -159,7 +168,19 @@ class ChatFlow implements ChatFlowContext {
       this.whisplayIMBridge = new WhisplayIMBridgeServer();
       this.whisplayIMBridge.on(
         "reply",
-        (payload: { reply: string; emoji?: string; imagePath?: string }) => {
+        (payload: { reply: string; emoji?: string; imagePath?: string; conversationId?: string }) => {
+          const list = conversations?.list();
+          const index = payload.conversationId
+            ? this.pendingImConversations.findIndex(entry => entry.id === payload.conversationId)
+            : 0;
+          const pending = index >= 0 ? this.pendingImConversations.splice(index, 1)[0] : undefined;
+          const id = payload.conversationId ?? pending?.id ?? list?.activeId;
+          if (list && id && id !== list.activeId) {
+            if (list.entries.some(entry => entry.id === id)) {
+              this.transcript.add(id, { key: `${++this.externalReplySequence}:im`, role: "assistant", text: payload.reply });
+            }
+            return;
+          }
           this.pendingExternalReply = payload.reply;
           this.pendingExternalEmoji = payload.emoji || "";
           this.pendingExternalImageUrl = payload.imagePath || "";
@@ -258,6 +279,11 @@ class ChatFlow implements ChatFlowContext {
   };
 
   transitionTo = (flowName: FlowName): void => {
+    if (this.isAnswerFlow() && flowName !== this.currentFlowName) this.recordConversationReply();
+    if (this.currentFlowName === "answer" && flowName !== "answer") {
+      this.answerAbort?.abort();
+      this.answerAbort = undefined;
+    }
     if (this.currentFlowName === "wake_listening") this.autoCapture?.cancel();
     if (!(flowName === "asr" &&
       (this.currentFlowName === "listening" || this.currentFlowName === "wake_listening"))) {
@@ -281,6 +307,71 @@ class ChatFlow implements ChatFlowContext {
     }
     display({ text_input_enabled: flowName === "sleep" });
   };
+
+  private handleConversationRequest = (request?: ConversationRequest): ConversationResponse => {
+    if (!conversations) return { conversations: null };
+    const current = conversations.list();
+    if (!request || (request.action === "select" && current.activeId === request.id)) {
+      return this.currentConversation();
+    }
+    if (this.currentFlowName !== "sleep" || this.autoCapture) {
+      return { ...this.currentConversation(), error: "Wait until Whisplay is idle to switch conversations." };
+    }
+
+    try {
+      conversations.change(request);
+    } catch (error) {
+      return { ...this.currentConversation(), error: error instanceof Error ? error.message : "Unable to switch conversations." };
+    }
+
+    this.answerId += 1;
+    this.knowledgePrompts = [];
+    this.asrText = "";
+    clearPendingCapturedImgForChat();
+    display({ text: "", image: "", image_icon_visible: false, tool_placeholders: {} });
+    this.transitionTo("sleep");
+    return this.currentConversation();
+  };
+
+  private currentConversation(): ConversationResponse {
+    if (!conversations) return { conversations: null };
+    const list = conversations.list();
+    return { conversations: this.transcript.withTitles(list), messages: this.transcript.list(list.activeId) };
+  }
+
+  getActiveConversationId = (): string | undefined => {
+    const id = conversations?.list().activeId;
+    if (isImMode && id) this.pendingImConversations.push({ id, answerId: this.answerId });
+    return id;
+  };
+
+  discardExternalConversationRequest = (answerId: number): void => {
+    this.pendingImConversations = this.pendingImConversations.filter(entry => entry.answerId !== answerId);
+  };
+
+  recordConversationInput = (text: string): void => {
+    this.transcriptReplyKey = `${this.answerId}:assistant`;
+    this.recordConversationMessage({ key: `${this.answerId}:user`, role: "user", text });
+  };
+
+  recordExternalConversationReply = (): void => {
+    this.transcriptReplyKey = `${++this.externalReplySequence}:im`;
+  };
+
+  private recordConversationReply(): void {
+    if (this.transcriptReplyKey) {
+      this.recordConversationMessage({ key: this.transcriptReplyKey, role: "assistant", text: this.answerDisplayText });
+    }
+  }
+
+  private recordConversationMessage(message: ConversationMessage): void {
+    if (!conversations) return;
+    const list = conversations.list();
+    const id = list.activeId;
+    const { changed, titled } = this.transcript.add(id, message);
+    if (titled) publishConversation({ conversations: this.transcript.withTitles(list) });
+    if (changed) publishConversation({ id, message });
+  }
 
   isAnswerFlow = (): boolean => {
     return (
@@ -345,6 +436,7 @@ class ChatFlow implements ChatFlowContext {
       this.answerDisplayTimer = undefined;
       if (!this.isAnswerFlow()) return;
       this.lastAnswerDisplayAt = Date.now();
+      this.recordConversationReply();
       display({
         status: "answering",
         text: this.composeAnswerDisplayText(),
@@ -518,6 +610,7 @@ class ChatFlow implements ChatFlowContext {
     if (this.shutdownPromise) return this.shutdownPromise;
 
     this.shutdownPromise = (async () => {
+      this.answerAbort?.abort();
       this.recordingRecognition?.cancel();
       this.recordingRecognition = undefined;
       this.autoCapture?.cancel();

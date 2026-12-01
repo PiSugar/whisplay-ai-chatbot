@@ -164,9 +164,9 @@ const topLevelGroups: TopLevelGroup[] = [
   {
     key: "integration-network",
     title: "Integration & Network",
-    description: "Proxy and bridge integrations.",
+    description: "Agent Mesh, proxy and bridge integrations.",
     matches: (section) =>
-      ["Proxy Settings", "Whisplay IM bridge (use OpenClaw as IM backend)"].includes(section.title),
+      ["Agent Mesh", "Proxy Settings", "Whisplay IM bridge (use OpenClaw as IM backend)"].includes(section.title),
   },
   {
     key: "advanced",

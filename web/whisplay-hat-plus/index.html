@@ -39,7 +39,9 @@
     <!-- Scrolling text body -->
     <div class="body">
       <div class="text-viewport">
-        <div class="text-content" id="textContent"></div>
+        <div class="text-content" id="textContent" hidden></div>
+        <div class="chat-messages" id="chatMessages" role="log" aria-live="off"></div>
+        <p class="chat-status" id="chatStatus" hidden></p>
       </div>
     </div>
 
@@ -83,11 +85,21 @@
     <div class="dim" id="dim"></div>
 
     <!-- Menu button (bottom-left) -->
-    <button class="menu-btn" id="menuBtn">
+    <button class="menu-btn" id="menuBtn" type="button" aria-label="Settings">
       <svg viewBox="0 0 24 24" fill="currentColor" width="28" height="28">
         <circle cx="12" cy="5" r="2"/>
         <circle cx="12" cy="12" r="2"/>
         <circle cx="12" cy="19" r="2"/>
+      </svg>
+    </button>
+
+    <button class="conversation-btn" id="conversationBtn" type="button" aria-label="Manage conversations"
+      aria-haspopup="dialog" aria-controls="conversationOverlay" aria-expanded="false" hidden>
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+        <path d="M8 6h12M8 12h12M8 18h12"/>
+        <circle cx="4" cy="6" r="1" fill="currentColor" stroke="none"/>
+        <circle cx="4" cy="12" r="1" fill="currentColor" stroke="none"/>
+        <circle cx="4" cy="18" r="1" fill="currentColor" stroke="none"/>
       </svg>
     </button>
 
@@ -124,6 +136,13 @@
         </button>
         <p class="setting-error" id="autoListeningError" role="status" hidden></p>
       </div>
+      <fieldset class="menu-section rotation-setting" id="displayModeSetting">
+        <legend class="menu-label">Conversation display</legend>
+        <div class="rotation-options display-mode-options">
+          <label><input type="radio" name="displayMode" value="bubbles" checked /><span>Chat bubbles</span></label>
+          <label><input type="radio" name="displayMode" value="classic" /><span>Classic</span></label>
+        </div>
+      </fieldset>
       <fieldset class="menu-section rotation-setting" id="rotationSetting">
         <legend class="menu-label">Screen Rotation</legend>
         <div class="rotation-options">
@@ -151,6 +170,21 @@
             <button class="exit-confirm-btn" id="exitConfirmBtn" type="button">Exit</button>
           </div>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="menu-overlay" id="conversationOverlay" role="dialog" aria-modal="true"
+    aria-labelledby="conversationTitle" aria-hidden="true" inert>
+    <div class="menu-panel">
+      <div class="menu-header">
+        <span class="menu-title" id="conversationTitle">Conversations</span>
+        <button class="menu-close" id="conversationClose" type="button" aria-label="Close conversations">✕</button>
+      </div>
+      <ul class="conversation-list" id="conversationList" aria-label="Conversations"></ul>
+      <div class="conversation-controls">
+        <button id="newConversationBtn" type="button">New chat</button>
+        <p class="setting-error" id="conversationError" role="status" hidden></p>
       </div>
     </div>
   </div>

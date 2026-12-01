@@ -5,8 +5,9 @@ import { Socket } from "net";
 import { getCurrentTimeTag } from "../utils";
 import { WebDisplayServer } from "./web-display";
 import { HatPlusDisplayServer } from "./hat-plus-display";
+import type { ConversationRequest, ConversationResponse, ConversationMessage } from "../type/conversation";
 import { webAudioBridge } from "./web-audio-bridge";
-import { detectHatModel } from "../utils/hat-detect";
+import { detectHatModel, isHatPlusUiEnabled } from "../utils/hat-detect";
 import dotEnv from "dotenv";
 
 dotEnv.config();
@@ -77,6 +78,8 @@ export class WhisplayDisplay {
   private client = null as Socket | null;
   private buttonPressedCallback: () => void = () => {};
   private buttonReleasedCallback: () => void = () => {};
+  private conversationRequestCallback: (request?: ConversationRequest) => ConversationResponse =
+    () => ({ conversations: null });
   private autoListeningChangeCallback: (enabled: boolean) => void = () => {};
   private buttonDoubleClickCallback: (() => void) | null = null;
   private buttonDown = false;
@@ -108,7 +111,6 @@ export class WhisplayDisplay {
     const hatModel = detectHatModel();
     console.log(`[Display] Detected hat model: ${hatModel}`);
     const deviceDefault = hatModel !== "hat-plus";
-    const hatPlusDefault = hatModel === "hat-plus";
     const envDeviceEnabled = parseBoolEnv("WHISPLAY_DEVICE_ENABLED", deviceDefault);
     const daemonDetected = existsSync(this.daemonSocketPath);
     this.deviceEnabled = envDeviceEnabled || daemonDetected;
@@ -145,8 +147,7 @@ export class WhisplayDisplay {
     }
 
     // Hat Plus DSI display server
-    const hatPlusEnabled = parseBoolEnv("WHISPLAY_HAT_PLUS_ENABLED", hatPlusDefault);
-    if (hatPlusEnabled) {
+    if (isHatPlusUiEnabled()) {
       const port = parseInt(process.env.WHISPLAY_HAT_PLUS_PORT || "17881", 10);
       const host = process.env.WHISPLAY_HAT_PLUS_HOST || "0.0.0.0";
       this.hatPlusDisplay = new HatPlusDisplayServer({
@@ -156,6 +157,7 @@ export class WhisplayDisplay {
         onButtonPress: () => this.handleButtonPressedEvent(),
         onButtonRelease: () => this.handleButtonReleasedEvent(),
         onAutoListeningChange: enabled => this.autoListeningChangeCallback(enabled),
+        onConversationRequest: request => this.conversationRequestCallback(request),
         onCameraModeRequest: () => this.cameraModeRequestCallback(),
         onCameraShutterRequest: () => this.cameraShutterRequestCallback(),
         onCameraBackRequest: () => this.cameraBackRequestCallback(),
@@ -418,6 +420,15 @@ export class WhisplayDisplay {
 
   onButtonReleased(callback: () => void): void {
     this.buttonReleasedCallback = callback;
+  }
+
+  publishConversation(update: ConversationResponse | { id: string; message: ConversationMessage }): void {
+    const type = "message" in update ? "conversation_message" : "conversation_metadata";
+    this.hatPlusDisplay?.broadcastToWebClients(JSON.stringify({ type, ...update }));
+  }
+
+  onConversationRequest(callback: (request?: ConversationRequest) => ConversationResponse): void {
+    this.conversationRequestCallback = callback;
   }
 
   onAutoListeningChange(callback: (enabled: boolean) => void): void {
@@ -750,6 +761,9 @@ export const onButtonPressed =
   displayInstance.onButtonPressed.bind(displayInstance);
 export const onButtonReleased =
   displayInstance.onButtonReleased.bind(displayInstance);
+export const publishConversation = displayInstance.publishConversation.bind(displayInstance);
+export const onConversationRequest =
+  displayInstance.onConversationRequest.bind(displayInstance);
 export const onAutoListeningChange =
   displayInstance.onAutoListeningChange.bind(displayInstance);
 export const onButtonDoubleClick =

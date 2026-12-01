@@ -6,6 +6,7 @@
  */
 
 import type { ChatWithLLMStreamFunction } from "../cloud-api/interface";
+import type { ConversationList, ConversationRequest } from "../type/conversation";
 import { LLMTool, TTSResult } from "../type";
 
 // ========== Plugin Categories ==========
@@ -32,6 +33,12 @@ export interface ASRProvider {
 export interface LLMProvider {
   chatWithLLMStream: ChatWithLLMStreamFunction;
   resetChatHistory: () => void;
+  /** Clear provider state before the Plus adapter restores another conversation. */
+  resetSessionHistory?: () => void | Promise<void>;
+  conversations?: {
+    list(): ConversationList;
+    change(request: ConversationRequest): void;
+  };
   summaryTextWithLLM?: (text: string, promptPrefix: string) => Promise<string>;
 }
 
