@@ -319,7 +319,6 @@ export function registerLLMPlugins(): void {
         attachImages: inlineVision && env.USE_CAPTURED_IMAGE_IN_CHAT?.toLowerCase() !== "false",
         rememberImages: inlineVision,
         contextWindow: Number.isSafeInteger(contextSize) && contextSize > 0 ? contextSize : 4096,
-        maxToolCallDepth: 5,
       });
     },
   } as LLMPlugin);

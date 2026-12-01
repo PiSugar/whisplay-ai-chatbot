@@ -5,6 +5,7 @@ import { isEmpty } from "lodash";
 import moment from "moment";
 import { OpenAI, ClientOptions } from "openai";
 import {
+  maxToolRounds,
   shouldResetChatHistory,
   systemPrompt,
   updateLastMessageTime,
@@ -136,13 +137,18 @@ const chatWithLLMStream = async (
   invokeFunctionCallback?: (functionName: string, result?: string) => void,
   // Internal: photo captured for this turn, re-attached to tool follow-ups.
   turnImagePath: string = "",
+  toolCallRounds = 0,
 ): Promise<void> => {
   if (!atlascloud) {
     console.error("[Atlas Cloud] API key is not set.");
     endCallback();
     return;
   }
-  if (shouldResetChatHistory()) {
+  const lastUserMessage = [...inputMessages]
+    .reverse()
+    .find((msg) => msg.role === "user");
+  // A tool follow-up needs the assistant call even if the tool ran past the idle timeout.
+  if (lastUserMessage && shouldResetChatHistory()) {
     resetChatHistory();
   }
   updateLastMessageTime();
@@ -170,18 +176,19 @@ const chatWithLLMStream = async (
     messages.length = 0;
     messages.push(firstSystemMessage, ...trimmed);
   }
+  const tools =
+    atlascloudEnableTools && toolCallRounds < maxToolRounds
+      ? llmTools
+      : undefined;
   await compactMessagesForContextWindow({
     provider: "atlascloud",
     model: atlascloudModel,
     messages,
-    tools: atlascloudEnableTools ? llmTools : undefined,
+    tools,
     contextWindowResolver: resolveAtlasCloudContextWindow,
     invokeFunctionCallback,
   });
 
-  const lastUserMessage = [...inputMessages]
-    .reverse()
-    .find((msg) => msg.role === "user");
   const capturedImagePath =
     turnImagePath ||
     (useCapturedImageInChat && lastUserMessage && hasPendingCapturedImgForChat()
@@ -241,70 +248,52 @@ const chatWithLLMStream = async (
 
   let answer = "";
   let functionCalls: FunctionCall[] = [];
-  if (atlascloudUseStream) {
-    const chatCompletion = await atlascloud.chat.completions
-      .create({
+  try {
+    if (atlascloudUseStream) {
+      const chatCompletion = await atlascloud.chat.completions.create({
         model: atlascloudModel,
         messages: requestMessages as any,
         stream: true,
-        tools: atlascloudEnableTools ? llmTools : undefined,
-      })
-      .catch((error) => {
-        console.log(
-          "[Atlas Cloud] Error during chat completion request:",
-          error.message,
-        );
-        endResolve();
-        endCallback();
-        return [];
+        tools,
       });
-    let partialAnswer = "";
-    const functionCallsPackages: any[] = [];
-    for await (const chunk of chatCompletion) {
-      // Atlas Cloud may send chunks with an empty choices array (e.g. usage)
-      const delta = chunk.choices?.[0]?.delta;
-      if (!delta) continue;
-      if (delta.content) {
-        partialCallback(delta.content);
-        partialAnswer += delta.content;
+      const functionCallsPackages: any[] = [];
+      for await (const chunk of chatCompletion) {
+        // Atlas Cloud may send chunks with an empty choices array (e.g. usage).
+        const delta = chunk.choices?.[0]?.delta;
+        if (!delta) continue;
+        if (delta.content) {
+          partialCallback(delta.content);
+          answer += delta.content;
+        }
+        if (tools && delta.tool_calls) {
+          functionCallsPackages.push(...delta.tool_calls);
+        }
       }
-      if (delta.tool_calls) {
-        functionCallsPackages.push(...delta.tool_calls);
-      }
-    }
-    answer = partialAnswer;
-    functionCalls = combineFunction(functionCallsPackages);
-  } else {
-    const chatCompletion = await atlascloud.chat.completions
-      .create({
+      functionCalls = combineFunction(functionCallsPackages);
+    } else {
+      const chatCompletion = await atlascloud.chat.completions.create({
         model: atlascloudModel,
         messages: requestMessages as any,
         stream: false,
-        tools: atlascloudEnableTools ? llmTools : undefined,
-      })
-      .catch((error) => {
-        console.log(
-          "[Atlas Cloud] Error during chat completion request:",
-          error.message,
-        );
-        endResolve();
-        endCallback();
-        return null;
+        tools,
       });
-    if (
-      chatCompletion &&
-      chatCompletion.choices &&
-      chatCompletion.choices.length > 0
-    ) {
-      const msg = chatCompletion.choices[0].message;
-      answer = msg?.content || "";
-      partialCallback(answer);
-      // A complete response carries whole tool calls without a streaming
-      // `index`; use them directly (the fragment combiner would drop them).
-      functionCalls = ((msg?.tool_calls as any[]) || []).map(
-        (call: any, i: number) => ({ ...call, index: call.index ?? i }),
-      );
+      const message = chatCompletion.choices?.[0]?.message;
+      if (message) {
+        answer = message.content || "";
+        partialCallback(answer);
+        if (tools) {
+          // Complete tool calls have no streaming fragment index.
+          functionCalls = ((message.tool_calls as any[]) || []).map(
+            (call: any, i: number) => ({ ...call, index: call.index ?? i }),
+          );
+        }
+      }
     }
+  } catch (error) {
+    console.error("[Atlas Cloud] Error during chat completion:", error);
+    endResolve();
+    endCallback();
+    return promise;
   }
   messages.push({
     role: "assistant",
@@ -388,6 +377,7 @@ const chatWithLLMStream = async (
       partialThinkingCallback,
       invokeFunctionCallback,
       capturedImagePath,
+      toolCallRounds + 1,
     );
     return;
   } else {

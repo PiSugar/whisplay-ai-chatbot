@@ -4,6 +4,7 @@ import * as path from "path";
 import moment from "moment";
 import { isEmpty } from "lodash";
 import {
+  maxToolRounds,
   shouldResetChatHistory,
   systemPrompt,
   updateLastMessageTime,
@@ -11,10 +12,7 @@ import {
 import { llmTools, llmFuncMap } from "../../config/llm-tools";
 import dotenv from "dotenv";
 import { FunctionCall, Message, ToolReturnTag } from "../../type";
-import {
-  ChatWithLLMStreamFunction,
-  SummaryTextWithLLMFunction,
-} from "../interface";
+import { SummaryTextWithLLMFunction } from "../interface";
 import { chatHistoryDir } from "../../utils/dir";
 import {
   extractToolResponse,
@@ -144,13 +142,15 @@ const toAnthropicTools = (): Anthropic.Tool[] => {
   }));
 };
 
-const chatWithLLMStream: ChatWithLLMStreamFunction = async (
+const chatWithLLMStream = async (
   inputMessages: Message[] = [],
   partialCallback: (partialAnswer: string) => void,
   endCallback: () => void,
   partialThinkingCallback?: (partialThinking: string) => void,
   invokeFunctionCallback?: (functionName: string, result?: string) => void,
+  toolCallRounds = 0,
 ): Promise<void> => {
+  const canCallTools = toolCallRounds < maxToolRounds;
   if (!client) {
     console.error("Anthropic API key is not set.");
     return;
@@ -164,7 +164,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
     provider: "anthropic",
     model: anthropicModel,
     messages,
-    tools: anthropicEnableTools ? llmTools : undefined,
+    tools: anthropicEnableTools && canCallTools ? llmTools : undefined,
     outputReserveTokens: anthropicMaxTokens,
     invokeFunctionCallback,
   });
@@ -184,7 +184,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
     const systemMsg =
       messages.find((m) => m.role === "system")?.content || systemPrompt;
     const anthropicMessages = toAnthropicMessages(messages);
-    const anthropicTools = anthropicEnableTools ? toAnthropicTools() : undefined;
+    const anthropicTools = anthropicEnableTools && canCallTools ? toAnthropicTools() : undefined;
 
     const requestParams: Anthropic.MessageCreateParamsStreaming = {
       model: anthropicModel,
@@ -257,10 +257,10 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
     messages.push({
       role: "assistant",
       content: partialAnswer,
-      tool_calls: toolCalls.length > 0 ? toolCalls : undefined,
+      tool_calls: canCallTools && toolCalls.length > 0 ? toolCalls : undefined,
     });
 
-    if (!isEmpty(toolCalls)) {
+    if (canCallTools && !isEmpty(toolCalls)) {
       const results = await Promise.all(
         toolCalls.map(async (call: FunctionCall) => {
           const {
@@ -338,6 +338,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
         },
         partialThinkingCallback,
         invokeFunctionCallback,
+        toolCallRounds + 1,
       );
       return;
     } else {

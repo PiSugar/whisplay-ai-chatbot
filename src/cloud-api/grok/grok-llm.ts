@@ -4,6 +4,7 @@ import * as path from "path";
 import moment from "moment";
 import { get, isEmpty } from "lodash";
 import {
+  maxToolRounds,
   shouldResetChatHistory,
   systemPrompt,
   updateLastMessageTime,
@@ -12,10 +13,7 @@ import { combineFunction, formatToolResultsForLog } from "../../utils";
 import { llmTools, llmFuncMap } from "../../config/llm-tools";
 import dotenv from "dotenv";
 import { FunctionCall, Message, ToolReturnTag } from "../../type";
-import {
-  ChatWithLLMStreamFunction,
-  SummaryTextWithLLMFunction,
-} from "../interface";
+import { SummaryTextWithLLMFunction } from "../interface";
 import { chatHistoryDir } from "../../utils/dir";
 import {
   extractToolResponse,
@@ -48,13 +46,15 @@ const resetChatHistory = (): void => {
   });
 };
 
-const chatWithLLMStream: ChatWithLLMStreamFunction = async (
+const chatWithLLMStream = async (
   inputMessages: Message[] = [],
   partialCallback: (partialAnswer: string) => void,
   endCallback: () => void,
   partialThinkingCallback?: (partialThinking: string) => void,
   invokeFunctionCallback?: (functionName: string, result?: string) => void,
+  toolCallRounds = 0,
 ): Promise<void> => {
+  const canCallTools = toolCallRounds < maxToolRounds;
   if (!grokAccessToken) {
     console.error("Grok access token is not set.");
     return;
@@ -68,7 +68,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
     provider: "grok",
     model: grokLLMModel,
     messages,
-    tools: llmTools,
+    tools: canCallTools ? llmTools : undefined,
     invokeFunctionCallback,
   });
   let endResolve: () => void = () => {};
@@ -90,7 +90,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
         model: grokLLMModel,
         messages,
         stream: true,
-        tools: llmTools,
+        tools: canCallTools ? llmTools : undefined,
         temperature: 0.7,
       },
       {
@@ -139,12 +139,12 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
 
     response.data.on("end", async () => {
       console.log("Stream ended");
-      const functionCalls = combineFunction(functionCallsPackages);
+      const functionCalls = canCallTools ? combineFunction(functionCallsPackages) : [];
       console.log("functionCalls: ", JSON.stringify(functionCalls));
       messages.push({
         role: "assistant",
         content: partialAnswer,
-        tool_calls: functionCalls,
+        tool_calls: functionCalls.length ? functionCalls : undefined,
       });
 
       if (!isEmpty(functionCalls)) {
@@ -226,6 +226,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
           },
           partialThinkingCallback,
           invokeFunctionCallback,
+          toolCallRounds + 1,
         );
         return;
       } else {

@@ -3,6 +3,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { LLMTool } from "../../type";
 import {
+  maxToolRounds,
   shouldResetChatHistory,
   systemPrompt,
   updateLastMessageTime,
@@ -11,11 +12,15 @@ import { gemini, geminiModel } from "./gemini";
 import { llmFuncMap, llmToolsForGemini } from "../../config/llm-tools";
 import dotenv from "dotenv";
 import { FunctionCall, Message } from "../../type";
+import { SummaryTextWithLLMFunction } from "../interface";
 import {
-  ChatWithLLMStreamFunction,
-  SummaryTextWithLLMFunction,
-} from "../interface";
-import { ToolListUnion, ToolUnion, Part, Content } from "@google/genai";
+  Content,
+  FunctionCallingConfigMode,
+  GenerateContentConfig,
+  Part,
+  ToolListUnion,
+  ToolUnion,
+} from "@google/genai";
 import moment from "moment";
 import { chatHistoryDir } from "../../utils/dir";
 import {
@@ -57,21 +62,20 @@ const convertToolsToGeminiFormat = (tools: LLMTool[]): ToolListUnion => {
   ];
 };
 
+let chatConfig: GenerateContentConfig;
+
 function createGeminiChatInstance(
   history?: Content[],
   customSystemPrompt?: string,
 ) {
-  return gemini?.chats.create({
-    model: geminiModel,
-    config: {
-      tools: convertToolsToGeminiFormat(llmToolsForGemini),
-      systemInstruction: {
-        parts: [{ text: customSystemPrompt || systemPrompt }],
-        role: "system",
-      },
+  chatConfig = {
+    tools: convertToolsToGeminiFormat(llmToolsForGemini),
+    systemInstruction: {
+      parts: [{ text: customSystemPrompt || systemPrompt }],
+      role: "system",
     },
-    history,
-  })!;
+  };
+  return gemini?.chats.create({ model: geminiModel, config: chatConfig, history })!;
 }
 
 let chat = createGeminiChatInstance();
@@ -132,13 +136,15 @@ const compactGeminiHistory = async (
   chat = createGeminiChatInstance(nextHistory, nextSystemPrompt);
 };
 
-const chatWithLLMStream: ChatWithLLMStreamFunction = async (
+const chatWithLLMStream = async (
   inputMessages: Message[] = [],
   partialCallback: (partialAnswer: string) => void,
   endCallback: () => void,
   partialThinkingCallback?: (partialThinking: string) => void,
   invokeFunctionCallback?: (functionName: string, result?: string) => void,
+  toolCallRounds = 0,
 ): Promise<void> => {
+  const canCallTools = toolCallRounds < maxToolRounds;
   if (!gemini || !chat) {
     console.error("Google Gemini API key is not set.");
     return;
@@ -225,6 +231,12 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
 
     const response = await chat.sendMessageStream({
       message: geminiPart,
+      config: canCallTools
+        ? undefined
+        : {
+            ...chatConfig,
+            toolConfig: { functionCallingConfig: { mode: FunctionCallingConfigMode.NONE } },
+          },
     });
 
     for await (const chunk of response) {
@@ -236,7 +248,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
 
       // Handle function calls
       const functionCalls = chunk.functionCalls;
-      if (functionCalls) {
+      if (canCallTools && functionCalls) {
         functionCalls.forEach((call: any) => {
           functionCallsPackages.push({
             id: `call_${Date.now()}_${Math.random()}`,
@@ -308,6 +320,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
         },
         partialThinkingCallback,
         invokeFunctionCallback,
+        toolCallRounds + 1,
       );
       return;
     } else {
