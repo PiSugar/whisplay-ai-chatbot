@@ -15,15 +15,7 @@ The HAT+ image includes the PiSugar battery kernel module for each shipped kerne
 
 ## Pi 5 Offline alternatives
 
-The same version-tag release also includes `whisplay-pi5-offline.img.gz` for
-Whisplay HAT and `whisplay-pi5-offline-plus.img.gz` for Whisplay HAT+. They
-bundle Faster Whisper `tiny`, Gemma `gemma4:e2b`, Piper `en_US-amy-medium`,
-and openWakeWord `hey_jarvis`. The chatbot manages both speech servers.
-Gemma thinking is disabled by default.
-
-The releases list the packaged software for each image. For a split image,
-download every part and follow the release notes to verify and join them before
-extracting the `.img` file.
+See the setup guide for both Whisplay HAT (SPI LCD) and Whisplay HAT+ (MIPI DSI touchscreen). [Pi 5 Offline image setup](pi5-offline-image.md)
 
 ## Flash and start
 
