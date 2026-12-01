@@ -203,6 +203,8 @@ enabled, use the on-screen camera control on supported displays.
 
 [Whisplay Chatbot Case (FDM) for Pi5 & LLM8850](https://github.com/PiSugar/suit-cases/tree/main/pi5-whisplay-chatbot-llm8850)
 
+[Whisplay Plus Chatbot Case (FDM) for Pi5](https://github.com/PiSugar/suit-cases/tree/main/pi5-whisplay-plus-chatbot)
+
 ## AI Accelerator Card Support
 
 [EASY EAI EAI182X-M2 offline chat, vision, ASR, and TTS](docs/eai182x-m2.md)
