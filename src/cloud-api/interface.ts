@@ -6,7 +6,9 @@ export type ChatWithLLMStreamFunction = (
   partialCallback: (partialAnswer: string) => void,
   endCallBack: () => void,
   partialThinkingCallback?: (partialThinking: string) => void,
-  invokeFunctionCallback?: (functionName: string, result?: string) => void
+  invokeFunctionCallback?: (functionName: string, result?: string) => void,
+  /** Tool-calling rounds already completed for the current user turn. Defaults to 0. */
+  toolCallRounds?: number,
 ) => Promise<any>;
 export type SummaryTextWithLLMFunction = (text: string, promptPrefix: string) => Promise<string>;
 export type ResetChatHistoryFunction = () => void;

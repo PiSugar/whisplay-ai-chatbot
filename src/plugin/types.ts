@@ -5,7 +5,8 @@
  * Third-party plugin developers should implement these interfaces.
  */
 
-import { Message, LLMTool, TTSResult } from "../type";
+import type { ChatWithLLMStreamFunction } from "../cloud-api/interface";
+import { LLMTool, TTSResult } from "../type";
 
 // ========== Plugin Categories ==========
 
@@ -29,13 +30,7 @@ export interface ASRProvider {
 
 /** LLM (Large Language Model) provider */
 export interface LLMProvider {
-  chatWithLLMStream: (
-    inputMessages: Message[],
-    partialCallback: (partialAnswer: string) => void,
-    endCallBack: () => void,
-    partialThinkingCallback?: (partialThinking: string) => void,
-    invokeFunctionCallback?: (functionName: string, result?: string) => void,
-  ) => Promise<any>;
+  chatWithLLMStream: ChatWithLLMStreamFunction;
   resetChatHistory: () => void;
   summaryTextWithLLM?: (text: string, promptPrefix: string) => Promise<string>;
 }

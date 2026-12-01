@@ -23,6 +23,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
   endCallBack,
   partialThinkingCallback?,
   invokeFunctionCallback?,
+  toolCallRounds?,
 ) => {
   const isTopLevel = functionCallDepth === 0;
   functionCallDepth++;
@@ -39,6 +40,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
       endCallBack,
       partialThinkingCallback,
       invokeFunctionCallback,
+      toolCallRounds,
     );
   } finally {
     if (isTopLevel) {

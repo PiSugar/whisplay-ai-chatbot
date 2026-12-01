@@ -18,6 +18,14 @@ const wakeWordConversationToolPrompt = automaticConversationEnabled
 // default 5 minutes
 export const CHAT_HISTORY_RESET_TIME = parseInt(process.env.CHAT_HISTORY_RESET_TIME || "300" , 10) * 1000; // convert to milliseconds
 
+const maxToolRoundsEnv = process.env.LLM_MAX_TOOL_ROUNDS?.trim();
+const parsedMaxToolRounds = Number(maxToolRoundsEnv || NaN);
+export const configuredMaxToolRounds =
+  Number.isSafeInteger(parsedMaxToolRounds) && parsedMaxToolRounds >= 0
+    ? parsedMaxToolRounds
+    : undefined;
+export const maxToolRounds = configuredMaxToolRounds ?? 5;
+
 export let lastMessageTime = 0;
 
 export const updateLastMessageTime = (): void => {

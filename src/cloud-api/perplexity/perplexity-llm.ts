@@ -4,6 +4,7 @@ import * as path from "path";
 import moment from "moment";
 import { get, isEmpty } from "lodash";
 import {
+  maxToolRounds,
   shouldResetChatHistory,
   systemPrompt,
   updateLastMessageTime,
@@ -57,7 +58,9 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
   endCallback: () => void,
   _partialThinkingCallback?: (partialThinking: string) => void,
   invokeFunctionCallback?: (functionName: string, result?: string) => void,
+  toolCallRounds = 0,
 ): Promise<void> => {
+  const canCallTools = toolCallRounds < maxToolRounds;
   if (!perplexityApiKey) {
     console.error("[Perplexity] API key is not set.");
     endCallback();
@@ -72,7 +75,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
     provider: "perplexity",
     model: perplexityModel,
     messages,
-    tools: perplexityEnableTools ? llmTools : undefined,
+    tools: perplexityEnableTools && canCallTools ? llmTools : undefined,
     invokeFunctionCallback,
   });
 
@@ -96,7 +99,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
         model: perplexityModel,
         messages,
         stream: true,
-        ...(perplexityEnableTools ? { tools: llmTools } : {}),
+        ...(perplexityEnableTools && canCallTools ? { tools: llmTools } : {}),
         temperature: 0.7,
       },
       {
@@ -143,11 +146,11 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
 
     response.data.on("end", async () => {
       console.log("[Perplexity] Stream ended");
-      const functionCalls = combineFunction(functionCallsPackages);
+      const functionCalls = perplexityEnableTools && canCallTools ? combineFunction(functionCallsPackages) : [];
       messages.push({
         role: "assistant",
         content: partialAnswer,
-        tool_calls: functionCalls,
+        tool_calls: functionCalls.length ? functionCalls : undefined,
       });
 
       if (!isEmpty(functionCalls)) {
@@ -223,6 +226,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
           },
           _partialThinkingCallback,
           invokeFunctionCallback,
+          toolCallRounds + 1,
         );
         return;
       } else {

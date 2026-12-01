@@ -5,6 +5,7 @@ import * as path from "path";
 import { isEmpty } from "lodash";
 import moment from "moment";
 import {
+  maxToolRounds,
   shouldResetChatHistory,
   systemPrompt,
   updateLastMessageTime,
@@ -14,6 +15,7 @@ import { combineFunction, formatToolResultsForLog } from "../../utils";
 import { openai } from "./openai";
 import { llmFuncMap, llmTools } from "../../config/llm-tools";
 import {
+  ChatWithLLMStreamFunction,
   SummaryTextWithLLMFunction,
 } from "../interface";
 import { chatHistoryDir } from "../../utils/dir";
@@ -193,7 +195,6 @@ type ChatProviderOptions = {
   rememberImages?: boolean;
   maxMessages?: number;
   contextWindow?: number;
-  maxToolCallDepth?: number;
 };
 
 /** Share OpenAI-compatible chat, tools, and history with local providers. */
@@ -209,7 +210,6 @@ export function createOpenaiChatProvider({
   rememberImages = false,
   maxMessages = 0,
   contextWindow,
-  maxToolCallDepth = Infinity,
 }: ChatProviderOptions) {
   const chatHistoryFileName = `${provider}_chat_history_${moment().format(
     "YYYY-MM-DD_HH-mm-ss",
@@ -227,15 +227,16 @@ export function createOpenaiChatProvider({
     });
   };
 
-  const chatWithLLMStream = async (
+  const chatWithLLMStreamInternal = async (
     inputMessages: Message[] = [],
     partialCallback: (partial: string) => void,
     endCallback: () => void,
     partialThinkingCallback?: (partialThinking: string) => void,
     invokeFunctionCallback?: (functionName: string, result?: string) => void,
+    toolCallRounds = 0,
     previousResponseId?: string,
-    toolCallDepth = 0,
   ): Promise<void> => {
+    const canCallTools = includeTools && toolCallRounds < maxToolRounds;
     if (!client) {
       throw new Error("OpenAI API key is not set.");
     }
@@ -266,7 +267,7 @@ export function createOpenaiChatProvider({
       contextWindowResolver: contextWindow ? async () => contextWindow : undefined,
       model,
       messages,
-      tools: includeTools ? openaiTools : undefined,
+      tools: canCallTools ? openaiTools : undefined,
       invokeFunctionCallback,
     });
     const lastUserMessage = [...inputMessages]
@@ -318,7 +319,7 @@ export function createOpenaiChatProvider({
             input: responseInput,
             previous_response_id: previousResponseId,
             stream: true,
-            tools: includeTools ? openaiResponseTools : undefined,
+            tools: canCallTools ? openaiResponseTools : undefined,
           });
           for await (const event of responseStream) {
             if (event.type === "response.created") {
@@ -351,7 +352,7 @@ export function createOpenaiChatProvider({
             input: responseInput,
             previous_response_id: previousResponseId,
             stream: false,
-            tools: includeTools ? openaiResponseTools : undefined,
+            tools: canCallTools ? openaiResponseTools : undefined,
           });
           responseApiResponseId = response.id;
           answer = response.output_text || "";
@@ -365,7 +366,7 @@ export function createOpenaiChatProvider({
           model,
           messages: requestMessages as any,
           stream: true,
-          tools: includeTools ? openaiTools : undefined,
+          tools: canCallTools ? openaiTools : undefined,
         });
         const functionCallsPackages: any[] = [];
         for await (const chunk of chatCompletion) {
@@ -391,7 +392,7 @@ export function createOpenaiChatProvider({
           model,
           messages: requestMessages as any,
           stream: false,
-          tools: includeTools ? openaiTools : undefined,
+          tools: canCallTools ? openaiTools : undefined,
         });
         if (chatCompletion.choices.length > 0) {
           const msg = chatCompletion.choices[0].message;
@@ -407,7 +408,7 @@ export function createOpenaiChatProvider({
       );
       throw error;
     }
-    const invokeTools = !isEmpty(functionCalls) && toolCallDepth < maxToolCallDepth;
+    const invokeTools = canCallTools && !isEmpty(functionCalls);
     messages.push({
       role: "assistant",
       content: answer,
@@ -458,7 +459,7 @@ export function createOpenaiChatProvider({
         tool_call_id: id as string,
       }));
 
-      await chatWithLLMStream(
+      await chatWithLLMStreamInternal(
         newMessages,
         partialCallback,
         () => {
@@ -467,8 +468,8 @@ export function createOpenaiChatProvider({
         },
         partialThinkingCallback,
         invokeFunctionCallback,
+        toolCallRounds + 1,
         responseApiResponseId,
-        toolCallDepth + 1,
       );
       return;
     } else {
@@ -477,6 +478,8 @@ export function createOpenaiChatProvider({
     }
     return promise;
   };
+
+  const chatWithLLMStream: ChatWithLLMStreamFunction = chatWithLLMStreamInternal;
 
   const summaryTextWithLLM: SummaryTextWithLLMFunction = async (
     text: string,

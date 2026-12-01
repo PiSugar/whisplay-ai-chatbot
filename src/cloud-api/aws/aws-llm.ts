@@ -11,10 +11,13 @@ import {
   ToolConfiguration
 } from "@aws-sdk/client-bedrock-runtime";
 import type { ConverseStreamCommandInput, SystemContentBlock } from "@aws-sdk/client-bedrock-runtime";
-import { shouldResetChatHistory, systemPrompt, updateLastMessageTime } from "../../config/llm-config";
+import { maxToolRounds, shouldResetChatHistory, systemPrompt, updateLastMessageTime } from "../../config/llm-config";
 import { llmTools, llmFuncMap } from "../../config/llm-tools";
 import { FunctionCall, Message, ToolReturnTag } from "../../type";
-import { ChatWithLLMStreamFunction, SummaryTextWithLLMFunction } from "../interface";
+import {
+  ChatWithLLMStreamFunction,
+  SummaryTextWithLLMFunction,
+} from "../interface";
 import { chatHistoryDir } from "../../utils/dir";
 import { extractToolResponse, stimulateStreamResponse } from "../../config/common";
 import { AWS_REGION, getAwsCredentials, hasAwsCredentials, awsBedrockModel } from "./aws";
@@ -150,8 +153,10 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
   partialCallback: (partialAnswer: string) => void,
   endCallback: () => void,
   partialThinkingCallback?: (partialThinking: string) => void,
-  invokeFunctionCallback?: (functionName: string, result?: string) => void
+  invokeFunctionCallback?: (functionName: string, result?: string) => void,
+  toolCallRounds = 0,
 ): Promise<void> => {
+  const canCallTools = toolCallRounds < maxToolRounds;
   if (!client) {
     console.error("AWS credentials are not set.");
     return;
@@ -167,7 +172,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
     provider: "aws",
     model: awsBedrockModel,
     messages,
-    tools: llmTools,
+    tools: canCallTools ? llmTools : undefined,
     invokeFunctionCallback,
   });
 
@@ -194,7 +199,12 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
         : "";
 
     const bedrockMessages = toBedrockMessages(messages, capturedImagePath, lastUserMessageIndex);
-    const toolConfig = toBedrockTools();
+    // Bedrock requires tool configuration when tool results are in the history.
+    const hasToolHistory = messages.some((message) => message.role === "tool");
+    const toolConfig = canCallTools || hasToolHistory ? toBedrockTools() : undefined;
+    if (!canCallTools && toolConfig) {
+      systemMsgs.push({ text: "Answer using the available information without calling any more tools." });
+    }
 
     let commandParam: ConverseStreamCommandInput = {
       modelId: awsBedrockModel,
@@ -245,10 +255,10 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
     messages.push({
       role: "assistant",
       content: partialAnswer,
-      tool_calls: toolCalls.length > 0 ? toolCalls : undefined,
+      tool_calls: canCallTools && toolCalls.length > 0 ? toolCalls : undefined,
     });
 
-    if (!isEmpty(toolCalls)) {
+    if (canCallTools && !isEmpty(toolCalls)) {
       const results = await Promise.all(
         toolCalls.map(async (call: FunctionCall) => {
           const { function: { arguments: argString, name }, id } = call;
@@ -295,6 +305,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
         },
         partialThinkingCallback,
         invokeFunctionCallback,
+        toolCallRounds + 1,
       );
       return;
     } else {

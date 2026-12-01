@@ -5,6 +5,7 @@ import { isEmpty } from "lodash";
 import moment from "moment";
 import { OpenAI, ClientOptions } from "openai";
 import {
+  maxToolRounds,
   shouldResetChatHistory,
   systemPrompt,
   updateLastMessageTime,
@@ -107,7 +108,9 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
   endCallback: () => void,
   partialThinkingCallback?: (partialThinking: string) => void,
   invokeFunctionCallback?: (functionName: string, result?: string) => void,
+  toolCallRounds = 0,
 ): Promise<void> => {
+  const canCallTools = toolCallRounds < maxToolRounds;
   if (!openrouter) {
     console.error("[OpenRouter] API key is not set.");
     endCallback();
@@ -142,7 +145,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
     provider: "openrouter",
     model: openrouterModel,
     messages,
-    tools: openrouterEnableTools ? llmTools : undefined,
+    tools: openrouterEnableTools && canCallTools ? llmTools : undefined,
     contextWindowResolver: resolveOpenRouterContextWindow,
     invokeFunctionCallback,
   });
@@ -208,7 +211,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
         model: openrouterModel,
         messages: requestMessages as any,
         stream: true,
-        tools: openrouterEnableTools ? llmTools : undefined,
+        tools: openrouterEnableTools && canCallTools ? llmTools : undefined,
       })
       .catch((error) => {
         console.log(
@@ -238,7 +241,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
         model: openrouterModel,
         messages: requestMessages as any,
         stream: false,
-        tools: openrouterEnableTools ? llmTools : undefined,
+        tools: openrouterEnableTools && canCallTools ? llmTools : undefined,
       })
       .catch((error) => {
         console.log(
@@ -260,6 +263,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
       functionCalls = combineFunction((msg?.tool_calls as any) || []);
     }
   }
+  if (!openrouterEnableTools || !canCallTools) functionCalls = [];
   messages.push({
     role: "assistant",
     content: answer,
@@ -339,6 +343,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
       },
       partialThinkingCallback,
       invokeFunctionCallback,
+      toolCallRounds + 1,
     );
     return;
   } else {
