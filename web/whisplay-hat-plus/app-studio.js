@@ -863,7 +863,7 @@
     renderSession();
   });
 
-  enablePointerScrolling(grid);
+  const cancelGridScroll = enablePointerScrolling(grid);
   enablePointerScrolling(messages, undefined, true);
   enablePointerScrolling(settings, undefined, true);
   let gesture;
@@ -902,6 +902,7 @@
       }
       gesture.dragging = true;
       suppressClick = true;
+      cancelGridScroll(event);
       viewport.setPointerCapture(event.pointerId);
       pages.classList.add("dragging");
     }
@@ -919,10 +920,13 @@
       const { horizontal } = swipeDelta(event, gesture);
       const toApps = gesture.tab === "chat";
       const distance = horizontal * (toApps ? -1 : 1);
+      // Commit the dragged position before changing the transform target.
+      // A quick release can arrive before Chromium has rendered the last move.
+      pages.getBoundingClientRect();
+      pages.classList.remove("dragging");
       if (commit && canSwitchTab() && distance >= Math.min(60, viewport.clientWidth * .18)) {
         selectTab(toApps ? "apps" : "chat");
       }
-      pages.classList.remove("dragging");
       pages.style.removeProperty("--tab-drag");
     }
     gesture = undefined;

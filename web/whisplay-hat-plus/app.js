@@ -1005,6 +1005,7 @@ function enablePointerScrolling(viewport, onDrag = () => {}, nativeTouch = false
     event.preventDefault();
     event.stopPropagation();
   }, { capture: true });
+  return stop;
 }
 
 enablePointerScrolling(textViewport, dragging => { conversationDragging = dragging; });

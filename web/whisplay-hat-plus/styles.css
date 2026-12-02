@@ -1182,6 +1182,7 @@ body:is([data-rotation="90"], [data-rotation="180"], [data-rotation="270"])
   gap: 10px;
   overflow: auto;
   overscroll-behavior: contain;
+  touch-action: none;
 }
 
 .studio-card {
