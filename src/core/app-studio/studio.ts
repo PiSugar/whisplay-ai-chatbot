@@ -9,6 +9,7 @@ import { z } from "zod";
 import type { CodingTool, CodingMessage, CodingModel } from "./coding-model";
 import { codingModelName } from "./coding-model-config";
 import { appApiOrigins, appFiles, maxAppLength } from "./app-files";
+import type { PiSugarBatteryInfo } from "../../device/battery";
 
 export interface AppVoiceCapture {
   result: Promise<string | undefined>;
@@ -19,6 +20,7 @@ export interface AppVoiceCapture {
 export type AppStudioDevice = {
   camera: boolean;
   battery: boolean;
+  piSugarBattery?: PiSugarBatteryInfo | null;
   browserAudio: boolean;
   appHardware?: { led: boolean; button: boolean; gyroscope: boolean; magnetometer: boolean };
 };
@@ -103,6 +105,8 @@ const modelAction = z.discriminatedUnion("action", [
 const systemPrompt = `You build self-contained touchscreen apps for Whisplay HAT Plus.
 Use a responsive index.html with optional relative CSS, JavaScript, SVG, JSON and text files,
 a viewport meta tag, large touch targets, and layouts that fit small portrait and landscape screens.
+Design scrolling for swipes and drags across the content. The kiosk provides dark scrollbars and
+drag scrolling by default. For a custom drag surface, set data-whisplay-no-drag on that element.
 The app runs in an opaque sandboxed Chromium iframe. Browser storage, direct GPIO, microphone,
 camera and host process access are unavailable. Fetch only relative assets or the allowed HTTPS API origins below.
 External APIs must support CORS for an opaque origin (Origin: null). Never embed credentials. Use browser
@@ -112,10 +116,19 @@ install steps or external dependencies.
 An app may choose its own exit control or gesture. Return to the Apps list by calling
 parent.postMessage({type:"whisplay_app_exit"}, "*"). The host also provides an Apps button.
 For live battery level and connectivity, send parent.postMessage({type:"whisplay_app_status"}, "*")
-and listen for a message from parent of type "whisplay_app_status" with batteryLevel (number or null)
-and networkConnected (boolean).
+and listen for a message from parent of type "whisplay_app_status" with batteryLevel (percent or null),
+battery and networkConnected (boolean). The PiSugar battery object is {model, level, charging}, or null
+if absent. Level is a percent and charging is a boolean; either may be null when unknown.
 For board, OS, kernel, architecture, CPU count, uptime and memory (bytes), send type
 "whisplay_app_system" to parent and listen for the same type with a system object.
+Memory is system.memory = {total, free, available, used}, each in bytes.
+The same live battery object is available at system.battery, including in backend.js.
+For separate backend logic, include backend.js in files, without importing it in index.html.
+Define globalThis.appBackend = { onStart(system), handleRequest(method, params, system), onStop(system) }.
+Only handleRequest is required. All handlers are synchronous and can keep state in backend.js while the app is open.
+Send parent.postMessage({type:"whisplay_app_backend", requestId:"1", method:"stats", params:{}}, "*").
+Listen for that type from parent with matching requestId and result or error. The backend gets a current system
+snapshot on every call. It cannot access Node modules, files, timers, or the network.
 Use the HAT+ peripherals through parent.postMessage({type:"whisplay_app_hardware", action}, "*").
 Send action "info" and listen for message type "whisplay_app_hardware", event "ready", with boolean capabilities
 led, button, gyroscope, magnetometer and speaker. To set the RGB LED, send action "led" with color "#RRGGBB".
@@ -352,6 +365,7 @@ export class AppStudio {
         microphoneCapture: device.browserAudio ? "browser" : "ALSA",
         cameraAvailableToChatbot: device.camera,
         batteryAvailable: device.battery,
+        piSugarBattery: device.piSugarBattery ?? null,
         appHardware: device.appHardware,
         physicalButtonBcm: 17,
         activeLowRgbBcm: { red: 25, green: 24, blue: 23 },

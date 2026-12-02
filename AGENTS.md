@@ -371,7 +371,11 @@ ordinary chat conversation. `CODING_LLM_PROVIDER` selects a separate model
 client. Per-app source and dialogue are saved atomically in `.whisplay-apps/`.
 Generated apps run in an opaque iframe with an index.html entry point and
 optional revision-scoped assets. They can request battery, connectivity and
-system status through the host. `WHISPLAY_APP_API_ORIGINS` authorizes direct
+system status through the host. An optional backend.js runs per app lease in
+a QuickJS WebAssembly sandbox and receives a system snapshot on each request.
+The prompt and runtime expose PiSugar 2/3 model, percent and charging state
+from the kernel power supply or PiSugar Power Manager.
+The kiosk supplies default drag scrolling and dark scrollbars. `WHISPLAY_APP_API_ORIGINS` authorizes direct
 browser fetches to configured HTTPS origins. A running app leases the HAT+ RGB LED, physical button and motion
 sensors from the kiosk. Exiting releases the peripherals and returns to the
 launcher or the conversation that opened the app. Generation reports build

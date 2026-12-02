@@ -1,6 +1,6 @@
 const assert = require("node:assert/strict");
 const { randomUUID } = require("node:crypto");
-const { mkdtempSync, rmSync } = require("node:fs");
+const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
@@ -479,4 +479,67 @@ test("app packages persist and accept atomic file edits", async t => {
   assert.equal(studio.session(id).files, undefined);
   await assert.rejects(studio.generate(id, "Invalid path", device, signal, () => {}), /could not be read/);
   assert.equal(studio.package(id).revision, 2);
+});
+
+test("app backend keeps per-launch state, receives memory, and interrupts runaway code", async () => {
+  const { AppBackend } = require("../dist/device/app-backend");
+  const source = `let count = 0;
+    globalThis.appBackend = {
+      onStart() { count = 1; },
+      handleRequest(method, params, system) {
+        if (method === "runaway") while (true) {}
+        return { count: count++, value: params.value, memory: system.memory, requireType: typeof require };
+      },
+      onStop() {}
+    };`;
+  const backend = await AppBackend.start(source);
+  try {
+    const first = backend.request("stats", { value: 8 });
+    assert.equal(first.count, 1);
+    assert.equal(first.value, 8);
+    assert.equal(first.requireType, "undefined");
+    assert.ok(first.memory.total > 0);
+    assert.equal(first.memory.available + first.memory.used, first.memory.total);
+    assert.equal(backend.request("stats", {}).count, 2);
+    assert.throws(() => backend.request("runaway"), /execution limit/);
+  } finally {
+    backend.close();
+  }
+  const reopened = await AppBackend.start(source);
+  try {
+    assert.equal(reopened.request("stats", {}).count, 1);
+  } finally {
+    reopened.close();
+  }
+});
+
+test("PiSugar battery telemetry recognizes installed models and reaches the coding prompt", async t => {
+  const { readPiSugarPowerSupply } = require("../dist/device/battery");
+  const root = tempApps(t);
+  const battery = path.join(root, "BAT0");
+  mkdirSync(battery);
+  const set = (key, value) => writeFileSync(path.join(battery, key), value);
+  set("model_name", "Generic laptop battery");
+  assert.equal(readPiSugarPowerSupply(root), null);
+  set("model_name", "PiSugar 2 Pro\n");
+  set("present", "1\n");
+  set("capacity", "71\n");
+  set("status", "Charging\n");
+  assert.deepEqual(readPiSugarPowerSupply(root), { model: "PiSugar 2 Pro", level: 71, charging: true });
+
+  set("model_name", "PiSugar 3");
+  set("status", "Full");
+  const piSugarBattery = readPiSugarPowerSupply(root);
+  assert.deepEqual(piSugarBattery, { model: "PiSugar 3", level: 71, charging: false });
+  const studio = new AppStudio("mock", tempApps(t), () => async system => {
+    assert.match(system, /"piSugarBattery":\{"model":"PiSugar 3","level":71,"charging":false\}/);
+    return publish("Battery meter", "<!doctype html><title>Battery meter</title>");
+  });
+  await studio.generate(randomUUID(), "Build a battery meter", { ...device, battery: true, piSugarBattery },
+    new AbortController().signal, () => {}, {});
+
+  set("status", "Unknown");
+  assert.equal(readPiSugarPowerSupply(root).charging, null);
+  set("present", "0");
+  assert.equal(readPiSugarPowerSupply(root), null);
 });

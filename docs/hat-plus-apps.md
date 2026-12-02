@@ -51,6 +51,9 @@ JSON, SVG, or text files in subdirectories and reference them by relative URL.
 The generator submits the entry document as `html` and the optional asset map
 as `files`. A targeted edit can specify `file` and defaults to `index.html`.
 The launcher also supports existing single-document apps.
+The kiosk applies dark scrollbar styling and drag scrolling on scrollable
+content by default. Touchscreens with native touch events use browser swipes.
+Use `data-whisplay-no-drag` on an element that handles its own drags.
 
 An app can request status and system information or exit through the host.
 
@@ -60,11 +63,18 @@ parent.postMessage({ type: "whisplay_app_status" }, "*");
 parent.postMessage({ type: "whisplay_app_system" }, "*");
 ```
 
-The status message returns `{ type, batteryLevel, networkConnected }`. The
+The status message returns `{ type, batteryLevel, battery, networkConnected }`. The
 system message returns `{ type, system }`, which includes `board`, `platform`,
-`kernel`, `architecture`, `cpuCount`, `uptimeSeconds`, `memoryTotalBytes`, and
-`memoryFreeBytes`. System information is available once per second while the
+`kernel`, `architecture`, `cpuCount`, `uptimeSeconds`, and `memory`, whose
+`total`, `free`, `available`, and `used` values are in bytes. The flat byte
+counters are available for compatibility. System information is available once per second while the
 app owns the runtime. Verify `event.source === parent` on replies.
+
+If a PiSugar 2, 2 Pro, or 3 is detected, `battery` and `system.battery` contain
+`{ model, level, charging }`. `level` is the percentage. `charging` is true
+while charging and false when discharging, full, or intentionally paused.
+Unavailable values are null. The same object is available to `backend.js`
+and the detected battery is included in the coding prompt.
 
 Set `WHISPLAY_APP_API_ORIGINS` to a comma-separated list of trusted HTTPS origins
 such as `https://api.example.com`. Apps can use browser `fetch` to call those
@@ -73,6 +83,30 @@ APIs. The API must support CORS from an opaque origin, for example by allowing
 list grants no external API access. Requests go directly from the browser.
 The sandbox isolates apps from host files, local services, and the chatbot's
 microphone and camera.
+
+### App backend
+
+Include `backend.js` in the package to run JavaScript in a separate QuickJS
+WebAssembly sandbox on the device. Each app launch starts a fresh backend.
+It retains in-memory state until the app exits or disconnects. The source is
+executed on the device and is excluded from the browser asset route.
+
+```javascript
+globalThis.appBackend = {
+  onStart(system) {},
+  handleRequest(method, params, system) {
+    if (method === "memory") return system.memory;
+    throw new Error("Unknown method");
+  },
+  onStop(system) {},
+};
+```
+
+The frontend sends `{ type: "whisplay_app_backend", requestId: "1", method: "memory", params: {} }`
+to its parent. The reply has the same type and request ID, with `result` or
+`error`. Handlers are synchronous and have execution, memory, and message size
+limits. The backend receives system snapshots through its handler arguments.
+External HTTPS calls use the browser API allowlist described above.
 
 ### HAT+ hardware at runtime
 

@@ -23,6 +23,7 @@ import type { ConversationRequest, ConversationResponse } from "../type/conversa
 
 import { AppStudioWeb, isMatchingBrowserOrigin } from "./app-studio-web";
 import { noAppHardware, type AppHardware } from "./hat-plus-app-hardware";
+import { getPiSugarBattery } from "./battery";
 import type { AppVoiceCapture } from "../core/app-studio/studio";
 
 type ButtonHandler = () => void;
@@ -89,12 +90,16 @@ export class HatPlusDisplayServer implements WebAudioBridgeServer {
       startVoice: options.startAppVoice,
       hardware: options.appHardware,
       onChatActiveChange: options.onChatActiveChange,
-      device: () => ({
-        camera: this.cameraAvailable,
-        battery: this.currentStatus?.battery_level !== undefined,
-        browserAudio: webAudioBridge.isAudioEnabled(),
-        appHardware: options.appHardware?.capabilities() ?? noAppHardware,
-      }),
+      device: () => {
+        const piSugarBattery = getPiSugarBattery();
+        return {
+          camera: this.cameraAvailable,
+          battery: piSugarBattery !== null || this.currentStatus?.battery_level !== undefined,
+          piSugarBattery,
+          browserAudio: webAudioBridge.isAudioEnabled(),
+          appHardware: options.appHardware?.capabilities() ?? noAppHardware,
+        };
+      },
     });
     this.app.use(this.router.routes());
     this.app.use(this.router.allowedMethods());
@@ -269,6 +274,7 @@ export class HatPlusDisplayServer implements WebAudioBridgeServer {
       RGB: this.currentStatus.RGB,
       battery_color: this.currentStatus.battery_color,
       battery_level: this.currentStatus.battery_level,
+      pisugar_battery: getPiSugarBattery(),
       image: this.currentStatus.image,
       camera_mode: this.currentStatus.camera_mode,
       capture_image_path: this.currentStatus.capture_image_path,

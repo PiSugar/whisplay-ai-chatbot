@@ -321,14 +321,23 @@
     if (runtime.hidden || event.source !== frame.contentWindow || event.origin !== "null") return;
     if (event.data?.type === "whisplay_app_exit") exitApp();
     if (event.data?.type === "whisplay_app_system") sendJson({ type: "studio_system", id: runningAppId });
+    if (event.data?.type === "whisplay_app_backend") {
+      const { requestId, method, params } = event.data;
+      try {
+        if (JSON.stringify(params ?? null).length > 32_768) return;
+        sendJson({ type: "studio_backend", id: runningAppId, requestId, method, params });
+      } catch { /* The app must send JSON-compatible parameters. */ }
+    }
     if (event.data?.type === "whisplay_app_hardware") {
       const { action, color, frequency, endFrequency, durationMs } = event.data;
       sendJson({ type: "studio_hardware", id: runningAppId, action, color, frequency, endFrequency, durationMs });
     }
     if (event.data?.type === "whisplay_app_status") {
+      const battery = latestDisplayState?.pisugar_battery ?? null;
       frame.contentWindow.postMessage({
         type: "whisplay_app_status",
-        batteryLevel: latestDisplayState?.battery_level ?? null,
+        battery,
+        batteryLevel: battery?.level ?? latestDisplayState?.battery_level ?? null,
         networkConnected: latestDisplayState?.network_connected === true,
       }, "*");
     }
@@ -550,6 +559,10 @@
         showRunningApp();
       } else if (message.type === "studio_system" && runningAppId === message.id && !runtime.hidden) {
         frame.contentWindow.postMessage({ type: "whisplay_app_system", system: message.system }, "*");
+      } else if (message.type === "studio_backend" && runningAppId === message.id && !runtime.hidden) {
+        frame.contentWindow.postMessage({
+          type: "whisplay_app_backend", requestId: message.requestId, result: message.result, error: message.error,
+        }, "*");
       } else if (message.type === "studio_hardware" && runningAppId === message.id && !runtime.hidden) {
         frame.contentWindow.postMessage({ type: "whisplay_app_hardware", ...message.payload }, "*");
       } else if (message.type === "studio_error" && message.operation === "studio_runtime_open" && runningAppId === message.id) {

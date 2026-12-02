@@ -1,11 +1,12 @@
 import type Router from "@koa/router";
 import type { IncomingMessage } from "node:http";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
-import { arch, availableParallelism, freemem, platform, release, totalmem, uptime } from "node:os";
 import { WebSocket } from "ws";
 import { noAppHardware, type AppHardware } from "./hat-plus-app-hardware";
 import { appApiOrigins, appAssetType } from "../core/app-studio/app-files";
+import { AppBackend } from "./app-backend";
+import { appRuntimeDocument } from "./app-runtime-document";
+import { appSystemInfo } from "./app-system-info";
 import { appIconChoices, AppStudio, AppStudioError, type AppStudioDevice, type AppStudioDraft, type AppStudioResult, type AppStudioStep, type AppVoiceCapture } from "../core/app-studio/studio";
 
 export function isLocalAppRequest(request: IncomingMessage): boolean {
@@ -35,6 +36,7 @@ type AppStudioProgress = {
 
 const generationCanceled = Symbol("generation canceled");
 type HardwareRequest = { action?: unknown; color?: unknown; frequency?: unknown; endFrequency?: unknown; durationMs?: unknown };
+type BackendRequest = { requestId?: unknown; method?: unknown; params?: unknown };
 
 function inToneRange(value: unknown, min: number, max: number): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
@@ -51,6 +53,8 @@ export class AppStudioWeb {
     id: string;
     package: NonNullable<ReturnType<AppStudio["package"]>>;
     lastSystemAt?: number;
+    backend?: AppBackend;
+    lastBackendAt?: number;
     stopSensors?: () => void;
     ledTimer?: ReturnType<typeof setTimeout>;
     color?: string;
@@ -88,7 +92,7 @@ export class AppStudioWeb {
       ctx.set("Permissions-Policy", "camera=(), microphone=(), geolocation=(), display-capture=(), usb=(), serial=(), bluetooth=()");
       ctx.set("Referrer-Policy", "no-referrer");
       ctx.type = "html";
-      ctx.body = app.html;
+      ctx.body = appRuntimeDocument(app.html);
     });
     router.get("/generated-app/:id/:revision/:file(.+)", ctx => {
       if (!isLocalAppRequest(ctx.req)) {
@@ -98,7 +102,7 @@ export class AppStudioWeb {
       const { id, revision, file } = ctx.params;
       const type = appAssetType(file);
       const files = this.appPackage(id, revision)?.files;
-      if (!type || !files || !Object.prototype.hasOwnProperty.call(files, file)) {
+      if (file === "backend.js" || !type || !files || !Object.prototype.hasOwnProperty.call(files, file)) {
         ctx.status = 404;
         return;
       }
@@ -145,7 +149,7 @@ export class AppStudioWeb {
     return true;
   }
 
-  handle(socket: WebSocket, data: { type?: string; id?: unknown; text?: unknown; create?: unknown; settings?: unknown; title?: unknown; icon?: unknown; action?: unknown; color?: unknown; active?: unknown; generationId?: unknown }): boolean {
+  handle(socket: WebSocket, data: BackendRequest & { type?: string; id?: unknown; text?: unknown; create?: unknown; settings?: unknown; title?: unknown; icon?: unknown; action?: unknown; color?: unknown; active?: unknown; generationId?: unknown }): boolean {
     const type = data?.type;
     if (typeof type !== "string" || !type.startsWith("studio_")) return false;
     if (!this.clients.has(socket)) return true;
@@ -164,7 +168,7 @@ export class AppStudioWeb {
   }
 
   private async request(socket: WebSocket, type: string, id: string,
-    data: HardwareRequest & { settings?: unknown; text?: unknown; generationId?: unknown }, draft?: AppStudioDraft) {
+    data: HardwareRequest & BackendRequest & { settings?: unknown; text?: unknown; generationId?: unknown }, draft?: AppStudioDraft) {
     switch (type) {
       case "studio_list":
         this.send(socket, this.listMessage());
@@ -175,7 +179,23 @@ export class AppStudioWeb {
         if (this.runtime || this.options.hardware?.canAcquire() === false) {
           throw new AppStudioError("App hardware is busy. Try opening the app again.");
         }
-        this.runtime = { owner: socket, id, package: app };
+        const runtime: NonNullable<AppStudioWeb["runtime"]> = { owner: socket, id, package: app };
+        this.runtime = runtime;
+        const source = app.files["backend.js"];
+        if (source !== undefined) {
+          try {
+            const backend = await AppBackend.start(source);
+            if (this.runtime !== runtime) {
+              backend.close();
+              return;
+            }
+            runtime.backend = backend;
+          } catch {
+            if (this.runtime !== runtime) return;
+            this.releaseRuntime();
+            throw new AppStudioError("The app's backend could not start. Ask for a build that fixes backend.js.");
+          }
+        }
         this.options.hardware?.setLed("#000000");
         this.send(socket, { type: "studio_runtime_opened", id, revision: app.revision });
         return;
@@ -191,14 +211,27 @@ export class AppStudioWeb {
         const now = Date.now();
         if (runtime?.owner !== socket || runtime.id !== id || now - (runtime.lastSystemAt ?? 0) < 1000) return;
         runtime.lastSystemAt = now;
-        let board: string | null = null;
+        this.send(socket, { type: "studio_system", id, system: appSystemInfo() });
+        return;
+      }
+      case "studio_backend": {
+        const runtime = this.runtime;
+        const { requestId, method, params } = data;
+        if (runtime?.owner !== socket || runtime.id !== id || typeof requestId !== "string" ||
+          !/^[\w-]{1,64}$/.test(requestId) || typeof method !== "string" || !/^[\w.-]{1,64}$/.test(method)) return;
+        const reply = { type: "studio_backend", id, requestId };
+        const now = Date.now();
+        if (now - (runtime.lastBackendAt ?? 0) < 100) {
+          this.send(socket, { ...reply, error: "App backend request rate exceeded." });
+          return;
+        }
+        runtime.lastBackendAt = now;
         try {
-          board = readFileSync("/proc/device-tree/model", "utf8").replace(/[^\x20-\x7e]/g, "").slice(0, 160);
-        } catch { /* No device tree on this host. */ }
-        this.send(socket, { type: "studio_system", id, system: {
-          board, platform: platform(), kernel: release(), architecture: arch(), cpuCount: availableParallelism(),
-          uptimeSeconds: Math.floor(uptime()), memoryTotalBytes: totalmem(), memoryFreeBytes: freemem(),
-        } });
+          if (!runtime.backend) throw new Error("This app has no backend.");
+          this.send(socket, { ...reply, result: runtime.backend.request(method, params) });
+        } catch (error) {
+          this.send(socket, { ...reply, error: (error as Error).message });
+        }
         return;
       }
       case "studio_settings":
@@ -268,6 +301,7 @@ export class AppStudioWeb {
     clearTimeout(runtime.ledTimer);
     runtime.stopSensors?.();
     runtime.stopTone?.();
+    runtime.backend?.close();
     this.options.hardware?.setLed(null);
   }
 
