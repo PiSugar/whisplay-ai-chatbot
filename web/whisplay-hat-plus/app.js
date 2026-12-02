@@ -43,6 +43,7 @@ const dim = document.getElementById("dim");
 const imageLayer = document.getElementById("imageLayer");
 const imageDisplay = document.getElementById("imageDisplay");
 const screen = document.querySelector(".screen");
+const hatPlusShell = document.getElementById("hatPlusShell");
 const menuBtn = document.getElementById("menuBtn");
 const cameraEntryBtn = document.getElementById("cameraEntryBtn");
 const cameraUi = document.getElementById("cameraUi");
@@ -72,6 +73,7 @@ let lastText = "";
 let lastSourceText = "";
 let lastImageRevision = -1;
 let isPressed = false;
+let lastChatActive;
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 function setIconVisible(el, visible) {
@@ -432,6 +434,7 @@ function applyState(data) {
 
   // Camera mode
   cameraModeActive = Boolean(data.camera_mode);
+  syncChatActive();
   const cameraEntryVisible = Boolean(data.camera_available) && !cameraModeActive && data.status === "idle";
   cameraEntryBtn.classList.toggle("available", cameraEntryVisible);
   screen.classList.toggle("camera-active", cameraModeActive);
@@ -479,10 +482,13 @@ function connectWebSocket() {
   ws = new WebSocket(url);
 
   ws.addEventListener("open", () => {
+    lastChatActive = undefined;
+    syncChatActive();
     // Request current volume when connected
     sendJson({ type: "get_volume" });
     sendJson({ type: "get_auto_listening" });
     sendJson({ type: "get_conversations" });
+    window.whisplayStudio?.connected();
   });
 
   ws.addEventListener("message", (event) => {
@@ -492,7 +498,9 @@ function connectWebSocket() {
     } catch {
       return;
     }
-    if (message.type === "state") {
+    if (message.type?.startsWith("studio_")) {
+      window.whisplayStudio?.receive(message);
+    } else if (message.type === "state") {
       applyState(message.payload);
     } else if (message.type === "volume") {
       // Volume response from server
@@ -543,6 +551,8 @@ function connectWebSocket() {
   });
 
   ws.addEventListener("close", () => {
+    setPressed(false);
+    window.whisplayStudio?.disconnected();
     conversationIdle = false;
     conversationPending = false;
     updateConversationControls();
@@ -564,6 +574,19 @@ function sendJson(obj) {
 
 function sendButton(action) {
   sendJson({ type: "button", action });
+}
+
+function isChatActive() {
+  return hatPlusShell.dataset.tab !== "apps" && !cameraModeActive &&
+    !menuOverlay.classList.contains("open") && !conversationOverlay.classList.contains("open");
+}
+
+function syncChatActive() {
+  const active = isChatActive();
+  if (active === lastChatActive || ws?.readyState !== WebSocket.OPEN) return;
+  lastChatActive = active;
+  if (!active) setPressed(false);
+  sendJson({ type: "studio_chat_active", active });
 }
 
 // ── Camera controls ─────────────────────────────────────────────────────────
@@ -659,6 +682,7 @@ function setPressed(value) {
 }
 
 const press = () => {
+  if (!isChatActive() || isPressed || ws?.readyState !== WebSocket.OPEN) return;
   setPressed(true);
   sendButton("press");
 };
@@ -676,17 +700,20 @@ window.addEventListener("mouseup", release);
 recordBtn.addEventListener("touchstart", (e) => { e.preventDefault(); press(); });
 recordBtn.addEventListener("touchend", (e) => { e.preventDefault(); release(); });
 window.addEventListener("touchend", release);
+window.addEventListener("touchcancel", release);
 
 // ── Menu ────────────────────────────────────────────────────────────────────
 function openMenu() {
   menuOverlay.setAttribute("aria-hidden", "false");
   menuOverlay.classList.add("open");
+  syncChatActive();
   sendJson({ type: "get_volume" });
 }
 
 function closeMenu() {
   menuOverlay.classList.remove("open");
   menuOverlay.setAttribute("aria-hidden", "true");
+  syncChatActive();
   hideExitConfirmation();
 }
 
@@ -720,6 +747,7 @@ function openConversations() {
   conversationOverlay.inert = false;
   conversationOverlay.setAttribute("aria-hidden", "false");
   conversationOverlay.classList.add("open");
+  syncChatActive();
   conversationBtn.setAttribute("aria-expanded", "true");
   conversationClose.focus({ preventScroll: true });
   const selected = conversationList.querySelector("[aria-current='true']");
@@ -738,6 +766,7 @@ function closeConversations() {
   conversationOverlay.classList.remove("open");
   conversationOverlay.inert = true;
   conversationOverlay.setAttribute("aria-hidden", "true");
+  syncChatActive();
 }
 
 conversationBtn.addEventListener("click", openConversations);
@@ -924,23 +953,26 @@ function scrollGestureAxis(angle) {
 }
 
 // Handle both native touch and touchscreens that report their input as a mouse.
-function enablePointerScrolling(viewport, onDrag = () => {}) {
+function enablePointerScrolling(viewport, onDrag = () => {}, nativeTouch = false) {
   let drag;
   let suppressClick = false;
 
   viewport.addEventListener("pointerdown", (event) => {
     if (!event.isPrimary || event.button !== 0 || drag) return;
     suppressClick = false;
-    if (event.target.closest('input[type="range"]') || viewport.scrollHeight <= viewport.clientHeight) return;
-    const { axis, direction } = scrollGestureAxis(document.body.dataset.rotation);
-    drag = { id: event.pointerId, axis, direction, last: event[axis], moved: false };
+    if (event.target.closest("input, textarea, select") || viewport.scrollHeight <= viewport.clientHeight) return;
+    const rotation = document.body.dataset.rotation;
+    if (nativeTouch && event.pointerType === "touch" && (!rotation || rotation === "0")) return;
+    const { axis, direction } = scrollGestureAxis(rotation);
+    const crossAxis = axis === "clientX" ? "clientY" : "clientX";
+    drag = { id: event.pointerId, axis, direction, last: event[axis], crossAxis, crossStart: event[crossAxis], moved: false };
   });
 
   viewport.addEventListener("pointermove", (event) => {
     if (drag?.id !== event.pointerId) return;
     const offset = event[drag.axis] - drag.last;
     if (!drag.moved) {
-      if (Math.abs(offset) < 6) return;
+      if (Math.abs(offset) < 8 || Math.abs(offset) < Math.abs(event[drag.crossAxis] - drag.crossStart)) return;
       drag.moved = true;
       suppressClick = true;
       viewport.setPointerCapture(event.pointerId);

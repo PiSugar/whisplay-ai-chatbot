@@ -1,0 +1,828 @@
+(() => {
+  const byId = id => document.getElementById(id);
+  const shell = byId("hatPlusShell");
+  const viewport = byId("mainViewport");
+  const pages = byId("mainPages");
+  const tabs = byId("mainTabs");
+  const tabButtons = { chat: byId("chatTab"), apps: byId("appsTab") };
+  const page = byId("studioPage");
+  const appsTitle = byId("appsHeaderTitle");
+  const modelInfo = byId("studioModel");
+  const add = byId("studioAdd");
+  const grid = byId("studioApps");
+  const empty = byId("studioEmpty");
+  const dialog = byId("studioDialog");
+  const title = byId("studioTitleControl");
+  const titleText = byId("studioTitleText");
+  const titleIcon = byId("studioTitleIcon");
+  const conversation = byId("studioConversation");
+  const settings = byId("studioAppSettings");
+  const settingsButton = byId("studioSettingsButton");
+  const settingsBack = byId("studioSettingsBack");
+  const nameField = byId("studioName");
+  const iconSymbol = byId("studioIconSymbol");
+  const iconColor = byId("studioIconColor");
+  const iconPreview = byId("studioIconPreview");
+  const saveSettings = byId("studioSaveSettings");
+  const settingsError = byId("studioSettingsError");
+  const deleteArea = byId("studioDeleteArea");
+  const deleteButton = byId("studioDelete");
+  const deleteConfirm = byId("studioDeleteConfirm");
+  const deleteCancel = byId("studioDeleteCancel");
+  const deleteAccept = byId("studioDeleteAccept");
+  const messages = byId("studioMessages");
+  const status = byId("studioStatus");
+  const cancelBuild = byId("studioCancelBuild");
+  const retry = byId("studioRetry");
+  const voice = byId("studioVoice");
+  const input = byId("studioInput");
+  const send = byId("studioSend");
+  const runtime = byId("studioRuntime");
+  const frame = byId("studioFrame");
+  let connected = false;
+  let available = false;
+  let localStudio = false;
+  let apps = [];
+  let sessionId;
+  let creating = false;
+  let restoreDraftSession = false;
+  let session;
+  let visibleBuildStart;
+  let scrollToLatest;
+  let pending = false;
+  let progress;
+  let cancelingBuild;
+  let voiceState = "idle";
+  let error = "";
+  let returnFocus;
+  let runningAppId;
+  let runningAppRevision;
+  let runtimeSession;
+  const runtimeError = byId("studioRuntimeError");
+  let iconChoices;
+  let draftSettings;
+  let settingsPending = false;
+  let titlePress;
+  const progressLabels = {
+    transcribing: "Transcribing voice request",
+    preparing: "Preparing request",
+    reviewing: "Reading existing index.html",
+    generating: "Thinking through the request",
+    diagnostics: "Checking device information",
+    refining: "Continuing with device information",
+    recovering: "Retrying with a complete app package",
+    reading_response: "Reading the model response",
+    creating_file: "Creating app files",
+    editing_file: "Editing app files",
+    naming: "Naming the app",
+    validating: "Validating index.html",
+    publishing: "Publishing the app",
+    saving_reply: "Saving the reply",
+  };
+  const defaultIcon = { symbol: "initial", color: "teal" };
+  const pickers = [iconSymbol, iconColor];
+  let cancelTilePress;
+
+  function selectTab(tab, focus = false) {
+    const appsSelected = tab === "apps";
+    const outgoingPage = appsSelected ? screen : page;
+    const moveFocus = focus || outgoingPage.contains(document.activeElement);
+    shell.dataset.tab = tab;
+    syncChatActive();
+    statusText.hidden = appsSelected;
+    appsTitle.hidden = !appsSelected;
+    screen.inert = appsSelected;
+    page.inert = !appsSelected;
+    for (const [name, button] of Object.entries(tabButtons)) {
+      button.setAttribute("aria-selected", String(name === tab));
+      button.tabIndex = name === tab ? 0 : -1;
+    }
+    if (moveFocus) tabButtons[tab].focus({ preventScroll: true });
+  }
+
+  function canSwitchTab() {
+    return localStudio && !dialog.open && runtime.hidden && !screen.classList.contains("camera-active") &&
+      !menuOverlay.classList.contains("open") && !conversationOverlay.classList.contains("open");
+  }
+
+  function openSession(id, create = false, trigger = add) {
+    if (!connected || dialog.open) return;
+    sessionId = id;
+    creating = create;
+    const colors = Object.keys(iconChoices?.colors ?? {});
+    draftSettings = create ? {
+      icon: { ...defaultIcon, color: colors[Math.floor(Math.random() * colors.length)] || defaultIcon.color },
+    } : undefined;
+    session = undefined;
+    visibleBuildStart = create ? 0 : undefined;
+    scrollToLatest = true;
+    progress = undefined;
+    cancelingBuild = undefined;
+    error = "";
+    input.value = "";
+    input.placeholder = "Describe your app…";
+    messages.replaceChildren();
+    const app = apps.find(app => app.id === id);
+    setSessionTitle(create ? "New app" : app?.title || "App", app?.icon ?? draftSettings?.icon);
+    returnFocus = trigger;
+    dialog.showModal();
+    byId("studioClose").focus({ preventScroll: true });
+    showMessages();
+    renderSession();
+    if (!create) sendJson({ type: "studio_session", id });
+  }
+
+  function closeSession() {
+    if (runtimeSession && runtime.hidden) exitApp(false);
+    if (voiceState !== "idle") sendJson({ type: "studio_voice_cancel", id: sessionId });
+    clearTitlePress();
+    dialog.close();
+    settingsPending = false;
+    closeSettings(false);
+    voiceState = "idle";
+    pending = false;
+    progress = undefined;
+    cancelingBuild = undefined;
+    sessionId = undefined;
+    creating = false;
+    draftSettings = undefined;
+    session = undefined;
+    (returnFocus?.isConnected ? returnFocus : add).focus({ preventScroll: true });
+  }
+
+  function drawIcon(element, name, icon = defaultIcon) {
+    element.textContent = iconChoices?.symbols[icon.symbol]?.[1] || Array.from(name.trim())[0]?.toUpperCase() || "+";
+    element.dataset.color = icon.color;
+  }
+
+  function setSessionTitle(name, icon) {
+    titleText.textContent = name;
+    drawIcon(titleIcon, name, icon);
+  }
+
+  function fillIconChoices(choices) {
+    if (!choices || iconChoices) return;
+    iconChoices = choices;
+    for (const picker of pickers) {
+      const entries = picker === iconSymbol ? choices.symbols : choices.colors;
+      const summary = picker.querySelector("summary");
+      const options = picker.querySelector(".studio-picker-options");
+      for (const [key, entry] of Object.entries(entries)) {
+        const option = document.createElement("button");
+        const preview = document.createElement("span");
+        const label = document.createElement("span");
+        option.type = "button";
+        option.dataset.value = key;
+        preview.className = picker === iconSymbol ? "studio-card-icon" : "studio-card-icon studio-color-swatch";
+        preview.setAttribute("aria-hidden", "true");
+        label.textContent = Array.isArray(entry) ? entry[0] : entry;
+        option.append(preview, label);
+        option.addEventListener("click", () => {
+          picker.dataset.value = key;
+          picker.open = false;
+          renderSettings();
+          summary.focus({ preventScroll: true });
+        });
+        options.append(option);
+      }
+      summary.addEventListener("click", event => {
+        if (summary.getAttribute("aria-disabled") === "true") event.preventDefault();
+        else for (const other of pickers) if (other !== picker) other.open = false;
+      });
+    }
+  }
+
+  function renderAppearancePicker(picker, icon, locked) {
+    const summary = picker.querySelector("summary");
+    const symbolPicker = picker === iconSymbol;
+    summary.setAttribute("aria-disabled", String(locked));
+    summary.tabIndex = locked ? -1 : 0;
+    if (locked) picker.open = false;
+    for (const option of picker.querySelectorAll("button")) {
+      const key = option.dataset.value;
+      const preview = option.firstElementChild;
+      const selected = key === picker.dataset.value;
+      option.disabled = locked;
+      option.setAttribute("aria-pressed", String(selected));
+      if (symbolPicker) drawIcon(preview, nameField.value, { ...icon, symbol: key });
+      else preview.dataset.color = key;
+      if (selected) {
+        summary.firstElementChild.textContent = preview.textContent;
+        summary.firstElementChild.dataset.color = preview.dataset.color;
+        summary.lastElementChild.textContent = option.lastElementChild.textContent;
+      }
+    }
+  }
+
+  function showSettings(focusName = false) {
+    if (settingsButton.disabled || !settings.hidden) return;
+    const info = creating ? draftSettings : session;
+    nameField.value = info?.title || titleText.textContent;
+    iconSymbol.dataset.value = (info?.icon || defaultIcon).symbol;
+    iconColor.dataset.value = (info?.icon || defaultIcon).color;
+    settings.hidden = false;
+    settingsBack.hidden = false;
+    settingsButton.hidden = true;
+    conversation.hidden = true;
+    settingsError.hidden = true;
+    deleteButton.hidden = false;
+    deleteConfirm.hidden = true;
+    settings.scrollTop = 0;
+    renderSettings();
+    (focusName ? nameField : settingsBack).focus({ preventScroll: true });
+  }
+
+  function closeSettings(focus = true) {
+    for (const picker of pickers) picker.open = false;
+    settings.hidden = true;
+    settingsBack.hidden = true;
+    settingsButton.hidden = false;
+    conversation.hidden = false;
+    deleteConfirm.hidden = true;
+    deleteButton.hidden = false;
+    if (focus) settingsButton.focus({ preventScroll: true });
+  }
+
+  function renderSettings() {
+    if (settings.hidden) return;
+    const locked = !connected || settingsPending;
+    nameField.disabled = locked;
+    saveSettings.disabled = locked || !nameField.value.trim() || !deleteConfirm.hidden;
+    deleteArea.hidden = !session;
+    deleteButton.disabled = deleteAccept.disabled = locked;
+    deleteCancel.disabled = settingsPending;
+    const icon = { symbol: iconSymbol.dataset.value, color: iconColor.dataset.value };
+    drawIcon(iconPreview, nameField.value, icon);
+    for (const picker of pickers) renderAppearancePicker(picker, icon, locked);
+  }
+
+  function closeDeleteConfirm() {
+    deleteConfirm.hidden = true;
+    deleteButton.hidden = false;
+    renderSettings();
+    deleteButton.focus({ preventScroll: true });
+  }
+
+  function clearTitlePress() {
+    clearTimeout(titlePress?.timer);
+    titlePress = undefined;
+  }
+
+  function draftFields() {
+    return {
+      create: creating,
+      title: draftSettings?.title === "New app" ? undefined : draftSettings?.title,
+      icon: draftSettings?.icon,
+    };
+  }
+
+  function launch(app, fromBuild) {
+    if (!connected || runningAppId) return;
+    runtimeError.hidden = true;
+    if (fromBuild) runtimeSession = { scrollTop: messages.scrollTop, buildRevision: fromBuild.dataset.runRevision };
+    runningAppId = app.id;
+    runningAppRevision = app.revision;
+    sendJson({ type: "studio_runtime_open", id: app.id });
+  }
+
+  function showRunningApp() {
+    if (runtimeSession) dialog.close();
+    runtime.hidden = false;
+    shell.inert = true;
+    frame.title = session?.id === runningAppId ? session.title :
+      apps.find(app => app.id === runningAppId)?.title || "Generated app";
+    frame.src = `/generated-app/${encodeURIComponent(runningAppId)}/${runningAppRevision}/index.html`;
+    byId("studioExit").focus({ preventScroll: true });
+  }
+
+  function exitApp(restoreSession = true) {
+    const target = runtimeSession;
+    const appId = runningAppId;
+    runtimeSession = undefined;
+    runningAppId = undefined;
+    sendJson({ type: "studio_runtime_close", id: appId });
+    runtime.hidden = true;
+    shell.inert = false;
+    frame.removeAttribute("src");
+    selectTab("apps");
+    if (restoreSession && target && sessionId === appId) {
+      if (!dialog.open) dialog.showModal();
+      showMessages();
+      messages.scrollTop = target.scrollTop;
+      const runButton = [...messages.querySelectorAll("[data-run-revision]")].find(node => node.dataset.runRevision === target.buildRevision);
+      (runButton || byId("studioClose")).focus({ preventScroll: true });
+      return;
+    }
+    const launchedTile = [...grid.children].find(node => node.dataset.id === appId);
+    (launchedTile || tabButtons.apps).focus({ preventScroll: true });
+  }
+
+  window.addEventListener("message", event => {
+    if (runtime.hidden || event.source !== frame.contentWindow || event.origin !== "null") return;
+    if (event.data?.type === "whisplay_app_exit") exitApp();
+    if (event.data?.type === "whisplay_app_system") sendJson({ type: "studio_system", id: runningAppId });
+    if (event.data?.type === "whisplay_app_hardware") {
+      const { action, color, frequency, endFrequency, durationMs } = event.data;
+      sendJson({ type: "studio_hardware", id: runningAppId, action, color, frequency, endFrequency, durationMs });
+    }
+    if (event.data?.type === "whisplay_app_status") {
+      frame.contentWindow.postMessage({
+        type: "whisplay_app_status",
+        batteryLevel: latestDisplayState?.battery_level ?? null,
+        networkConnected: latestDisplayState?.network_connected === true,
+      }, "*");
+    }
+  });
+
+  function renderList() {
+    tabs.hidden = !localStudio;
+    add.disabled = !connected || !available;
+    empty.hidden = !!apps.length;
+    empty.textContent = available
+      ? "Tap + and describe the app you want to make."
+      : "Set CODING_LLM_PROVIDER to create apps.";
+    const focusedTile = grid.contains(document.activeElement) ? document.activeElement : undefined;
+    cancelTilePress?.();
+    const tiles = apps.map(app => {
+      const button = document.createElement("button");
+      button.dataset.id = app.id;
+      button.type = "button";
+      button.className = "studio-card";
+      const icon = document.createElement("span");
+      icon.className = "studio-card-icon";
+      icon.setAttribute("aria-hidden", "true");
+      drawIcon(icon, app.title, app.icon);
+      const label = document.createElement("span");
+      label.className = "studio-card-title";
+      label.textContent = app.title;
+      const hint = document.createElement("span");
+      hint.className = "studio-card-hint";
+      hint.textContent = app.busy ? "Building…" : app.revision ? "Hold to edit" : "Draft";
+      button.append(icon, label, hint);
+      button.addEventListener("click", () => {
+        if (app.revision) launch(app);
+        else openSession(app.id, false, button);
+      });
+      let press;
+      const cancelPress = () => {
+        clearTimeout(press?.timer);
+        press = undefined;
+        if (cancelTilePress === cancelPress) cancelTilePress = undefined;
+      };
+      button.addEventListener("pointerdown", event => {
+        if (!event.isPrimary || event.button !== 0 || !connected) return;
+        cancelTilePress?.();
+        cancelTilePress = cancelPress;
+        press = {
+          x: event.clientX,
+          y: event.clientY,
+          timer: setTimeout(() => {
+            cancelPress();
+            openSession(app.id, false, button);
+          }, 550),
+        };
+      });
+      button.addEventListener("pointermove", event => {
+        if (press && Math.hypot(press.x - event.clientX, press.y - event.clientY) > 9) cancelPress();
+      });
+      for (const event of ["pointerup", "pointercancel", "pointerleave", "lostpointercapture"]) {
+        button.addEventListener(event, cancelPress);
+      }
+      button.addEventListener("contextmenu", event => {
+        event.preventDefault();
+        if (app.revision) openSession(app.id, false, button);
+      });
+      button.addEventListener("keydown", event => {
+        if (!app.revision || !(event.key === "F2" || (event.shiftKey && event.key === "Enter"))) return;
+        event.preventDefault();
+        openSession(app.id, false, button);
+      });
+      return button;
+    });
+    grid.replaceChildren(...tiles, add);
+    if (focusedTile === add) add.focus({ preventScroll: true });
+    else if (focusedTile) tiles.find(node => node.dataset.id === focusedTile.dataset.id)?.focus({ preventScroll: true });
+  }
+
+  function renderSession() {
+    const busy = session?.busy || pending;
+    const canSend = connected && available && (creating || session) && !busy;
+    settingsButton.disabled = title.disabled = !connected || !iconChoices || (!creating && !session);
+    renderSettings();
+    voice.disabled = !canSend || voiceState === "starting" || voiceState === "transcribing";
+    input.disabled = !canSend || voiceState !== "idle";
+    send.disabled = input.disabled || !input.value.trim();
+    const recording = voiceState === "recording";
+    voice.classList.toggle("recording", recording);
+    const label = recording ? "Stop recording and send" : "Record app request";
+    voice.setAttribute("aria-label", label);
+    voice.title = label;
+    status.classList.toggle("studio-error", !!error);
+    status.textContent = error || (!connected ? "Reconnecting…" :
+      !available ? "Set CODING_LLM_PROVIDER to make changes." :
+      recording ? "Listening… Tap the microphone again to send." :
+      voiceState === "starting" ? "Starting microphone…" :
+      creating || session ? "" : "Loading…");
+    status.hidden = !status.textContent;
+    cancelBuild.hidden = !(connected && session?.busy && progress?.generationId && !progress.outcome);
+    cancelBuild.disabled = !cancelBuild.hidden && cancelingBuild === progress.generationId;
+    cancelBuild.textContent = cancelBuild.disabled ? "Stopping…" : "Stop generation";
+    retry.hidden = !(canSend && voiceState === "idle" && session?.messages.at(-1)?.role === "user");
+  }
+
+  function progressBubble(current) {
+    if (!current?.steps.length) return;
+
+    const bubble = document.createElement("div");
+    bubble.className = "studio-bubble studio-progress";
+    const body = document.createElement("div");
+    const heading = document.createElement("p");
+    heading.className = "studio-progress-title";
+    heading.textContent = current.outcome === "published" ? "App published" :
+      current.outcome === "reply" ? "Reply ready" :
+      current.outcome === "canceled" ? "Generation canceled" :
+      current.outcome === "failed" ? "Generation failed" :
+      voiceState === "transcribing" ? "Voice request" : "App generation";
+    const steps = document.createElement("ol");
+    current.steps.forEach((step, index) => {
+      const item = document.createElement("li");
+      const last = index === current.steps.length - 1;
+      const state = !last || current.outcome === "published" || current.outcome === "reply" ? "done" :
+        current.outcome === "failed" || current.outcome === "canceled" ? "failed" : "active";
+      item.dataset.state = state;
+      if (state === "active") item.setAttribute("aria-current", "step");
+      const marker = document.createElement("span");
+      marker.className = "studio-progress-marker";
+      marker.setAttribute("aria-hidden", "true");
+      marker.textContent = state === "done" ? "✓" : state === "failed" ? "×" : "";
+      item.append(marker, progressLabels[step] || step);
+      steps.append(item);
+    });
+    body.append(heading, steps);
+    if (current.outcome === "published") {
+      const run = document.createElement("button");
+      run.type = "button";
+      run.className = "studio-run-app";
+      run.dataset.runRevision = current.revision;
+      run.textContent = "Run App";
+      run.disabled = !connected || !session?.revision;
+      run.addEventListener("click", () => launch(session, run));
+      body.append(run);
+    }
+    bubble.append(body);
+    return bubble;
+  }
+
+  function showMessages() {
+    if (!dialog.open || conversation.hidden) return;
+    const scrollTop = messages.scrollTop;
+    const follow = scrollToLatest || messages.scrollHeight - messages.clientHeight - scrollTop < 32;
+    const bubbles = (session?.messages ?? []).flatMap((message, index) => {
+      const bubble = document.createElement("div");
+      bubble.className = `studio-bubble ${message.role}`;
+      const speaker = document.createElement("span");
+      speaker.className = "studio-speaker";
+      speaker.textContent = message.role === "user" ? "You" : "AI";
+      const text = document.createElement("p");
+      text.textContent = message.content;
+      bubble.append(speaker, text);
+      if (!message.build || visibleBuildStart === undefined || index < visibleBuildStart) return [bubble];
+      return [bubble, progressBubble({ ...message.build, outcome: "published" })];
+    });
+    const current = pending ? { steps: ["preparing"] } :
+      voiceState === "transcribing" ? { steps: ["transcribing"] } : progress;
+    const progressNode = current?.outcome === "published" ? undefined : progressBubble(current);
+    if (progressNode) {
+      const hasReply = current?.outcome === "reply" &&
+        session?.messages.at(-1)?.role === "assistant";
+      bubbles.splice(hasReply ? bubbles.length - 1 : bubbles.length, 0, progressNode);
+    }
+    if (!bubbles.length && (creating || session)) {
+      const prompt = document.createElement("p");
+      prompt.className = "studio-empty";
+      prompt.textContent = "What should your app do?";
+      bubbles.push(prompt);
+    }
+    messages.replaceChildren(...bubbles);
+    messages.scrollTop = follow ? messages.scrollHeight : scrollTop;
+    if (session || creating) scrollToLatest = false;
+  }
+
+  window.whisplayStudio = {
+    connected() {
+      connected = true;
+      restoreDraftSession = Boolean(sessionId && creating);
+      sendJson({ type: "studio_list" });
+      if (sessionId && !creating) sendJson({ type: "studio_session", id: sessionId });
+      renderSession();
+    },
+    disconnected() {
+      connected = false;
+      if (runningAppId) exitApp();
+      pending = false;
+      progress = undefined;
+      cancelingBuild = undefined;
+      settingsPending = false;
+      voiceState = "idle";
+      stopWebAudioRecording();
+      renderList();
+      showMessages();
+      renderSession();
+    },
+    receive(message) {
+      if (message.type === "studio_list") {
+        localStudio = true;
+        available = message.available;
+        apps = message.apps;
+        fillIconChoices(message.icons);
+        if (restoreDraftSession) {
+          restoreDraftSession = false;
+          if (creating && apps.some(app => app.id === sessionId)) sendJson({ type: "studio_session", id: sessionId });
+        }
+        const { provider, model } = message.coding ?? {};
+        modelInfo.textContent = model
+          ? `Coding model · ${provider} / ${model}`
+          : provider ? `Coding provider · ${provider}` : "Coding model unavailable";
+        renderList();
+        renderSession();
+      } else if (message.type === "studio_runtime_opened" && runningAppId === message.id) {
+        runningAppRevision = message.revision;
+        showRunningApp();
+      } else if (message.type === "studio_system" && runningAppId === message.id && !runtime.hidden) {
+        frame.contentWindow.postMessage({ type: "whisplay_app_system", system: message.system }, "*");
+      } else if (message.type === "studio_hardware" && runningAppId === message.id && !runtime.hidden) {
+        frame.contentWindow.postMessage({ type: "whisplay_app_hardware", ...message.payload }, "*");
+      } else if (message.type === "studio_error" && message.operation === "studio_runtime_open" && runningAppId === message.id) {
+        runningAppId = undefined;
+        if (runtimeSession) {
+          runtimeSession = undefined;
+          error = message.error;
+          renderSession();
+        } else {
+          runtimeError.textContent = message.error;
+          runtimeError.hidden = false;
+        }
+      } else if (message.type === "studio_deleted") {
+        if (runningAppId === message.id) exitApp(false);
+        if (message.id === sessionId) {
+          returnFocus = add;
+          closeSession();
+        }
+      } else if ((dialog.open || runtimeSession) && message.type === "studio_session" && message.session.id === sessionId) {
+        if (!settings.hidden && nameField.value === titleText.textContent) {
+          nameField.value = message.session.title;
+        }
+        visibleBuildStart ??= message.session.messages.length;
+        session = message.session;
+        if (message.progress) progress = message.progress;
+        if (message.progress?.outcome) cancelingBuild = undefined;
+        creating = false;
+        setSessionTitle(session.title, session.icon);
+        input.placeholder = session.revision ? "Request a change…" : "Describe your app…";
+        pending = false;
+        renderSession();
+        showMessages();
+      } else if (dialog.open && message.id === sessionId) {
+        if (message.type === "studio_voice") {
+          voiceState = message.state;
+          showMessages();
+        }
+        else if (message.type === "studio_settings_saved") {
+          settingsPending = false;
+          closeSettings();
+          showMessages();
+        } else if (message.type === "studio_error") {
+          if (message.operation === "studio_settings" || message.operation === "studio_delete") {
+            settingsPending = false;
+            settingsError.textContent = message.error;
+            settingsError.hidden = false;
+          } else {
+            error = message.error;
+            pending = false;
+            voiceState = "idle";
+            showMessages();
+          }
+        }
+        renderSession();
+      }
+    },
+  };
+
+  for (const [name, button] of Object.entries(tabButtons)) {
+    button.addEventListener("click", () => { if (canSwitchTab()) selectTab(name); });
+  }
+  tabs.addEventListener("keydown", event => {
+    if (!canSwitchTab() || !["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const tab = event.key === "Home" ? "chat" : event.key === "End" ? "apps" :
+      shell.dataset.tab === "chat" ? "apps" : "chat";
+    selectTab(tab, true);
+  });
+  add.addEventListener("click", () => openSession(crypto.randomUUID(), true));
+  byId("studioClose").addEventListener("click", closeSession);
+  dialog.addEventListener("cancel", event => {
+    event.preventDefault();
+    const picker = pickers.find(item => item.open);
+    if (picker) {
+      picker.open = false;
+      picker.querySelector("summary").focus({ preventScroll: true });
+    } else if (!deleteConfirm.hidden) closeDeleteConfirm();
+    else if (!settings.hidden) {
+      closeSettings();
+      showMessages();
+    } else closeSession();
+  });
+  dialog.addEventListener("click", event => {
+    for (const picker of pickers) if (!picker.contains(event.target)) picker.open = false;
+    if (event.target === dialog) closeSession();
+  });
+  settingsButton.addEventListener("click", () => showSettings());
+  settingsBack.addEventListener("click", () => {
+    closeSettings();
+    showMessages();
+  });
+  title.addEventListener("pointerdown", event => {
+    if (!event.isPrimary || event.button !== 0 || title.disabled) return;
+    clearTitlePress();
+    titlePress = {
+      x: event.clientX, y: event.clientY,
+      timer: setTimeout(() => {
+        clearTitlePress();
+        showSettings(true);
+      }, 550),
+    };
+  });
+  title.addEventListener("pointermove", event => {
+    if (titlePress && Math.hypot(event.clientX - titlePress.x, event.clientY - titlePress.y) > 9) clearTitlePress();
+  });
+  for (const event of ["pointerup", "pointercancel", "pointerleave", "lostpointercapture"]) {
+    title.addEventListener(event, clearTitlePress);
+  }
+  title.addEventListener("contextmenu", event => event.preventDefault());
+  title.addEventListener("click", event => { if (event.detail === 0) showSettings(true); });
+  messages.addEventListener("contextmenu", event => event.preventDefault());
+  byId("studioSettingsForm").addEventListener("input", renderSettings);
+  byId("studioSettingsForm").addEventListener("submit", event => {
+    event.preventDefault();
+    if (saveSettings.disabled) return;
+    const next = {
+      title: nameField.value.trim(),
+      icon: { symbol: iconSymbol.dataset.value, color: iconColor.dataset.value },
+    };
+    if (creating) {
+      draftSettings = next;
+      setSessionTitle(next.title, next.icon);
+      closeSettings();
+      showMessages();
+      return;
+    }
+    settingsError.hidden = true;
+    settingsPending = true;
+    sendJson({ type: "studio_settings", id: sessionId, settings: next });
+    renderSettings();
+  });
+  deleteButton.addEventListener("click", () => {
+    deleteButton.hidden = true;
+    deleteConfirm.hidden = false;
+    settingsError.hidden = true;
+    renderSettings();
+    deleteCancel.focus({ preventScroll: true });
+  });
+  deleteCancel.addEventListener("click", closeDeleteConfirm);
+  deleteAccept.addEventListener("click", () => {
+    if (deleteAccept.disabled || deleteConfirm.hidden) return;
+    settingsError.hidden = true;
+    settingsPending = true;
+    sendJson({ type: "studio_delete", id: sessionId });
+    renderSettings();
+  });
+  byId("studioExit").addEventListener("click", () => exitApp());
+  window.addEventListener("keydown", event => {
+    if (event.key !== "Escape" || dialog.open) return;
+    if (!runtime.hidden) exitApp();
+    else if (shell.dataset.tab === "apps" && canSwitchTab()) selectTab("chat", true);
+  });
+  voice.addEventListener("click", () => {
+    error = "";
+    if (voiceState === "recording") {
+      voiceState = "transcribing";
+      sendJson({ type: "studio_voice_stop", id: sessionId });
+    } else {
+      voiceState = "starting";
+      progress = undefined;
+      sendJson({ type: "studio_voice_start", id: sessionId, ...draftFields() });
+    }
+    showMessages();
+    renderSession();
+  });
+  input.addEventListener("input", renderSession);
+  function submitGeneration(type, fields = {}) {
+    error = "";
+    pending = true;
+    progress = undefined;
+    sendJson({ type, id: sessionId, ...fields });
+    showMessages();
+    renderSession();
+  }
+
+  byId("studioForm").addEventListener("submit", event => {
+    event.preventDefault();
+    if (send.disabled) return;
+    const text = input.value.trim();
+    input.value = "";
+    submitGeneration("studio_send", { text, ...draftFields() });
+  });
+  retry.addEventListener("click", () => {
+    if (!retry.hidden) submitGeneration("studio_retry");
+  });
+  cancelBuild.addEventListener("click", () => {
+    if (cancelBuild.hidden || cancelBuild.disabled) return;
+    cancelingBuild = progress.generationId;
+    sendJson({ type: "studio_cancel", id: sessionId, generationId: cancelingBuild });
+    renderSession();
+  });
+
+  enablePointerScrolling(grid);
+  enablePointerScrolling(messages, undefined, true);
+  enablePointerScrolling(settings, undefined, true);
+  let gesture;
+  let suppressClick = false;
+
+  function swipeDelta(event) {
+    const x = event.clientX - gesture.x;
+    const y = event.clientY - gesture.y;
+    switch (gesture.rotation) {
+      case "90": return { horizontal: y, vertical: -x };
+      case "180": return { horizontal: -x, vertical: -y };
+      case "270": return { horizontal: -y, vertical: x };
+      default: return { horizontal: x, vertical: y };
+    }
+  }
+
+  viewport.addEventListener("pointerdown", event => {
+    if (!event.isPrimary || event.button !== 0) return;
+    suppressClick = false;
+    if (!canSwitchTab() || (screen.contains(event.target) && event.target.closest("button, input"))) return;
+    gesture = {
+      id: event.pointerId, x: event.clientX, y: event.clientY,
+      rotation: document.body.dataset.rotation, tab: shell.dataset.tab,
+    };
+  }, { capture: true });
+
+  viewport.addEventListener("pointermove", event => {
+    if (gesture?.id !== event.pointerId) return;
+    const { horizontal, vertical } = swipeDelta(event);
+    if (!gesture.dragging) {
+      if (Math.max(Math.abs(horizontal), Math.abs(vertical)) < 8) return;
+      cancelTilePress?.();
+      if (Math.abs(horizontal) <= Math.abs(vertical) || !canSwitchTab()) {
+        gesture = undefined;
+        return;
+      }
+      gesture.dragging = true;
+      suppressClick = true;
+      viewport.setPointerCapture(event.pointerId);
+      pages.classList.add("dragging");
+    }
+    const width = viewport.clientWidth;
+    const offset = gesture.tab === "chat"
+      ? Math.max(-width, Math.min(0, horizontal))
+      : Math.min(width, Math.max(0, horizontal));
+    pages.style.setProperty("--tab-drag", `${offset}px`);
+    event.stopPropagation();
+  }, { capture: true });
+
+  function finishSwipe(event, commit) {
+    if (gesture?.id !== event.pointerId) return;
+    if (gesture.dragging) {
+      const { horizontal } = swipeDelta(event);
+      const toApps = gesture.tab === "chat";
+      const distance = horizontal * (toApps ? -1 : 1);
+      if (commit && canSwitchTab() && distance >= Math.min(60, viewport.clientWidth * .18)) {
+        selectTab(toApps ? "apps" : "chat");
+      }
+      pages.classList.remove("dragging");
+      pages.style.removeProperty("--tab-drag");
+    }
+    gesture = undefined;
+  }
+
+  viewport.addEventListener("pointerup", event => finishSwipe(event, true), { capture: true });
+  viewport.addEventListener("pointercancel", event => finishSwipe(event, false), { capture: true });
+  viewport.addEventListener("lostpointercapture", event => {
+    if (event.target === viewport) finishSwipe(event, false);
+  });
+  viewport.addEventListener("pointerleave", event => {
+    if (!gesture?.dragging) finishSwipe(event, false);
+  });
+  viewport.addEventListener("click", event => {
+    if (!suppressClick || !event.detail) return;
+    suppressClick = false;
+    event.stopPropagation();
+    event.preventDefault();
+  }, { capture: true });
+  viewport.addEventListener("wheel", event => {
+    if (!canSwitchTab() || Math.abs(event.deltaX) < 24 || Math.abs(event.deltaX) <= Math.abs(event.deltaY)) return;
+    selectTab(event.deltaX > 0 ? "apps" : "chat");
+  }, { passive: true });
+})();

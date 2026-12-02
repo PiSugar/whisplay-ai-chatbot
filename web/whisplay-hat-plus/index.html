@@ -7,14 +7,18 @@
   <link rel="stylesheet" href="/styles.css" />
 </head>
 <body>
-  <!-- Main fullscreen display -->
-  <div class="screen">
+  <div class="hat-plus-shell" id="hatPlusShell" data-tab="chat">
     <!-- Status bar -->
-    <div class="header">
+    <header class="header">
       <div class="status-bar">
         <div class="status-left">
           <div class="led-dot" id="ledDot"></div>
           <div class="status" id="statusText">starting</div>
+          <h1 class="status" id="appsHeaderTitle" hidden>Apps</h1>
+        </div>
+        <div class="main-tabs" id="mainTabs" role="tablist" aria-label="Main pages" hidden>
+          <button id="chatTab" type="button" role="tab" aria-selected="true" aria-controls="chatPage">Chat</button>
+          <button id="appsTab" type="button" role="tab" aria-selected="false" aria-controls="studioPage" tabindex="-1">App</button>
         </div>
         <div class="status-icons">
           <img class="status-icon" id="imageIcon" src="/img/image.png" alt="image" />
@@ -29,87 +33,99 @@
           </div>
         </div>
       </div>
-    </div>
+    </header>
 
-    <!-- Emoji display -->
-    <div class="emoji-area">
-      <div class="emoji" id="emojiText">...</div>
-    </div>
+    <div class="main-viewport" id="mainViewport">
+      <div class="main-pages" id="mainPages">
+        <section class="screen" id="chatPage" role="tabpanel" aria-labelledby="chatTab">
+          <!-- Emoji display -->
+          <div class="emoji-area">
+            <div class="emoji" id="emojiText">...</div>
+          </div>
 
-    <!-- Scrolling text body -->
-    <div class="body">
-      <div class="text-viewport">
-        <div class="text-content" id="textContent" hidden></div>
-        <div class="chat-messages" id="chatMessages" role="log" aria-live="off"></div>
-        <p class="chat-status" id="chatStatus" hidden></p>
+          <!-- Scrolling text body -->
+          <div class="body">
+            <div class="text-viewport">
+              <div class="text-content" id="textContent" hidden></div>
+              <div class="chat-messages" id="chatMessages" role="log" aria-live="off"></div>
+              <p class="chat-status" id="chatStatus" hidden></p>
+            </div>
+          </div>
+
+          <!-- Music progress bar -->
+          <div class="music-bar" id="musicBar">
+            <span class="music-time" id="musicElapsed">0:00</span>
+            <div class="music-track">
+              <div class="music-fill" id="musicFill"></div>
+            </div>
+            <span class="music-time" id="musicTotal">0:00</span>
+          </div>
+
+          <!-- Record button area -->
+          <div class="button-area">
+            <button class="record-btn" id="recordBtn">
+              <svg class="mic-icon" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/>
+                <path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/>
+              </svg>
+            </button>
+          </div>
+
+          <!-- Image/camera overlay -->
+          <div class="image-layer" id="imageLayer">
+            <img id="imageDisplay" alt="display" />
+            <div class="focus-ring" id="focusRing" aria-hidden="true"></div>
+            <div class="camera-ui" id="cameraUi" aria-hidden="true">
+              <button class="camera-back-btn" id="cameraBackBtn" type="button" aria-label="Back">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+                  <path d="M15 18l-6-6 6-6" />
+                </svg>
+              </button>
+              <div class="camera-hint">Tap preview to focus</div>
+              <button class="camera-shutter-btn" id="cameraShutterBtn" type="button" aria-label="Take photo">
+                <span></span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Menu button (bottom-left) -->
+          <button class="menu-btn" id="menuBtn" type="button" aria-label="Settings">
+            <svg viewBox="0 0 24 24" fill="currentColor" width="28" height="28">
+              <circle cx="12" cy="5" r="2"/>
+              <circle cx="12" cy="12" r="2"/>
+              <circle cx="12" cy="19" r="2"/>
+            </svg>
+          </button>
+
+          <button class="conversation-btn" id="conversationBtn" type="button" aria-label="Manage conversations"
+            aria-haspopup="dialog" aria-controls="conversationOverlay" aria-expanded="false" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+              <path d="M8 6h12M8 12h12M8 18h12"/>
+              <circle cx="4" cy="6" r="1" fill="currentColor" stroke="none"/>
+              <circle cx="4" cy="12" r="1" fill="currentColor" stroke="none"/>
+              <circle cx="4" cy="18" r="1" fill="currentColor" stroke="none"/>
+            </svg>
+          </button>
+
+          <!-- Camera entry (shown when camera support is enabled) -->
+          <button class="camera-entry-btn" id="cameraEntryBtn" type="button" aria-label="Open camera">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <path d="M4 7h3l1.5-2h7L17 7h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2z" />
+              <circle cx="12" cy="13" r="4" />
+            </svg>
+          </button>
+        </section>
+        <section id="studioPage" class="studio-page" role="tabpanel" aria-labelledby="appsTab" inert>
+          <div id="studioApps" class="studio-grid">
+            <button class="studio-card studio-add" id="studioAdd" type="button" aria-label="Create app" disabled>+</button>
+          </div>
+          <p id="studioEmpty" class="studio-empty" hidden>Tap + and describe the app you want to make.</p>
+          <p id="studioRuntimeError" class="studio-status studio-error" role="status" hidden></p>
+          <footer id="studioModel" class="studio-model">Coding model unavailable</footer>
+        </section>
       </div>
     </div>
-
-    <!-- Music progress bar -->
-    <div class="music-bar" id="musicBar">
-      <span class="music-time" id="musicElapsed">0:00</span>
-      <div class="music-track">
-        <div class="music-fill" id="musicFill"></div>
-      </div>
-      <span class="music-time" id="musicTotal">0:00</span>
-    </div>
-
-    <!-- Record button area -->
-    <div class="button-area">
-      <button class="record-btn" id="recordBtn">
-        <svg class="mic-icon" viewBox="0 0 24 24" fill="currentColor">
-          <path d="M12 14c1.66 0 3-1.34 3-3V5c0-1.66-1.34-3-3-3S9 3.34 9 5v6c0 1.66 1.34 3 3 3z"/>
-          <path d="M17 11c0 2.76-2.24 5-5 5s-5-2.24-5-5H5c0 3.53 2.61 6.43 6 6.92V21h2v-3.08c3.39-.49 6-3.39 6-6.92h-2z"/>
-        </svg>
-      </button>
-    </div>
-
-    <!-- Image/camera overlay -->
-    <div class="image-layer" id="imageLayer">
-      <img id="imageDisplay" alt="display" />
-      <div class="focus-ring" id="focusRing" aria-hidden="true"></div>
-      <div class="camera-ui" id="cameraUi" aria-hidden="true">
-        <button class="camera-back-btn" id="cameraBackBtn" type="button" aria-label="Back">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
-            <path d="M15 18l-6-6 6-6" />
-          </svg>
-        </button>
-        <div class="camera-hint">Tap preview to focus</div>
-        <button class="camera-shutter-btn" id="cameraShutterBtn" type="button" aria-label="Take photo">
-          <span></span>
-        </button>
-      </div>
-    </div>
-
-    <!-- Brightness dim overlay -->
     <div class="dim" id="dim"></div>
-
-    <!-- Menu button (bottom-left) -->
-    <button class="menu-btn" id="menuBtn" type="button" aria-label="Settings">
-      <svg viewBox="0 0 24 24" fill="currentColor" width="28" height="28">
-        <circle cx="12" cy="5" r="2"/>
-        <circle cx="12" cy="12" r="2"/>
-        <circle cx="12" cy="19" r="2"/>
-      </svg>
-    </button>
-
-    <button class="conversation-btn" id="conversationBtn" type="button" aria-label="Manage conversations"
-      aria-haspopup="dialog" aria-controls="conversationOverlay" aria-expanded="false" hidden>
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
-        <path d="M8 6h12M8 12h12M8 18h12"/>
-        <circle cx="4" cy="6" r="1" fill="currentColor" stroke="none"/>
-        <circle cx="4" cy="12" r="1" fill="currentColor" stroke="none"/>
-        <circle cx="4" cy="18" r="1" fill="currentColor" stroke="none"/>
-      </svg>
-    </button>
-
-    <!-- Camera entry (shown when camera support is enabled) -->
-    <button class="camera-entry-btn" id="cameraEntryBtn" type="button" aria-label="Open camera">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-        <path d="M4 7h3l1.5-2h7L17 7h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2z" />
-        <circle cx="12" cy="13" r="4" />
-      </svg>
-    </button>
   </div>
 
   <!-- Menu overlay -->
@@ -189,7 +205,93 @@
     </div>
   </div>
 
+  <dialog id="studioDialog" class="studio-dialog" aria-labelledby="studioSessionTitle">
+    <div class="menu-panel studio-panel">
+      <header class="studio-header">
+        <button class="menu-close" id="studioSettingsBack" type="button" aria-label="Back to conversation" hidden>
+          <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="m14.5 5-7 7 7 7"/>
+          </svg>
+        </button>
+        <h2 id="studioSessionTitle">
+          <button id="studioTitleControl" type="button" title="Hold to rename">
+            <span id="studioTitleIcon" class="studio-card-icon" aria-hidden="true"></span>
+            <span id="studioTitleText">New app</span>
+          </button>
+        </h2>
+        <div class="studio-header-actions">
+          <button class="menu-close" id="studioSettingsButton" type="button" aria-label="App settings" aria-controls="studioAppSettings">⚙</button>
+          <button class="menu-close" id="studioClose" type="button" aria-label="Close generation conversation">✕</button>
+        </div>
+      </header>
+      <div id="studioConversation" class="studio-conversation">
+        <div id="studioMessages" class="studio-messages" role="log" aria-label="App generation conversation"></div>
+        <div class="studio-request-status">
+          <p id="studioStatus" class="studio-status" role="status" hidden></p>
+          <button id="studioCancelBuild" type="button" hidden>Stop generation</button>
+          <button id="studioRetry" type="button" hidden>Retry</button>
+        </div>
+        <form id="studioForm" class="studio-composer">
+          <button id="studioVoice" type="button" aria-label="Record app request" title="Record app request">
+            <svg class="studio-mic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+              <rect x="9" y="3" width="6" height="12" rx="3"/>
+              <path d="M5 11v1a7 7 0 0 0 14 0v-1M12 19v3"/>
+            </svg>
+            <span class="studio-stop" aria-hidden="true"></span>
+          </button>
+          <textarea id="studioInput" aria-label="App request" placeholder="Describe your app…" rows="1" maxlength="4000"></textarea>
+          <button id="studioSend" type="submit">Send</button>
+        </form>
+      </div>
+      <div id="studioAppSettings" class="studio-app-settings" hidden>
+        <form id="studioSettingsForm">
+          <label for="studioName">Name</label>
+          <input id="studioName" type="text" maxlength="60" required />
+          <div class="studio-appearance">
+            <span class="studio-card-icon" id="studioIconPreview" aria-hidden="true"></span>
+            <div>
+              <span id="studioIconLabel" class="studio-picker-label">Icon</span>
+              <details id="studioIconSymbol" class="studio-picker">
+                <summary aria-labelledby="studioIconLabel studioIconValue">
+                  <span class="studio-card-icon" aria-hidden="true"></span><span id="studioIconValue"></span>
+                </summary>
+                <div class="studio-picker-options" role="group" aria-labelledby="studioIconLabel"></div>
+              </details>
+            </div>
+            <div>
+              <span id="studioColorLabel" class="studio-picker-label">Color</span>
+              <details id="studioIconColor" class="studio-picker">
+                <summary aria-labelledby="studioColorLabel studioColorValue">
+                  <span class="studio-card-icon studio-color-swatch" aria-hidden="true"></span><span id="studioColorValue"></span>
+                </summary>
+                <div class="studio-picker-options" role="group" aria-labelledby="studioColorLabel"></div>
+              </details>
+            </div>
+          </div>
+          <div class="studio-settings-actions">
+            <span id="studioDeleteArea" hidden><button id="studioDelete" type="button">Delete app</button></span>
+            <button id="studioSaveSettings" type="submit">Save</button>
+          </div>
+        </form>
+        <div id="studioDeleteConfirm" class="studio-delete-confirm" hidden>
+          <p>Delete this app and its conversation?</p>
+          <div class="studio-settings-actions">
+            <button id="studioDeleteCancel" type="button">Cancel</button>
+            <button id="studioDeleteAccept" type="button">Delete</button>
+          </div>
+        </div>
+        <p id="studioSettingsError" class="studio-status studio-error" role="status" hidden></p>
+      </div>
+    </div>
+  </dialog>
+
+  <section id="studioRuntime" class="studio-runtime" aria-label="Running app" hidden>
+    <iframe id="studioFrame" sandbox="allow-scripts" allow="autoplay *" referrerpolicy="no-referrer" title="Generated app"></iframe>
+    <button id="studioExit" type="button" aria-label="Close app and return to Apps"><span aria-hidden="true">‹</span> Apps</button>
+  </section>
+
   <script src="/voice-activity.js"></script>
   <script src="/app.js"></script>
+  <script src="/app-studio.js"></script>
 </body>
 </html>

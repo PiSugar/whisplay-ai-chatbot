@@ -19,7 +19,7 @@ command_exists() {
 # apt install sox libsox-fmt-mp3 mpg123 and other dependencies
 sudo apt-get update
 sudo apt-get install -y sox mpg123 libsox-fmt-mp3 python3-dev libcairo2 libcairo2-dev unzip python3-lgpio ffmpeg \
-    python3-numpy python3-pillow python3-flask python3-opencv python3-spidev python3-rpi.gpio patchelf
+    python3-numpy python3-pillow python3-flask python3-opencv python3-spidev python3-smbus python3-rpi.gpio patchelf
 
 # Fix libmad executable stack issue on modern kernels (required for MP3 support)
 # Without this fix, sox cannot encode/decode MP3 files on Raspberry Pi OS Bookworm+

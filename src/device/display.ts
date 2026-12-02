@@ -4,9 +4,11 @@ import { resolve } from "path";
 import { Socket } from "net";
 import { getCurrentTimeTag } from "../utils";
 import { WebDisplayServer } from "./web-display";
-import { HatPlusDisplayServer } from "./hat-plus-display";
+import { HatPlusDisplayServer, type HatPlusDisplayOptions } from "./hat-plus-display";
+import { AppStudioError } from "../core/app-studio/studio";
 import type { ConversationRequest, ConversationResponse, ConversationMessage } from "../type/conversation";
 import { webAudioBridge } from "./web-audio-bridge";
+import { detectHatPlusSensors, hasHatPlusSpeaker, HatPlusMotion, noAppHardware, playHatPlusTone } from "./hat-plus-app-hardware";
 import { wakeScreen } from "./screen-wake";
 import { detectHatModel, isHatPlusUiEnabled } from "../utils/hat-detect";
 import dotEnv from "dotenv";
@@ -81,9 +83,15 @@ export class WhisplayDisplay {
   private buttonReleasedCallback: () => void = () => {};
   private conversationRequestCallback: (request?: ConversationRequest) => ConversationResponse =
     () => ({ conversations: null });
+  private startAppVoiceCallback: HatPlusDisplayOptions["startAppVoice"] = () => {
+    throw new AppStudioError("The microphone is not ready.");
+  };
   private autoListeningChangeCallback: (enabled: boolean) => void = () => {};
   private buttonDoubleClickCallback: (() => void) | null = null;
   private buttonDown = false;
+  private buttonDownIsPhysical = false;
+  private chatActive = true;
+  private chatActiveChangeCallback: (active: boolean) => void = () => {};
   private onCameraCaptureCallback: () => void = () => {};
   private cameraModeRequestCallback: () => void = () => {};
   private cameraShutterRequestCallback: () => void = () => {};
@@ -107,6 +115,11 @@ export class WhisplayDisplay {
   private hatPlusDisplay: HatPlusDisplayServer | null = null;
   private hatPlusButtonProcess: ReturnType<typeof spawn> | null = null;
   private hatPlusButtonBuffer = "";
+  private hatPlusReady = false;
+  private hatPlusLedReady = false;
+  private appButtonDown = false;
+  private appLedColor: string | null = null;
+  private readonly appMotion = new HatPlusMotion();
 
   constructor() {
     const hatModel = detectHatModel();
@@ -157,6 +170,23 @@ export class WhisplayDisplay {
         cameraAvailable: this.usbCameraDevice ? this.usbCameraConnected : this.cameraEnabled,
         onButtonPress: () => this.handleButtonPressedEvent(),
         onButtonRelease: () => this.handleButtonReleasedEvent(),
+        onChatActiveChange: active => this.setChatActive(active),
+        startAppVoice: (client, onListening) => this.startAppVoiceCallback(client, onListening),
+        appHardware: hatModel === "hat-plus" ? {
+          canAcquire: () => !this.buttonDown && !this.appButtonDown && !this.currentStatus.camera_mode,
+          capabilities: () => ({
+            ...noAppHardware, ...detectHatPlusSensors(),
+            led: this.hatPlusLedReady || Boolean(daemonDetected && this.client),
+            button: this.hatPlusReady || Boolean(daemonDetected && this.client),
+            speaker: hasHatPlusSpeaker(),
+          }),
+          setLed: color => {
+            this.appLedColor = color;
+            void this.sendToDisplay({ RGB: color ?? this.currentStatus.RGB });
+          },
+          startSensors: sample => this.appMotion.start(sample),
+          playTone: playHatPlusTone,
+        } : undefined,
         onAutoListeningChange: enabled => this.autoListeningChangeCallback(enabled),
         onConversationRequest: request => this.conversationRequestCallback(request),
         onCameraModeRequest: () => this.cameraModeRequestCallback(),
@@ -288,7 +318,7 @@ export class WhisplayDisplay {
     child.stdin.on("error", (error) => {
       console.error("[HatPlusButton] Failed to send RGB update:", error);
     });
-    child.stdin.write(`${JSON.stringify({ RGB: this.currentStatus.RGB })}\n`);
+    child.stdin.write(`${JSON.stringify({ RGB: this.appLedColor ?? this.currentStatus.RGB })}\n`);
 
     child.stdout.on("data", (chunk: Buffer) => {
       this.hatPlusButtonBuffer += chunk.toString();
@@ -297,10 +327,13 @@ export class WhisplayDisplay {
       for (const line of lines) {
         try {
           const message = JSON.parse(line);
-          if (message.event === "button_pressed") {
+          if (message.event === "hardware_ready") {
+            this.hatPlusReady = true;
+            this.hatPlusLedReady = message.led === true;
+          } else if (message.event === "button_pressed") {
             this.handleButtonPressedEvent(true);
           } else if (message.event === "button_released") {
-            this.handleButtonReleasedEvent();
+            this.handleButtonReleasedEvent(true);
           }
         } catch {
           // Ignore non-JSON diagnostic output.
@@ -313,6 +346,9 @@ export class WhisplayDisplay {
     child.on("exit", (code, signal) => {
       if (this.hatPlusButtonProcess === child) {
         this.hatPlusButtonProcess = null;
+        this.hatPlusReady = false;
+        this.hatPlusLedReady = false;
+        this.appButtonDown = false;
       }
       if (code !== 0 && signal !== "SIGTERM") {
         console.error(
@@ -368,7 +404,7 @@ export class WhisplayDisplay {
       this.client.connect(12345, "0.0.0.0", () => {
         console.log("Connected to local display socket");
         this.receiveBuffer = "";
-        this.sendToDisplay(JSON.stringify(this.currentStatus));
+        this.sendToDisplay(this.currentStatus);
         resolve();
       });
       this.client.on("data", (data: Buffer) => {
@@ -390,7 +426,7 @@ export class WhisplayDisplay {
               this.handleButtonPressedEvent(true);
             }
             if (json.event === "button_released") {
-              this.handleButtonReleasedEvent();
+              this.handleButtonReleasedEvent(true);
             }
             if (json.event === "camera_capture") {
               this.handleCameraCaptureEvent();
@@ -432,6 +468,22 @@ export class WhisplayDisplay {
     this.conversationRequestCallback = callback;
   }
 
+  onAppVoiceCapture(callback: HatPlusDisplayOptions["startAppVoice"]): void {
+    this.startAppVoiceCallback = callback;
+  }
+
+  onChatActiveChange(callback: (active: boolean) => void): void {
+    this.chatActiveChangeCallback = callback;
+    callback(this.chatActive);
+  }
+
+  private setChatActive(active: boolean): void {
+    if (active === this.chatActive) return;
+    this.chatActive = active;
+    if (!active && !this.currentStatus.camera_mode) this.buttonDown = false;
+    this.chatActiveChangeCallback(active);
+  }
+
   onAutoListeningChange(callback: (enabled: boolean) => void): void {
     this.autoListeningChangeCallback = callback;
   }
@@ -460,17 +512,20 @@ export class WhisplayDisplay {
     this.textInputCallback = callback;
   }
 
-  private async sendToDisplay(data: string): Promise<void> {
+  private async sendToDisplay(payload: Partial<Status> & { text_delta?: string }): Promise<void> {
+    const encode = () => JSON.stringify(
+      this.appLedColor !== null && "RGB" in payload ? { ...payload, RGB: this.appLedColor } : payload,
+    );
     const controller = this.hatPlusButtonProcess;
     if (controller?.stdin?.writable && !controller.killed) {
-      controller.stdin.write(`${data}\n`);
+      controller.stdin.write(`${encode()}\n`);
     }
     if (!this.deviceEnabled) {
       return;
     }
     await this.isReady;
     try {
-      this.client?.write(`${data}\n`, "utf8", () => {
+      this.client?.write(`${encode()}\n`, "utf8", () => {
         // console.log("send", data);
       });
     } catch (error) {
@@ -509,8 +564,7 @@ export class WhisplayDisplay {
         return;
       }
       this.currentStatus.text = renderedText;
-      const data = JSON.stringify({ text: renderedText, brightness: 100 });
-      this.sendToDisplay(data);
+      this.sendToDisplay({ text: renderedText, brightness: 100 });
       this.webDisplay?.updateStatus(this.currentStatus);
       this.hatPlusDisplay?.updateStatus(this.currentStatus);
     }, 1000);
@@ -600,7 +654,6 @@ export class WhisplayDisplay {
       changedValuesObj.text_delta = changedValuesObj.text.slice(previousText.length);
       delete changedValuesObj.text;
     }
-    const data = JSON.stringify(changedValuesObj);
     if (isTextChanged) {
       console.log("send data:", formatDisplayPayloadForLog(changedValuesObj));
     }
@@ -629,20 +682,34 @@ export class WhisplayDisplay {
       }
     }
 
-    this.sendToDisplay(data);
+    this.sendToDisplay(changedValuesObj);
     this.webDisplay?.updateStatus(this.currentStatus);
     this.hatPlusDisplay?.updateStatus(this.currentStatus);
   }
 
   private handleButtonPressedEvent(physical = false): void {
+    if (physical) {
+      wakeScreen();
+      if (this.hatPlusDisplay?.forwardAppButton(true)) {
+        this.appButtonDown = true;
+        return;
+      }
+    }
+    if (!this.chatActive && !(physical && this.currentStatus.camera_mode)) return;
     this.buttonDown = true;
+    this.buttonDownIsPhysical = physical;
     this.buttonPressTimeArray.push(Date.now());
     console.log("emit pressed");
-    if (physical) wakeScreen();
     this.buttonPressedCallback();
   }
 
-  private handleButtonReleasedEvent(): void {
+  private handleButtonReleasedEvent(physical = false): void {
+    if (physical && this.appButtonDown) {
+      this.appButtonDown = false;
+      this.hatPlusDisplay?.forwardAppButton(false);
+      return;
+    }
+    if (this.hatPlusDisplay && (!this.buttonDown || physical !== this.buttonDownIsPhysical)) return;
     this.buttonDown = false;
     this.buttonReleaseTimeArray.push(Date.now());
     console.log("emit released");
@@ -766,6 +833,8 @@ export const onButtonReleased =
 export const publishConversation = displayInstance.publishConversation.bind(displayInstance);
 export const onConversationRequest =
   displayInstance.onConversationRequest.bind(displayInstance);
+export const onAppVoiceCapture = displayInstance.onAppVoiceCapture.bind(displayInstance);
+export const onChatActiveChange = displayInstance.onChatActiveChange.bind(displayInstance);
 export const onAutoListeningChange =
   displayInstance.onAutoListeningChange.bind(displayInstance);
 export const onButtonDoubleClick =

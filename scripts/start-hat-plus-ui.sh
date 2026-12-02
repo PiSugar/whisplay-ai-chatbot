@@ -76,8 +76,6 @@ else
     --disable-restore-session-state
     --autoplay-policy=no-user-gesture-required
     --check-for-update-interval=31536000
-    --window-size=480,640
-    --window-position=0,0
   )
 
   if [ "$DISPLAY_SERVER" = "wayland" ]; then

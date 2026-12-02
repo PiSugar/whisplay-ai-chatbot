@@ -204,6 +204,7 @@ def main():
         except Exception as error:
             print(f"[HatPlusLED] LED initialization failed: {error}",
                   file=sys.stderr, flush=True)
+        print(json.dumps({"event": "hardware_ready", "led": led is not None}), flush=True)
         os.set_blocking(sys.stdin.fileno(), False)
         buffer = b""
         stable_value = read_value()

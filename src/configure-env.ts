@@ -142,6 +142,12 @@ const topLevelGroups: TopLevelGroup[] = [
       ].includes(section.title),
   },
   {
+    key: "coding",
+    title: "Coding",
+    description: "HAT Plus app generation provider, model and hardware diagnostics.",
+    matches: (section) => section.title === "Coding",
+  },
+  {
     key: "camera",
     title: "Camera",
     description: "Camera capture, USB rotation, browser camera and photo attachments.",

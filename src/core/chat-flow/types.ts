@@ -6,6 +6,7 @@ export type FlowName =
   | "camera"
   | "music"
   | "listening"
+  | "app_voice"
   | "wake_listening"
   | "asr"
   | "answer"
@@ -27,7 +28,8 @@ export interface ChatFlowContext {
   answerAbort?: AbortController;
   enableCamera: boolean;
   autoListeningEnabled: boolean;
-  autoCapture?: { cancel: () => void; closed: Promise<void> };
+  chatActive: boolean;
+  chatCapture?: { cancel: () => void; closed: Promise<void> };
   wakeChimePending: boolean;
   knowledgePrompts: string[];
   wakeSessionActive: boolean;

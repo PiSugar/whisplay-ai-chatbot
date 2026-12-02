@@ -43,7 +43,12 @@ export interface WebAudioBridgeServer {
   getWebClientCount(): number;
 }
 
+export interface WebRecordingClient {
+  send(message: string): void;
+}
+
 interface RecordingState {
+  client?: WebRecordingClient;
   outputPath: string;
   chunks: Buffer[];
   resolve: (p: string) => void;
@@ -163,6 +168,7 @@ class WebAudioBridge {
    */
   startManualRecording(
     outputPath: string,
+    client?: WebRecordingClient,
   ): { result: Promise<string>; stop: () => void } {
     let res!: (p: string) => void;
     let rej!: (e: unknown) => void;
@@ -171,13 +177,14 @@ class WebAudioBridge {
       rej = j;
     });
 
-    if (!this.server) {
+    if (!this.server && !client) {
       setTimeout(() => rej(new Error("WebAudioBridge: no server registered")), 0);
       return { result, stop: () => {} };
     }
 
     this.abortCurrentRecording();
-    this.recording = {
+    const recording = this.recording = {
+      client,
       outputPath,
       chunks: [],
       resolve: res,
@@ -185,9 +192,13 @@ class WebAudioBridge {
       timer: null,
       stopRequested: false,
     };
-    this.server.broadcastToWebClients(JSON.stringify({ type: "start_record" }));
+    const message = JSON.stringify({ type: "start_record" });
+    if (client) client.send(message);
+    else this.server?.broadcastToWebClients(message);
 
-    return { result, stop: () => this.stopRecording() };
+    return { result, stop: () => {
+      if (this.recording === recording) this.stopRecording();
+    } };
   }
 
   /** Signal the browser to stop recording and wait for final data. */
@@ -196,7 +207,9 @@ class WebAudioBridge {
     if (!rec || rec.stopRequested) return;
     rec.stopRequested = true;
     if (rec.timer) clearTimeout(rec.timer);
-    this.server?.broadcastToWebClients(JSON.stringify({ type: "stop_record" }));
+    const message = JSON.stringify({ type: "stop_record" });
+    if (rec.client) rec.client.send(message);
+    else this.server?.broadcastToWebClients(message);
     rec.timer = setTimeout(() => {
       if (this.recording === rec) this.finishRecording();
     }, 800);
@@ -290,14 +303,15 @@ class WebAudioBridge {
   // ── Handlers (called by WebDisplayServer on incoming binary WS data) ──────
 
   /** Append an audio data chunk from the browser. */
-  handleAudioChunk(data: Buffer): void {
-    if (this.recording) {
+  handleAudioChunk(data: Buffer, client?: WebRecordingClient): void {
+    if (this.recording && (!this.recording.client || this.recording.client === client)) {
       this.recording.chunks.push(data);
     }
   }
 
   /** Browser signals that MediaRecorder has stopped; assemble the file. */
-  handleRecordComplete(): void {
+  handleRecordComplete(client?: WebRecordingClient): void {
+    if (this.recording?.client && this.recording.client !== client) return;
     if (this.recording?.stopRequested || this.recording?.auto) {
       this.finishRecording();
     }

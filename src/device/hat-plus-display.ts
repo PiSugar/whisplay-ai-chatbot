@@ -16,28 +16,37 @@ import {
   FRAME_LIVE_CAMERA,
   FRAME_CAMERA_CAPTURE,
   type WebAudioBridgeServer,
+  type WebRecordingClient,
 } from "./web-audio-bridge";
 import type { Status } from "./display";
 import type { ConversationRequest, ConversationResponse } from "../type/conversation";
 
+import { AppStudioWeb, isMatchingBrowserOrigin } from "./app-studio-web";
+import { noAppHardware, type AppHardware } from "./hat-plus-app-hardware";
+import type { AppVoiceCapture } from "../core/app-studio/studio";
+
 type ButtonHandler = () => void;
 
-interface HatPlusDisplayOptions {
+export interface HatPlusDisplayOptions {
   host: string;
   port: number;
   cameraAvailable: boolean;
   onButtonPress: ButtonHandler;
   onButtonRelease: ButtonHandler;
+  onChatActiveChange: (active: boolean) => void;
   onAutoListeningChange: (enabled: boolean) => void;
   onConversationRequest: (request?: ConversationRequest) => ConversationResponse;
   onCameraModeRequest: () => void;
   onCameraShutterRequest: () => void;
   onCameraBackRequest: () => void;
+  startAppVoice: (client: WebRecordingClient, onListening: () => void) => AppVoiceCapture;
   onExitApp: () => void;
+  appHardware?: AppHardware;
 }
 
 export class HatPlusDisplayServer implements WebAudioBridgeServer {
   private app: Koa;
+  private appStudio: AppStudioWeb;
   private router: Router;
   private currentStatus: Status | null = null;
   private imageRevision = 0;
@@ -76,14 +85,30 @@ export class HatPlusDisplayServer implements WebAudioBridgeServer {
 
     const staticRoot = this.resolveWebRoot();
     this.registerRoutes(staticRoot);
+    this.appStudio = new AppStudioWeb(this.router, {
+      startVoice: options.startAppVoice,
+      hardware: options.appHardware,
+      onChatActiveChange: options.onChatActiveChange,
+      device: () => ({
+        camera: this.cameraAvailable,
+        battery: this.currentStatus?.battery_level !== undefined,
+        browserAudio: webAudioBridge.isAudioEnabled(),
+        appHardware: options.appHardware?.capabilities() ?? noAppHardware,
+      }),
+    });
     this.app.use(this.router.routes());
     this.app.use(this.router.allowedMethods());
     this.app.use(serve(staticRoot));
     this.app.use(serve(path.resolve(staticRoot, "../shared")));
 
     this.server = http.createServer(this.app.callback());
-    this.wsServer = new WebSocketServer({ server: this.server, path: "/ws" });
-    this.wsServer.on("connection", (socket) => {
+    this.wsServer = new WebSocketServer({
+      server: this.server,
+      path: "/ws",
+      verifyClient: ({ req }: { req: http.IncomingMessage }) => !req.headers.origin || isMatchingBrowserOrigin(req),
+    });
+    this.wsServer.on("connection", (socket, request) => {
+      this.appStudio.addClient(socket, request);
       this.wsClients.add(socket);
       if (this.currentStatus) {
         socket.send(JSON.stringify({ type: "state", payload: this.buildStatePayload() }));
@@ -136,7 +161,12 @@ export class HatPlusDisplayServer implements WebAudioBridgeServer {
     this.broadcastState();
   }
 
+  forwardAppButton(pressed: boolean): boolean {
+    return this.appStudio.forwardButton(pressed);
+  }
+
   close(): void {
+    this.appStudio.close();
     webAudioBridge.setServer(null);
     this.wsServer?.close();
     this.wsServer = null;
@@ -276,7 +306,7 @@ export class HatPlusDisplayServer implements WebAudioBridgeServer {
       const frameType = buf[0];
       const payload = buf.slice(1);
       if (frameType === FRAME_AUDIO_CHUNK) {
-        webAudioBridge.handleAudioChunk(payload);
+        webAudioBridge.handleAudioChunk(payload, socket);
       } else if (frameType === FRAME_LIVE_CAMERA) {
         webAudioBridge.handleLiveCameraFrame(payload);
       } else if (frameType === FRAME_CAMERA_CAPTURE) {
@@ -293,6 +323,8 @@ export class HatPlusDisplayServer implements WebAudioBridgeServer {
       return;
     }
 
+    if (this.appStudio.handle(socket, data)) return;
+
     if (data?.type === "button") {
       const action = String(data.action || "");
       if (action === "press") {
@@ -303,7 +335,7 @@ export class HatPlusDisplayServer implements WebAudioBridgeServer {
       return;
     }
     if (data?.type === "record_complete") {
-      webAudioBridge.handleRecordComplete();
+      webAudioBridge.handleRecordComplete(socket);
       return;
     }
     if (data?.type === "play_complete") {

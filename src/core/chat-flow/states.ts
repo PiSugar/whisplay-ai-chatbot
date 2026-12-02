@@ -76,7 +76,7 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
         return;
       }
       await ctx.pauseWakeWordListener();
-      if (ctx.currentFlowName !== "sleep") return;
+      if (ctx.currentFlowName !== "sleep" || !ctx.chatActive) return;
       ctx.transitionTo("listening");
     });
     onButtonReleased(noop);
@@ -133,6 +133,14 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
         }
         : {}),
     });
+  },
+  app_voice: () => {
+    onButtonPressed(noop);
+    onButtonReleased(noop);
+    onButtonDoubleClick(null);
+    onCameraModeRequest(null);
+    onTextInput(noop);
+    display({ status: "app voice", RGB: "#00c8a3" });
   },
   camera: (ctx: ChatFlowContext) => {
     onButtonDoubleClick(null);
@@ -227,7 +235,7 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
     const listeningStartedAt = performance.now();
     const turn = ctx.answerId;
     const playbackClosed = waitForPlaybackToStop();
-    if (playbackClosed || ctx.autoCapture) await Promise.all([playbackClosed, ctx.autoCapture?.closed]);
+    if (playbackClosed || ctx.chatCapture) await Promise.all([playbackClosed, ctx.chatCapture?.closed]);
     if (ctx.answerId !== turn || ctx.currentFlowName !== "listening") return;
     // If button was already released before we entered this state, go back to sleep
     if (releasedBeforeCapture || !isButtonDown()) {
@@ -247,6 +255,13 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
         stream.write(chunk);
       } : undefined,
     );
+    const task = ctx.chatCapture = {
+      cancel: () => { if (releasedAt === undefined) stop(); },
+      closed: result.then(noop, noop),
+    };
+    void task.closed.then(() => {
+      if (ctx.chatCapture === task) ctx.chatCapture = undefined;
+    });
     if (stream) {
       const isCurrentTurn = () => ctx.answerId === turn && ctx.currentFlowName === "asr";
       ctx.recordingRecognition = {
@@ -259,10 +274,7 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
           if (!isCurrentTurn()) return "";
           return text ?? ctx.recognizeAudio(path);
         },
-        cancel: () => {
-          stream.cancel();
-          if (releasedAt === undefined) stop();
-        },
+        cancel: () => stream.cancel(),
       };
     }
     const handleRelease = () => {
@@ -310,7 +322,7 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
     ctx.musicDisplayText = "";
     ctx.isFromWakeListening = true;
     const turn = ++ctx.answerId;
-    const previousCapture = ctx.autoCapture?.closed;
+    const previousCapture = ctx.chatCapture?.closed;
     const chime = ctx.wakeChimePending;
     ctx.wakeChimePending = false;
     const controller = new AbortController();
@@ -368,7 +380,7 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
       } : undefined, endpoint.signal);
     };
     const result = capture();
-    const task = ctx.autoCapture = {
+    const task = ctx.chatCapture = {
       cancel: () => {
         controller.abort();
         cancelStream();
@@ -376,7 +388,7 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
       closed: result.then(noop, noop),
     };
     void task.closed.then(() => {
-      if (ctx.autoCapture === task) ctx.autoCapture = undefined;
+      if (ctx.chatCapture === task) ctx.chatCapture = undefined;
     });
     void result.then((path) => {
       if (!path || !isCurrent()) {

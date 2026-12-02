@@ -327,6 +327,14 @@ whisplay.on_button_release(callback)
   plus shutter, back, and tap-to-focus controls in the camera preview.
 - The Hat Plus kiosk checks Chromium's first navigation over a private DevTools
   pipe. It retries the local UI URL if Chromium starts on a blank or error page.
+  On Wayland it uses the configured DSI output's logical size, including the
+  desktop transform, and reapplies fullscreen when the page viewport differs.
+- Generated apps can request short sound effects through the HAT+ hardware
+  bridge. The host plays tones through the configured ALSA output and stops
+  them when the app releases its hardware lease.
+- The local Hat Plus kiosk pauses chat wake-word detection and push-to-talk in
+  Apps, Settings, the conversation list, and the camera preview. Leaving Chat
+  cancels any chat capture. The Apps recorder and hardware controls remain available.
 - Hat Plus Settings offers clockwise app UI rotation at 0°, 90°, 180°, or 270°.
   The kiosk browser persists the angle in local storage and reapplies it on
   launch. CSS rotates the app surface and its settings overlay, and camera
@@ -352,6 +360,29 @@ whisplay.on_button_release(callback)
   Hat Plus shows the camera entry when the node is present. Disconnecting the
   webcam exits camera mode, and reconnecting restores the entry without an app
   restart. Missing USB devices reject shutter requests.
+
+### Whisplay HAT Plus App Generation
+
+The local kiosk has shared Chat and App tabs and tracks horizontal swipes
+between pages. The app launcher displays the configured coding model and
+its creation tile follows the installed app tiles. Its
+voice composer reserves the existing microphone and ASR without entering the
+ordinary chat conversation. `CODING_LLM_PROVIDER` selects a separate model
+client. Per-app source and dialogue are saved atomically in `.whisplay-apps/`.
+Generated apps run in an opaque iframe with an index.html entry point and
+optional revision-scoped assets. They can request battery, connectivity and
+system status through the host. `WHISPLAY_APP_API_ORIGINS` authorizes direct
+browser fetches to configured HTTPS origins. A running app leases the HAT+ RGB LED, physical button and motion
+sensors from the kiosk. Exiting releases the peripherals and returns to the
+launcher or the conversation that opened the app. Generation reports build
+stages and supports cancellation. Successful builds keep their stage summaries
+in the saved conversation and provide a Run App action. The generation tool
+can read fixed Raspberry Pi diagnostics.
+All coding providers submit builds, retries, and titles through structured
+function calls. Targeted edits can apply exact replacements to saved files.
+App Studio retries unusable outputs once for a complete package. Changes are published only
+after the complete result is accepted.
+See [HAT Plus app generation](docs/hat-plus-apps.md).
 
 ### Optional Hardware Daemon
 - The optional local-only `whisplay-daemon` service now lives in the separate `Whisplay` driver repository, not in this repo.

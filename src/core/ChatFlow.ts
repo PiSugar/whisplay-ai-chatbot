@@ -3,7 +3,10 @@ import {
   getRecordFileDurationMs,
   splitSentences,
 } from "./../utils/index";
-import { display, onAutoListeningChange, onConversationRequest, publishConversation } from "../device/display";
+import { randomUUID } from "node:crypto";
+import { rm } from "node:fs/promises";
+import path from "node:path";
+import { display, onAppVoiceCapture, onAutoListeningChange, onChatActiveChange, onConversationRequest, publishConversation } from "../device/display";
 import { isAutoListeningEnabled } from "../config/auto-listening";
 import { recognizeAudio, ttsProcessor } from "../cloud-api/server";
 import { conversations, isImMode } from "../cloud-api/llm";
@@ -25,6 +28,10 @@ import { stopMusicPlayback, isMusicPlaying } from "../device/music-player";
 import type { Status } from "../device/display";
 import type { ConversationRequest, ConversationResponse, ConversationMessage } from "../type/conversation";
 import { clearPendingCapturedImgForChat } from "../utils/image";
+
+import { recordAudioManually, recordFileFormat, waitForPlaybackToStop } from "../device/audio";
+import type { WebRecordingClient } from "../device/web-audio-bridge";
+import { AppStudioError, type AppVoiceCapture } from "./app-studio/studio";
 
 dotEnv.config();
 
@@ -56,7 +63,8 @@ class ChatFlow implements ChatFlowContext {
   answerAbort?: AbortController;
   enableCamera: boolean = false;
   autoListeningEnabled = isAutoListeningEnabled();
-  autoCapture?: ChatFlowContext["autoCapture"];
+  chatActive = true;
+  chatCapture?: ChatFlowContext["chatCapture"];
   wakeChimePending = false;
   knowledgePrompts: string[] = [];
   wakeWordListener: WakeWordListener | null = null;
@@ -105,6 +113,7 @@ class ChatFlow implements ChatFlowContext {
   private transcriptReplyKey?: string;
   private pendingImConversations: { answerId: number; id: string }[] = [];
   private externalReplySequence = 0;
+  private cancelAppVoice?: () => void;
   private shutdownPromise: Promise<void> | null = null;
 
   constructor(options: { enableCamera?: boolean } = {}) {
@@ -150,6 +159,8 @@ class ChatFlow implements ChatFlowContext {
       this.enableCamera = true;
     }
 
+    onAppVoiceCapture(this.startAppVoiceCapture);
+    onChatActiveChange(this.setChatActive);
     onAutoListeningChange(this.setAutoListening);
     if (conversations) onConversationRequest(this.handleConversationRequest);
     this.transitionTo("sleep");
@@ -158,12 +169,12 @@ class ChatFlow implements ChatFlowContext {
     if (wakeEnabled === "true") {
       this.wakeWordListener = new WakeWordListener();
       this.wakeWordListener.on("wake", () => {
-        if (this.currentFlowName === "sleep" && !this.autoCapture) {
+        if (this.chatActive && !this.shutdownPromise && this.currentFlowName === "sleep" && !this.chatCapture) {
           wakeScreen();
           this.startWakeSession();
         }
       });
-      this.wakeWordListener.start();
+      void this.resumeWakeWordWhenIdle();
     }
 
     if (isImMode) {
@@ -252,6 +263,54 @@ class ChatFlow implements ChatFlowContext {
     }
   }
 
+  private startAppVoiceCapture = (
+    client: WebRecordingClient,
+    onListening: () => void,
+  ): AppVoiceCapture => {
+    if (this.currentFlowName !== "sleep" || this.cancelAppVoice || this.shutdownPromise) {
+      throw new AppStudioError("Wait until Whisplay is idle to record an app request.");
+    }
+
+    const file = path.join(this.recordingsDir, `app-${randomUUID()}.${recordFileFormat}`);
+    let recording: ReturnType<typeof recordAudioManually> | undefined;
+    let stopped = false;
+    let canceled = false;
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      recording?.stop();
+    };
+    const cancel = () => {
+      canceled = true;
+      stop();
+    };
+    this.cancelAppVoice = cancel;
+    const chatCaptureClosed = this.chatCapture?.closed;
+    this.transitionTo("app_voice");
+    const wakeWordStopped = this.pauseWakeWordListener();
+    const timer = setTimeout(stop, 60_000);
+    const result = (async () => {
+      try {
+        await Promise.all([chatCaptureClosed, wakeWordStopped, waitForPlaybackToStop()]);
+        if (stopped) return canceled ? undefined : "";
+        recording = recordAudioManually(file, undefined, client);
+        onListening();
+        await recording.result;
+        clearTimeout(timer);
+        if (canceled) return;
+        return (await this.recognizeAudio(file))?.trim() || "";
+      } catch {
+        if (!canceled) throw new AppStudioError("Could not record or transcribe the app request.");
+      } finally {
+        clearTimeout(timer);
+        await rm(file, { force: true }).catch(() => {});
+        this.cancelAppVoice = undefined;
+        if (this.currentFlowName === "app_voice" && !this.shutdownPromise) this.transitionTo("sleep");
+      }
+    })();
+    return { result: result.then(text => canceled ? undefined : text), stop, cancel };
+  };
+
   async recognizeAudio(path: string, isFromAutoListening?: boolean): Promise<string> {
     if (!isFromAutoListening && (await getRecordFileDurationMs(path)) < 500) {
       console.log("Record audio too short, skipping recognition.");
@@ -281,12 +340,14 @@ class ChatFlow implements ChatFlowContext {
   };
 
   transitionTo = (flowName: FlowName): void => {
+    if (this.currentFlowName === "app_voice" && flowName !== "app_voice") this.cancelAppVoice?.();
     if (this.isAnswerFlow() && flowName !== this.currentFlowName) this.recordConversationReply();
     if (this.currentFlowName === "answer" && flowName !== "answer") {
       this.answerAbort?.abort();
       this.answerAbort = undefined;
     }
-    if (this.currentFlowName === "wake_listening") this.autoCapture?.cancel();
+    if (this.currentFlowName === "wake_listening") this.chatCapture?.cancel();
+    if (this.currentFlowName === "listening" && flowName !== "asr") this.chatCapture?.cancel();
     if (!(flowName === "asr" &&
       (this.currentFlowName === "listening" || this.currentFlowName === "wake_listening"))) {
       this.recordingRecognition?.cancel();
@@ -300,13 +361,7 @@ class ChatFlow implements ChatFlowContext {
     }
     console.log(`[${getCurrentTimeTag()}] switch to:`, flowName);
     this.stateMachine.transitionTo(flowName);
-    if (flowName === "sleep") {
-      const startWakeWord = () => {
-        if (this.currentFlowName === "sleep") this.wakeWordListener?.start();
-      };
-      if (this.autoCapture) void this.autoCapture.closed.then(startWakeWord);
-      else startWakeWord();
-    }
+    if (flowName === "sleep") void this.resumeWakeWordWhenIdle();
     display({ text_input_enabled: flowName === "sleep" });
   };
 
@@ -316,7 +371,7 @@ class ChatFlow implements ChatFlowContext {
     if (!request || (request.action === "select" && current.activeId === request.id)) {
       return this.currentConversation();
     }
-    if (this.currentFlowName !== "sleep" || this.autoCapture) {
+    if (this.currentFlowName !== "sleep" || this.chatCapture) {
       return { ...this.currentConversation(), error: "Wait until Whisplay is idle to switch conversations." };
     }
 
@@ -595,6 +650,7 @@ class ChatFlow implements ChatFlowContext {
   };
 
   startWakeSession = (fromButton = false): void => {
+    if (!this.chatActive) return;
     this.wakeSessionActive = true;
     this.wakeSessionFromButton = fromButton;
     this.wakeSessionStartAt = Date.now();
@@ -608,17 +664,39 @@ class ChatFlow implements ChatFlowContext {
     await this.wakeWordListener?.stop();
   };
 
+  private async resumeWakeWordWhenIdle(): Promise<void> {
+    await this.chatCapture?.closed;
+    if (this.chatActive && !this.shutdownPromise && this.currentFlowName === "sleep") {
+      this.wakeWordListener?.start();
+    }
+  }
+
+  private setChatActive = (active: boolean): void => {
+    if (this.chatActive === active) return;
+    this.chatActive = active;
+    if (active) {
+      void this.resumeWakeWordWhenIdle();
+    } else {
+      void this.pauseWakeWordListener();
+      this.endWakeSession();
+      if (this.currentFlowName === "listening" || this.currentFlowName === "wake_listening") {
+        this.transitionTo("sleep");
+      }
+    }
+  };
+
   shutdown = (): Promise<void> => {
     if (this.shutdownPromise) return this.shutdownPromise;
 
     this.shutdownPromise = (async () => {
+      this.cancelAppVoice?.();
       this.answerAbort?.abort();
       this.recordingRecognition?.cancel();
       this.recordingRecognition = undefined;
-      this.autoCapture?.cancel();
+      this.chatCapture?.cancel();
       this.endWakeSession();
       await this.wakeWordListener?.stop();
-      await this.autoCapture?.closed;
+      await this.chatCapture?.closed;
       this.whisplayIMBridge?.stop();
       this.whisplayIMBridge = null;
     })();
