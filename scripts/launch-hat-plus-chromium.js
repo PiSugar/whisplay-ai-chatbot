@@ -1,7 +1,10 @@
 const { execFileSync, spawn } = require("node:child_process");
 const { setTimeout: wait } = require("node:timers/promises");
 
-const [, , executable, url, ...args] = process.argv;
+const [, , executable, url, ...options] = process.argv;
+const args = options.filter(option => option !== "--password-store" && !option.startsWith("--password-store="));
+// A dedicated kiosk profile uses Chromium's basic store without desktop keyring prompts.
+args.push("--password-store=basic");
 const wayland = args.includes("--ozone-platform=wayland");
 
 function desktopSize() {

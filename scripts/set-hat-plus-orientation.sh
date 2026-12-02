@@ -59,6 +59,23 @@ CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}"
 KANSHI_CONFIG="$CONFIG_HOME/kanshi/config"
 LABWC_CONFIG="$CONFIG_HOME/labwc/rc.xml"
 
+# The kernel can prefix the panel name with its I²C bus and address. Labwc
+# expects the full name when applying this configuration to a device.
+matching_touch_devices=()
+for touch_name_path in /sys/class/input/event*/device/name; do
+    [[ -r "$touch_name_path" ]] || continue
+    IFS= read -r touch_name < "$touch_name_path" || continue
+    if [[ "$touch_name" == "$TOUCH_DEVICE" ]]; then
+        matching_touch_devices=("$touch_name")
+        break
+    elif [[ "$touch_name" == *" $TOUCH_DEVICE" ]]; then
+        matching_touch_devices+=("$touch_name")
+    fi
+done
+if (( ${#matching_touch_devices[@]} == 1 )); then
+    TOUCH_DEVICE="${matching_touch_devices[0]}"
+fi
+
 detect_wayland_session() {
     local runtime_dir candidate
 
@@ -254,8 +271,7 @@ if touch is None:
     touch = ET.SubElement(root, qualified("touch"))
     touch.set("deviceName", device_name)
 touch.set("mapToOutput", output)
-if "mouseEmulation" not in touch.attrib:
-    touch.set("mouseEmulation", "no")
+touch.set("mouseEmulation", "no")
 
 libinput = next(
     (element for element in root if local_name(element) == "libinput"),

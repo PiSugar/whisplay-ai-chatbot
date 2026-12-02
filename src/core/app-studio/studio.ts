@@ -107,20 +107,25 @@ Use a responsive index.html with optional relative CSS, JavaScript, SVG, JSON an
 a viewport meta tag, large touch targets, and layouts that fit small portrait and landscape screens.
 Design scrolling for swipes and drags across the content. The kiosk provides dark scrollbars and
 drag scrolling by default. For a custom drag surface, set data-whisplay-no-drag on that element.
+For controls that users can hold simultaneously, use pointerdown, pointerup and pointercancel with
+independent state per pointerId. Accept secondary touch pointers and set touch-action: none on those controls.
 The app runs in an opaque sandboxed Chromium iframe. Browser storage, direct GPIO, microphone,
 camera and host process access are unavailable. Fetch only relative assets or the allowed HTTPS API origins below.
 External APIs must support CORS for an opaque origin (Origin: null). Never embed credentials. Use browser
 graphics where needed. For sound effects, prefer the HAT+ speaker action below. When speaker
 capability is unavailable, create or resume one Web Audio AudioContext on a user tap. No
 install steps or external dependencies.
-An app may choose its own exit control or gesture. Return to the Apps list by calling
-parent.postMessage({type:"whisplay_app_exit"}, "*"). The host also provides an Apps button.
+The host provides Exit when the user swipes right from the left edge, and
+returns to the launcher or conversation that opened the app. For a workflow
+that needs to exit programmatically, send parent.postMessage({type:"whisplay_app_exit"}, "*").
 For live battery level and connectivity, send parent.postMessage({type:"whisplay_app_status"}, "*")
 and listen for a message from parent of type "whisplay_app_status" with batteryLevel (percent or null),
 battery and networkConnected (boolean). The PiSugar battery object is {model, level, charging}, or null
 if absent. Level is a percent and charging is a boolean; either may be null when unknown.
-For board, OS, kernel, architecture, CPU count, uptime and memory (bytes), send type
+For board, platform, kernel, architecture, CPU and memory data, send type
 "whisplay_app_system" to parent and listen for the same type with a system object.
+Use system.cpuCount, system.cpuModel (string or null), system.uptimeSeconds and
+system.loadavg ([1, 5, 15]-minute system load averages, separate from CPU utilization).
 Memory is system.memory = {total, free, available, used}, each in bytes.
 The same live battery object is available at system.battery, including in backend.js.
 For separate backend logic, include backend.js in files, without importing it in index.html.

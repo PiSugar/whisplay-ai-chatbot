@@ -32,6 +32,7 @@ const chatMessages = document.getElementById("chatMessages");
 const chatStatus = document.getElementById("chatStatus");
 const displayModeSetting = document.getElementById("displayModeSetting");
 const batteryFill = document.getElementById("batteryFill");
+const batteryShell = document.getElementById("batteryShell");
 const batteryText = document.getElementById("batteryText");
 const netIcon = document.getElementById("netIcon");
 const vpnIcon = document.getElementById("vpnIcon");
@@ -418,6 +419,9 @@ function applyState(data) {
     batteryFill.style.width = `${Math.min(100, Math.max(0, batteryLevel))}%`;
   }
   batteryFill.style.background = normalizeColor(data.battery_color);
+  const charging = data.battery_charging === true;
+  batteryShell.dataset.charging = String(charging);
+  batteryShell.setAttribute("aria-label", charging ? "Battery charging" : "Battery");
 
   // Icons
   setIconVisible(netIcon, Boolean(data.network_connected));

@@ -1155,8 +1155,7 @@ body:is([data-rotation="90"], [data-rotation="180"], [data-rotation="270"])
 }
 
 .studio-header button,
-.studio-composer button,
-#studioExit {
+.studio-composer button {
   min-width: 44px;
   min-height: 44px;
   padding: 0 10px;
@@ -1434,6 +1433,7 @@ body:is([data-rotation="90"], [data-rotation="270"]) .studio-dialog {
   flex-direction: column;
   gap: 10px;
   overflow: auto;
+  overflow-anchor: none;
   touch-action: pan-y;
   user-select: none;
   overscroll-behavior: contain;
@@ -1484,7 +1484,8 @@ body:is([data-rotation="90"], [data-rotation="180"], [data-rotation="270"])
 }
 .studio-progress .studio-progress-title { font-weight: 700; }
 .studio-run-app {
-  margin: 10px 0 0;
+  flex: none;
+  margin: 0;
   background: #92ead5;
   color: #112735;
   font-weight: 650;
@@ -1562,19 +1563,41 @@ body:is([data-rotation="90"], [data-rotation="180"], [data-rotation="270"])
   border: 0;
 }
 
-#studioExit {
+#studioExitEdge {
   position: absolute;
   z-index: 1;
+  inset: 0 auto 0 0;
+  width: max(18px, env(safe-area-inset-left, 0px));
+  touch-action: none;
+}
+
+#studioExitMask {
+  position: absolute;
+  z-index: 2;
+  inset: 0;
+  background: linear-gradient(to right, rgba(0, 0, 0, .85), rgba(0, 0, 0, .42) 32%, transparent 88%);
+  animation: studio-exit-mask-in .18s ease-out;
+}
+
+@keyframes studio-exit-mask-in { from { opacity: 0; } to { opacity: 1; } }
+
+#studioExit {
+  position: absolute;
   inset-inline-start: max(8px, env(safe-area-inset-left, 0px));
   inset-block-end: max(8px, env(safe-area-inset-bottom, 0px));
+  min-width: 55px;
+  min-height: 55px;
+  padding: 0 12.75px;
+  border-radius: 15px;
+  font-size: 1.25em;
   background: rgba(17, 24, 38, .9);
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
 }
 #studioExit span { font-size: 1.5625em; line-height: 1; }
 
 @media (prefers-reduced-motion: reduce) {
   .main-pages { transition: none; }
-  .studio-panel, .studio-progress [data-state="active"] .studio-progress-marker { animation: none; }
+  .studio-panel, .studio-progress [data-state="active"] .studio-progress-marker, #studioExitMask { animation: none; }
 }

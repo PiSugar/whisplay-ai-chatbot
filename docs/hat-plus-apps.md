@@ -23,16 +23,20 @@ from the same conversation. Tap a generated app to
 run it. Hold its tile to reopen the conversation and ask for changes. With
 a keyboard, focus the tile and press **F2**. In the conversation, open App
 Settings to edit the name, icon, and icon color or to delete the app after
-confirmation. Holding the conversation title opens the name field. An app can
-provide its own exit control. Both it and the kiosk’s **Apps** button return
-to the screen where the app was opened.
+confirmation. Holding the conversation title opens the name field. To leave an
+app, swipe right from the left edge and tap **Exit** in the lower-left corner.
+Tapping elsewhere dismisses the controls. Exit returns to the screen where the
+app was opened.
 
-The generation conversation shows the current build step and offers
-**Stop generation**. Stopping keeps the last published app and the request
-so it can be retried. Successful builds add a **Run App** button to the
-conversation. The button opens the current published version and returns
-to the same conversation when the app closes. Closing the conversation clears
-its build cards. The user and assistant messages remain in the conversation.
+Sending a request scrolls the generation conversation to the latest message.
+The conversation shows build steps and offers **Stop generation**. Stopping
+keeps the last published app and the request so it can be retried. Once the
+coding model finishes, its reply appears character by character. After a
+successful build, the progress card becomes a **Run App** button and replaces
+the previous button in that conversation. It opens
+the current published version and returns to the same conversation when the
+app closes. Closing the conversation clears the build controls and keeps the
+messages.
 
 All coding providers submit builds, edits, and retries through
 `submit_app_action`. Targeted updates can use exact replacements in saved
@@ -54,6 +58,10 @@ The launcher also supports existing single-document apps.
 The kiosk applies dark scrollbar styling and drag scrolling on scrollable
 content by default. Touchscreens with native touch events use browser swipes.
 Use `data-whisplay-no-drag` on an element that handles its own drags.
+For simultaneous on-screen controls, track each `pointerId` independently on
+`pointerdown`, `pointerup`, and `pointercancel`, and set `touch-action: none` on
+the controls. On labwc, the display orientation script configures the selected
+touchscreen to send native touch events to the browser.
 
 An app can request status and system information or exit through the host.
 
@@ -65,10 +73,12 @@ parent.postMessage({ type: "whisplay_app_system" }, "*");
 
 The status message returns `{ type, batteryLevel, battery, networkConnected }`. The
 system message returns `{ type, system }`, which includes `board`, `platform`,
-`kernel`, `architecture`, `cpuCount`, `uptimeSeconds`, and `memory`, whose
-`total`, `free`, `available`, and `used` values are in bytes. The flat byte
-counters are available for compatibility. System information is available once per second while the
-app owns the runtime. Verify `event.source === parent` on replies.
+`kernel`, `architecture`, `cpuCount`, `cpuModel` (string or null), `loadavg`,
+`uptimeSeconds`, and `memory`. The three `loadavg` values are system load averages
+over 1, 5, and 15 minutes. The `memory` object reports `total`, `free`,
+`available`, and `used` in bytes. The flat byte counters are available for
+compatibility. System information is available once per second while the app owns
+the runtime. Verify `event.source === parent` on replies.
 
 If a PiSugar 2, 2 Pro, or 3 is detected, `battery` and `system.battery` contain
 `{ model, level, charging }`. `level` is the percentage. `charging` is true

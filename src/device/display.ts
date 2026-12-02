@@ -39,6 +39,7 @@ export interface Status {
   RGB: string;
   battery_color: string;
   battery_level: number | undefined;
+  battery_charging: boolean;
   image: string;
   camera_mode: boolean;
   camera_capture?: boolean;
@@ -66,6 +67,7 @@ export class WhisplayDisplay {
     RGB: "#00FF30",
     battery_color: "#000000",
     battery_level: undefined,
+    battery_charging: false,
     image: "",
     camera_mode: false,
     capture_image_path: "",
@@ -599,6 +601,7 @@ export class WhisplayDisplay {
       brightness,
       scroll_sync,
       battery_level,
+      battery_charging,
       battery_color,
       image,
       camera_mode,
@@ -632,6 +635,7 @@ export class WhisplayDisplay {
     this.currentStatus.brightness = brightness;
     this.currentStatus.scroll_sync = scroll_sync;
     this.currentStatus.battery_level = battery_level;
+    this.currentStatus.battery_charging = battery_charging;
     this.currentStatus.battery_color = battery_color;
     this.currentStatus.image = image;
     this.currentStatus.camera_mode = camera_mode;

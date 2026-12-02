@@ -1,0 +1,12 @@
+.battery-shell[data-charging="true"]::before {
+  content: "";
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  left: 50%;
+  width: 17px;
+  height: 20px;
+  transform: translate(-50%, -50%);
+  background: center / contain no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 12'%3E%3Cpath d='M6.4.8 1.5 6.9h3l-.8 4.3 4.9-6.1h-3z' fill='white' stroke='%23111827' stroke-width='1' stroke-linejoin='round'/%3E%3C/svg%3E");
+  pointer-events: none;
+}

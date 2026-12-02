@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { arch, availableParallelism, freemem, platform, release, totalmem, uptime } from "node:os";
+import { arch, availableParallelism, cpus, freemem, loadavg, platform, release, totalmem, uptime } from "node:os";
 import { getPiSugarBattery } from "./battery";
 
 export function appSystemInfo() {
@@ -21,6 +21,8 @@ export function appSystemInfo() {
   } catch { /* Fall back to the portable free-memory counter. */ }
   return {
     board, platform: platform(), kernel: release(), architecture: arch(), cpuCount: availableParallelism(),
+    cpuModel: cpus()[0]?.model?.trim() || null,
+    loadavg: loadavg(),
     uptimeSeconds,
     battery: getPiSugarBattery(),
     memoryTotalBytes: total, memoryFreeBytes: free, memoryAvailableBytes: available, memoryUsedBytes: total - available,

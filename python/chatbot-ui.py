@@ -57,6 +57,7 @@ current_text = "Waiting for message..."
 current_terminal_text = ""
 current_tool_placeholders = {}
 current_battery_level = 100
+current_battery_charging = False
 current_battery_color = ColorUtils.get_rgb255_from_any("#55FF00")
 current_scroll_top = 0
 DEFAULT_SCROLL_SPEED = 0.25
@@ -126,7 +127,7 @@ class RenderThread(threading.Thread):
             whisplay.set_backlight(100)
             whisplay.draw_image(0, 0, whisplay.LCD_WIDTH, whisplay.LCD_HEIGHT, rgb565_data)
 
-    def render_frame(self, status, emoji, text, scroll_top, battery_level, battery_color):
+    def render_frame(self, status, emoji, text, scroll_top, battery_level, battery_color, battery_charging=False):
         global current_scroll_speed, current_image_path, current_image, camera_mode
         self.pending_auto_scroll_after_hold = False
         if camera_mode:
@@ -174,7 +175,7 @@ class RenderThread(threading.Thread):
             # draw.text((self.whisplay.LCD_WIDTH // 2, self.whisplay.LCD_HEIGHT // 2), current_time, font=clock_font, fill=(255, 255, 255, 255))
             
             # render header
-            self.render_header(image, draw, status, emoji, battery_level, battery_color)
+            self.render_header(image, draw, status, emoji, battery_level, battery_color, battery_charging)
             self.whisplay.draw_image(0, 0, self.whisplay.LCD_WIDTH, header_height, ImageUtils.image_to_rgb565(image, self.whisplay.LCD_WIDTH, header_height))
 
             # render music progress bar if active
@@ -518,7 +519,7 @@ class RenderThread(threading.Thread):
         self.render_event.set()
                 
 
-    def render_header(self, image, draw, status, emoji, battery_level, battery_color):
+    def render_header(self, image, draw, status, emoji, battery_level, battery_color, battery_charging=False):
         global current_status, current_emoji, current_battery_level, current_battery_color
         global current_terminal_text
         global status_font_size, emoji_font_size, battery_font_size
@@ -562,6 +563,7 @@ class RenderThread(threading.Thread):
         status_icon_context = {
             "battery_level": battery_level,
             "battery_color": battery_color,
+            "battery_charging": battery_charging,
             "battery_font": battery_font,
             "status_font_size": status_font_size,
             "network_connected": current_network_connected,
@@ -615,7 +617,8 @@ class RenderThread(threading.Thread):
         status_font_size = context.get("status_font_size")
 
         if battery_level is not None:
-            icons.append(BatteryStatusIcon(battery_level, battery_color, battery_font, status_font_size))
+            icons.append(BatteryStatusIcon(battery_level, battery_color, battery_font, status_font_size,
+                                           charging=context.get("battery_charging", False)))
         if context.get("wifi_signal_level"):
             icons.append(WifiStatusIcon(status_font_size, context.get("wifi_signal_level")))
         if context.get("vpn_connected"):
@@ -674,7 +677,7 @@ class RenderThread(threading.Thread):
     def run(self):
         frame_interval = 1 / self.fps
         while self.running:
-            animation_active = self.render_frame(current_status, current_emoji, current_text, current_scroll_top, current_battery_level, current_battery_color)
+            animation_active = self.render_frame(current_status, current_emoji, current_text, current_scroll_top, current_battery_level, current_battery_color, current_battery_charging)
             if animation_active:
                 time.sleep(frame_interval)
                 continue
@@ -694,8 +697,8 @@ def update_display_data(status=None, emoji=None, text=None,
                   scroll_speed=None, scroll_sync=None, battery_level=None, battery_color=None, image_path=None,
                   network_connected=None, vpn_connected=None, rag_icon_visible=None, image_icon_visible=None, transaction_id=None,
                   wifi_signal_level=None, tool_placeholders=None,
-                  music_progress=None, music_duration_ms=None, approval_mode=None, terminal_text=None):
-    global current_status, current_emoji, current_text, current_battery_level
+                  music_progress=None, music_duration_ms=None, approval_mode=None, terminal_text=None, battery_charging=None):
+    global current_status, current_emoji, current_text, current_battery_level, current_battery_charging
     global current_terminal_text
     global current_tool_placeholders
     global current_battery_color, current_scroll_top, current_scroll_speed, current_image_path
@@ -801,6 +804,8 @@ def update_display_data(status=None, emoji=None, text=None,
         current_terminal_text = next_terminal_text
     current_battery_level = battery_level if battery_level is not None else current_battery_level
     current_battery_color = battery_color if battery_color is not None else current_battery_color
+    if battery_charging is not None:
+        current_battery_charging = battery_charging is True
     current_image_path = image_path if image_path is not None else current_image_path
     if music_progress is not None:
         current_music_progress = music_progress if music_progress >= 0 else None
@@ -906,6 +911,7 @@ def handle_client(client_socket, addr, whisplay):
                     response_to_client = content.get("response", None)
                     battery_level = content.get("battery_level", None)
                     battery_color = content.get("battery_color", None)
+                    battery_charging = content.get("battery_charging")
                     image_path = content.get("image", None)
                     network_connected = content.get("network_connected", None)
                     wifi_signal_level = content.get("wifi_signal_level", None)
@@ -957,7 +963,7 @@ def handle_client(client_socket, addr, whisplay):
                             send_to_all_clients(notification)
 
                     if (text is not None) or (text_delta is not None) or (status is not None) or (emoji is not None) or \
-                       (battery_level is not None) or (battery_color is not None) or \
+                       (battery_level is not None) or (battery_color is not None) or (battery_charging is not None) or \
                               (image_path is not None) or (network_connected is not None) or \
                             (wifi_signal_level is not None) or \
                             (vpn_connected is not None) or \
@@ -968,6 +974,7 @@ def handle_client(client_socket, addr, whisplay):
                         update_display_data(status=status, emoji=emoji,
                                      text=text, text_delta=text_delta, scroll_speed=scroll_speed, scroll_sync=scroll_sync,
                                      battery_level=battery_level, battery_color=battery_tuple,
+                                     battery_charging=battery_charging,
                                                  image_path=image_path, network_connected=network_connected,
                                                  wifi_signal_level=wifi_signal_level,
                                      tool_placeholders=tool_placeholders,

@@ -39,6 +39,11 @@
   const send = byId("studioSend");
   const runtime = byId("studioRuntime");
   const frame = byId("studioFrame");
+  const exitEdge = byId("studioExitEdge");
+  const exitMask = byId("studioExitMask");
+  const exitButton = byId("studioExit");
+  let exitSwipe;
+  let exitTap;
   let connected = false;
   let available = false;
   let localStudio = false;
@@ -48,7 +53,9 @@
   let restoreDraftSession = false;
   let session;
   let visibleBuildStart;
-  let scrollToLatest;
+  let followLatest = true;
+  let typingReply;
+  let typingFrame;
   let pending = false;
   let progress;
   let cancelingBuild;
@@ -115,7 +122,7 @@
     } : undefined;
     session = undefined;
     visibleBuildStart = create ? 0 : undefined;
-    scrollToLatest = true;
+    followLatest = true;
     progress = undefined;
     cancelingBuild = undefined;
     error = "";
@@ -137,6 +144,7 @@
     if (voiceState !== "idle") sendJson({ type: "studio_voice_cancel", id: sessionId });
     clearTitlePress();
     dialog.close();
+    stopTypingReply();
     settingsPending = false;
     closeSettings(false);
     voiceState = "idle";
@@ -279,7 +287,9 @@
   function launch(app, fromBuild) {
     if (!connected || runningAppId) return;
     runtimeError.hidden = true;
-    if (fromBuild) runtimeSession = { scrollTop: messages.scrollTop, buildRevision: fromBuild.dataset.runRevision };
+    if (fromBuild) runtimeSession = {
+      scrollTop: messages.scrollTop, followLatest, buildRevision: fromBuild.dataset.runRevision,
+    };
     runningAppId = app.id;
     runningAppRevision = app.revision;
     sendJson({ type: "studio_runtime_open", id: app.id });
@@ -292,7 +302,14 @@
     frame.title = session?.id === runningAppId ? session.title :
       apps.find(app => app.id === runningAppId)?.title || "Generated app";
     frame.src = `/generated-app/${encodeURIComponent(runningAppId)}/${runningAppRevision}/index.html`;
-    byId("studioExit").focus({ preventScroll: true });
+    runtime.focus({ preventScroll: true });
+  }
+
+  function setExitMask(open) {
+    exitTap = undefined;
+    exitMask.hidden = !open;
+    frame.inert = open;
+    if (!runtime.hidden) (open ? exitButton : runtime).focus({ preventScroll: true });
   }
 
   function exitApp(restoreSession = true) {
@@ -302,13 +319,16 @@
     runningAppId = undefined;
     sendJson({ type: "studio_runtime_close", id: appId });
     runtime.hidden = true;
+    exitSwipe = undefined;
+    setExitMask(false);
     shell.inert = false;
     frame.removeAttribute("src");
     selectTab("apps");
     if (restoreSession && target && sessionId === appId) {
       if (!dialog.open) dialog.showModal();
+      followLatest = target.followLatest;
       showMessages();
-      messages.scrollTop = target.scrollTop;
+      if (!followLatest) messages.scrollTop = target.scrollTop;
       const runButton = [...messages.querySelectorAll("[data-run-revision]")].find(node => node.dataset.runRevision === target.buildRevision);
       (runButton || byId("studioClose")).focus({ preventScroll: true });
       return;
@@ -447,16 +467,14 @@
     const body = document.createElement("div");
     const heading = document.createElement("p");
     heading.className = "studio-progress-title";
-    heading.textContent = current.outcome === "published" ? "App published" :
-      current.outcome === "reply" ? "Reply ready" :
-      current.outcome === "canceled" ? "Generation canceled" :
+    heading.textContent = current.outcome === "canceled" ? "Generation canceled" :
       current.outcome === "failed" ? "Generation failed" :
       voiceState === "transcribing" ? "Voice request" : "App generation";
     const steps = document.createElement("ol");
     current.steps.forEach((step, index) => {
       const item = document.createElement("li");
       const last = index === current.steps.length - 1;
-      const state = !last || current.outcome === "published" || current.outcome === "reply" ? "done" :
+      const state = !last ? "done" :
         current.outcome === "failed" || current.outcome === "canceled" ? "failed" : "active";
       item.dataset.state = state;
       if (state === "active") item.setAttribute("aria-current", "step");
@@ -468,43 +486,84 @@
       steps.append(item);
     });
     body.append(heading, steps);
-    if (current.outcome === "published") {
-      const run = document.createElement("button");
-      run.type = "button";
-      run.className = "studio-run-app";
-      run.dataset.runRevision = current.revision;
-      run.textContent = "Run App";
-      run.disabled = !connected || !session?.revision;
-      run.addEventListener("click", () => launch(session, run));
-      body.append(run);
-    }
     bubble.append(body);
     return bubble;
+  }
+
+  function runAppButton(build) {
+    const run = document.createElement("button");
+    run.type = "button";
+    run.className = "studio-run-app";
+    run.dataset.runRevision = build.revision;
+    run.textContent = "Run App";
+    run.disabled = !connected || !session?.revision;
+    run.addEventListener("click", () => launch(session, run));
+    return run;
+  }
+
+  function scrollMessagesToEnd() {
+    if (followLatest && dialog.open && !conversation.hidden) messages.scrollTop = messages.scrollHeight;
+  }
+
+  function stopTypingReply() {
+    cancelAnimationFrame(typingFrame);
+    typingReply = undefined;
+  }
+
+  function startTypingReply(index, content) {
+    stopTypingReply();
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const characters = Array.from(new Intl.Segmenter().segment(content), part => part.segment);
+    if (characters.length < 2) return;
+    const duration = Math.min(4800, (characters.length - 1) * 22);
+    const startedAt = performance.now();
+    typingReply = { index, shown: characters[0], count: 1, target: undefined };
+    function typeNext(now) {
+      const count = Math.min(characters.length, 1 + Math.floor((now - startedAt) * (characters.length - 1) / duration));
+      if (count > typingReply.count) {
+        typingReply.shown += characters.slice(typingReply.count, count).join("");
+        typingReply.count = count;
+        if (typingReply.target) typingReply.target.textContent = typingReply.shown;
+        scrollMessagesToEnd();
+      }
+      if (count < characters.length) {
+        typingFrame = requestAnimationFrame(typeNext);
+      } else {
+        typingReply.target?.parentElement?.removeAttribute("aria-busy");
+        stopTypingReply();
+      }
+    }
+    typingFrame = requestAnimationFrame(typeNext);
   }
 
   function showMessages() {
     if (!dialog.open || conversation.hidden) return;
     const scrollTop = messages.scrollTop;
-    const follow = scrollToLatest || messages.scrollHeight - messages.clientHeight - scrollTop < 32;
-    const bubbles = (session?.messages ?? []).flatMap((message, index) => {
+    const transcript = session?.messages ?? [];
+    const latestBuild = visibleBuildStart === undefined ? -1
+      : transcript.findLastIndex((message, index) => index >= visibleBuildStart && message.build);
+    const bubbles = transcript.flatMap((message, index) => {
       const bubble = document.createElement("div");
       bubble.className = `studio-bubble ${message.role}`;
       const speaker = document.createElement("span");
       speaker.className = "studio-speaker";
       speaker.textContent = message.role === "user" ? "You" : "AI";
       const text = document.createElement("p");
-      text.textContent = message.content;
+      if (typingReply?.index === index) {
+        typingReply.target = text;
+        text.textContent = typingReply.shown;
+        bubble.setAttribute("aria-busy", "true");
+      } else {
+        text.textContent = message.content;
+      }
       bubble.append(speaker, text);
-      if (!message.build || visibleBuildStart === undefined || index < visibleBuildStart) return [bubble];
-      return [bubble, progressBubble({ ...message.build, outcome: "published" })];
+      return index === latestBuild ? [bubble, runAppButton(message.build)] : [bubble];
     });
     const current = pending ? { steps: ["preparing"] } :
       voiceState === "transcribing" ? { steps: ["transcribing"] } : progress;
-    const progressNode = current?.outcome === "published" ? undefined : progressBubble(current);
-    if (progressNode) {
-      const hasReply = current?.outcome === "reply" &&
-        session?.messages.at(-1)?.role === "assistant";
-      bubbles.splice(hasReply ? bubbles.length - 1 : bubbles.length, 0, progressNode);
+    if (current?.outcome !== "published" && current?.outcome !== "reply") {
+      const progressNode = progressBubble(current);
+      if (progressNode) bubbles.push(progressNode);
     }
     if (!bubbles.length && (creating || session)) {
       const prompt = document.createElement("p");
@@ -513,8 +572,8 @@
       bubbles.push(prompt);
     }
     messages.replaceChildren(...bubbles);
-    messages.scrollTop = follow ? messages.scrollHeight : scrollTop;
-    if (session || creating) scrollToLatest = false;
+    if (followLatest) scrollMessagesToEnd();
+    else messages.scrollTop = scrollTop;
   }
 
   window.whisplayStudio = {
@@ -586,6 +645,12 @@
           nameField.value = message.session.title;
         }
         visibleBuildStart ??= message.session.messages.length;
+        const replyIndex = message.session.messages.length - 1;
+        const reply = message.session.messages[replyIndex];
+        if (dialog.open && session && replyIndex >= session.messages.length && reply?.role === "assistant" &&
+            (message.progress?.outcome === "reply" || message.progress?.outcome === "published")) {
+          startTypingReply(replyIndex, reply.content);
+        }
         session = message.session;
         if (message.progress) progress = message.progress;
         if (message.progress?.outcome) cancelingBuild = undefined;
@@ -674,6 +739,11 @@
   title.addEventListener("contextmenu", event => event.preventDefault());
   title.addEventListener("click", event => { if (event.detail === 0) showSettings(true); });
   messages.addEventListener("contextmenu", event => event.preventDefault());
+  messages.addEventListener("scroll", () => {
+    if (!dialog.open || conversation.hidden) return;
+    followLatest = messages.scrollHeight - messages.clientHeight - messages.scrollTop < 32;
+  });
+  new ResizeObserver(scrollMessagesToEnd).observe(messages);
   byId("studioSettingsForm").addEventListener("input", renderSettings);
   byId("studioSettingsForm").addEventListener("submit", event => {
     event.preventDefault();
@@ -709,33 +779,71 @@
     sendJson({ type: "studio_delete", id: sessionId });
     renderSettings();
   });
-  byId("studioExit").addEventListener("click", () => exitApp());
+  exitEdge.addEventListener("pointerdown", event => {
+    if (!event.isPrimary || event.button !== 0 || !exitMask.hidden) return;
+    exitSwipe = { id: event.pointerId, x: event.clientX, y: event.clientY, rotation: document.body.dataset.rotation };
+    exitEdge.setPointerCapture(event.pointerId);
+  });
+  exitEdge.addEventListener("pointerup", event => {
+    if (exitSwipe?.id !== event.pointerId) return;
+    const { horizontal, vertical } = swipeDelta(event, exitSwipe);
+    exitSwipe = undefined;
+    if (horizontal >= Math.min(52, runtime.clientWidth * .16) && horizontal > Math.abs(vertical) * 1.25) {
+      setExitMask(true);
+    }
+  });
+  for (const name of ["pointercancel", "lostpointercapture"]) {
+    exitEdge.addEventListener(name, event => {
+      if (exitSwipe?.id === event.pointerId) exitSwipe = undefined;
+    });
+  }
+  exitMask.addEventListener("click", event => { if (event.target === exitMask) setExitMask(false); });
+  exitButton.addEventListener("pointerdown", event => {
+    if (event.isPrimary && event.pointerType === "touch") {
+      exitTap = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    }
+  });
+  exitButton.addEventListener("pointerup", event => {
+    if (exitTap?.id !== event.pointerId) return;
+    const { x, y } = exitTap;
+    exitTap = undefined;
+    if (Math.hypot(event.clientX - x, event.clientY - y) < 12 &&
+        exitButton.contains(document.elementFromPoint(event.clientX, event.clientY))) {
+      exitApp();
+    }
+  });
+  exitButton.addEventListener("pointercancel", event => {
+    if (exitTap?.id === event.pointerId) exitTap = undefined;
+  });
+  exitButton.addEventListener("click", () => { if (!runtime.hidden) exitApp(); });
   window.addEventListener("keydown", event => {
     if (event.key !== "Escape" || dialog.open) return;
-    if (!runtime.hidden) exitApp();
+    if (!runtime.hidden) setExitMask(exitMask.hidden);
     else if (shell.dataset.tab === "apps" && canSwitchTab()) selectTab("chat", true);
   });
   voice.addEventListener("click", () => {
     error = "";
     if (voiceState === "recording") {
       voiceState = "transcribing";
+      followLatest = true;
       sendJson({ type: "studio_voice_stop", id: sessionId });
     } else {
       voiceState = "starting";
       progress = undefined;
       sendJson({ type: "studio_voice_start", id: sessionId, ...draftFields() });
     }
-    showMessages();
     renderSession();
+    showMessages();
   });
   input.addEventListener("input", renderSession);
   function submitGeneration(type, fields = {}) {
     error = "";
     pending = true;
     progress = undefined;
+    followLatest = true;
     sendJson({ type, id: sessionId, ...fields });
-    showMessages();
     renderSession();
+    showMessages();
   }
 
   byId("studioForm").addEventListener("submit", event => {
@@ -761,10 +869,10 @@
   let gesture;
   let suppressClick = false;
 
-  function swipeDelta(event) {
-    const x = event.clientX - gesture.x;
-    const y = event.clientY - gesture.y;
-    switch (gesture.rotation) {
+  function swipeDelta(event, start) {
+    const x = event.clientX - start.x;
+    const y = event.clientY - start.y;
+    switch (start.rotation) {
       case "90": return { horizontal: y, vertical: -x };
       case "180": return { horizontal: -x, vertical: -y };
       case "270": return { horizontal: -y, vertical: x };
@@ -784,7 +892,7 @@
 
   viewport.addEventListener("pointermove", event => {
     if (gesture?.id !== event.pointerId) return;
-    const { horizontal, vertical } = swipeDelta(event);
+    const { horizontal, vertical } = swipeDelta(event, gesture);
     if (!gesture.dragging) {
       if (Math.max(Math.abs(horizontal), Math.abs(vertical)) < 8) return;
       cancelTilePress?.();
@@ -808,7 +916,7 @@
   function finishSwipe(event, commit) {
     if (gesture?.id !== event.pointerId) return;
     if (gesture.dragging) {
-      const { horizontal } = swipeDelta(event);
+      const { horizontal } = swipeDelta(event, gesture);
       const toApps = gesture.tab === "chat";
       const distance = horizontal * (toApps ? -1 : 1);
       if (commit && canSwitchTab() && distance >= Math.min(60, viewport.clientWidth * .18)) {

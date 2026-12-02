@@ -481,14 +481,15 @@ test("app packages persist and accept atomic file edits", async t => {
   assert.equal(studio.package(id).revision, 2);
 });
 
-test("app backend keeps per-launch state, receives memory, and interrupts runaway code", async () => {
+test("app backend keeps per-launch state, receives CPU and memory data, and interrupts runaway code", async () => {
   const { AppBackend } = require("../dist/device/app-backend");
   const source = `let count = 0;
     globalThis.appBackend = {
       onStart() { count = 1; },
       handleRequest(method, params, system) {
         if (method === "runaway") while (true) {}
-        return { count: count++, value: params.value, memory: system.memory, requireType: typeof require };
+        return { count: count++, value: params.value, memory: system.memory,
+          cpuModel: system.cpuModel, loadavg: system.loadavg, requireType: typeof require };
       },
       onStop() {}
     };`;
@@ -498,6 +499,9 @@ test("app backend keeps per-launch state, receives memory, and interrupts runawa
     assert.equal(first.count, 1);
     assert.equal(first.value, 8);
     assert.equal(first.requireType, "undefined");
+    assert.ok(first.cpuModel === null || (typeof first.cpuModel === "string" && first.cpuModel.length > 0));
+    assert.equal(first.loadavg.length, 3);
+    assert.ok(first.loadavg.every(load => Number.isFinite(load) && load >= 0));
     assert.ok(first.memory.total > 0);
     assert.equal(first.memory.available + first.memory.used, first.memory.total);
     assert.equal(backend.request("stats", {}).count, 2);

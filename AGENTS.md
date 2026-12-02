@@ -329,6 +329,8 @@ whisplay.on_button_release(callback)
   pipe. It retries the local UI URL if Chromium starts on a blank or error page.
   On Wayland it uses the configured DSI output's logical size, including the
   desktop transform, and reapplies fullscreen when the page viewport differs.
+  Its Chromium launcher explicitly uses the basic password store for the kiosk
+  profile to avoid desktop keyring setup prompts.
 - Generated apps can request short sound effects through the HAT+ hardware
   bridge. The host plays tones through the configured ALSA output and stops
   them when the app releases its hardware lease.
@@ -339,6 +341,8 @@ whisplay.on_button_release(callback)
   The kiosk browser persists the angle in local storage and reapplies it on
   launch. CSS rotates the app surface and its settings overlay, and camera
   focus taps are mapped back to the preview's coordinates.
+- The Hat Plus desktop orientation script preserves native multi-touch by
+  setting `mouseEmulation="no"` on the mapped labwc touchscreen.
 - Hat Plus enables in-memory conversations automatically. The list button
   shows first-input titles and timestamps. The browser defaults to chat bubbles
   and saves the chosen display mode locally. The backend sends the active
@@ -379,8 +383,9 @@ The kiosk supplies default drag scrolling and dark scrollbars. `WHISPLAY_APP_API
 browser fetches to configured HTTPS origins. A running app leases the HAT+ RGB LED, physical button and motion
 sensors from the kiosk. Exiting releases the peripherals and returns to the
 launcher or the conversation that opened the app. Generation reports build
-stages and supports cancellation. Successful builds keep their stage summaries
-in the saved conversation and provide a Run App action. The generation tool
+stages and supports cancellation. The UI reveals new model replies character by
+character. Successful builds replace the progress card with a Run App action
+until the conversation closes. The generation tool
 can read fixed Raspberry Pi diagnostics.
 All coding providers submit builds, retries, and titles through structured
 function calls. Targeted edits can apply exact replacements to saved files.

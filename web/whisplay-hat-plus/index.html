@@ -5,6 +5,7 @@
   <meta name="viewport" content="width=device-width, height=device-height, initial-scale=1, viewport-fit=cover, user-scalable=no" />
   <title>Whisplay Hat Plus</title>
   <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/battery.css" />
 </head>
 <body>
   <div class="hat-plus-shell" id="hatPlusShell" data-tab="chat">
@@ -26,7 +27,7 @@
           <img class="status-icon" id="vpnIcon" src="/img/vpn.png" alt="vpn" />
           <img class="status-icon" id="netIcon" src="/img/wifi.png" alt="network" />
           <div class="battery">
-            <div class="battery-shell">
+            <div class="battery-shell" id="batteryShell" role="img" aria-label="Battery">
               <div class="battery-fill" id="batteryFill"></div>
             </div>
             <span id="batteryText">--%</span>
@@ -285,9 +286,12 @@
     </div>
   </dialog>
 
-  <section id="studioRuntime" class="studio-runtime" aria-label="Running app" hidden>
+  <section id="studioRuntime" class="studio-runtime" aria-label="Running app" tabindex="-1" hidden>
     <iframe id="studioFrame" sandbox="allow-scripts" allow="autoplay *" referrerpolicy="no-referrer" title="Generated app"></iframe>
-    <button id="studioExit" type="button" aria-label="Close app and return to Apps"><span aria-hidden="true">‹</span> Apps</button>
+    <div id="studioExitEdge" aria-hidden="true"></div>
+    <div id="studioExitMask" role="group" aria-label="App controls" hidden>
+      <button id="studioExit" type="button"><span aria-hidden="true">‹</span> Exit</button>
+    </div>
   </section>
 
   <script src="/voice-activity.js"></script>

@@ -56,14 +56,12 @@ echo "[hat-plus-ui] Using browser: ${BROWSER_BIN}"
 if [ "$BROWSER_BIN" = "firefox" ]; then
   exec firefox --kiosk "$HAT_PLUS_URL"
 else
-  # Keep the local kiosk separate from normal browser sessions and avoid a
-  # desktop keyring setup prompt on a fresh image.
+  # Keep the local kiosk separate from normal browser sessions.
   kiosk_profile="${XDG_CONFIG_HOME:-$HOME/.config}/whisplay/chromium-kiosk"
   mkdir -p -m 0700 "$kiosk_profile" || exit 1
 
   CHROMIUM_ARGS=(
     "--user-data-dir=$kiosk_profile"
-    --password-store=basic
     --kiosk
     --noerrdialogs
     --disable-infobars

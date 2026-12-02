@@ -274,6 +274,7 @@ export class HatPlusDisplayServer implements WebAudioBridgeServer {
       RGB: this.currentStatus.RGB,
       battery_color: this.currentStatus.battery_color,
       battery_level: this.currentStatus.battery_level,
+      battery_charging: this.currentStatus.battery_charging,
       pisugar_battery: getPiSugarBattery(),
       image: this.currentStatus.image,
       camera_mode: this.currentStatus.camera_mode,

@@ -11,6 +11,7 @@
     rel="stylesheet"
   />
   <link rel="stylesheet" href="/styles.css" />
+  <link rel="stylesheet" href="/battery.css" />
 </head>
 <body>
   <div class="wrap">
@@ -25,7 +26,7 @@
               <img class="status-icon" id="vpnIcon" src="/img/vpn.png" alt="vpn" />
               <img class="status-icon" id="wifiIcon" src="/img/wifi-strong.png" alt="wifi" />
               <div class="battery">
-                <div class="battery-shell">
+                <div class="battery-shell" id="batteryShell" role="img" aria-label="Battery">
                   <div class="battery-fill" id="batteryFill"></div>
                 </div>
                 <span id="batteryText">--%</span>
