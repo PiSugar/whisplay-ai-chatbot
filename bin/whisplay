@@ -35,6 +35,14 @@ _resolve_cli_dir() {
 }
 
 SCRIPT_DIR="$(_resolve_cli_dir)"
+source "$SCRIPT_DIR/../scripts/luckfox-platform.sh"
+if is_luckfox_buildroot; then
+  if [[ ${1:-} == update ]]; then
+    shift
+    exec flock -x /run/whisplay-chatbot-maintenance.lock python3 "$SCRIPT_DIR/../scripts/update-luckfox.py" "$@"
+  fi
+  exec bash "$SCRIPT_DIR/../scripts/luckfox-chroot.sh" bash bin/whisplay "$@"
+fi
 CLI_DIR="${SCRIPT_DIR}/../cli"
 
 # ── Source modules ───────────────────────────────────────────

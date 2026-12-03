@@ -1,4 +1,10 @@
 #!/bin/bash
+project_root=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+source "$project_root/scripts/luckfox-platform.sh"
+if is_luckfox_buildroot; then
+    exec flock -x /run/whisplay-chatbot-maintenance.lock bash "$project_root/scripts/install-luckfox.sh" "$@"
+fi
+
 NVM_VERSION="0.39.3"
 NVM_URL="https://cdn.pisugar.com/PiSugar-wificonfig/script/nvm/v$NVM_VERSION.tar.gz"
 NPM_REGISTRY="${NPM_REGISTRY:-https://registry.npmjs.org}"

@@ -72,12 +72,18 @@ cmd_help() {
   echo "  plugin remove  <name>      Remove an installed plugin"
   echo "  plugin update  <name>      Update a plugin (or --all)"
   echo "  plugin list                List installed plugins"
-  echo "  service install            Install & register systemd service"
-  echo "  service uninstall          Stop, disable and remove systemd service"
+  echo "  service install            Install and configure chatbot startup"
+  if [[ ${WHISPLAY_LUCKFOX_CHROOT:-} != 1 ]]; then
+    echo "  service uninstall          Stop, disable and remove systemd service"
+  fi
   echo "  service enable|disable     Enable or disable auto-start on boot"
   echo "  service start|stop|restart Control the running service"
   echo "  service status             Show service status"
-  echo "  update                     Pull code, update Node.js, install deps & build"
+  if [[ ${WHISPLAY_LUCKFOX_CHROOT:-} == 1 ]]; then
+    echo "  update [bundle.tar.gz]     Apply an ARMv7 Luckfox bundle"
+  else
+    echo "  update                     Pull code, update Node.js, install deps & build"
+  fi
   echo "  configure                  Interactively manage .env by category"
   echo "  index-knowledge            Index the knowledge base"
   echo "  upgrade-env                Upgrade .env to latest template"

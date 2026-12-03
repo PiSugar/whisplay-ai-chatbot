@@ -1,4 +1,4 @@
-name: Build and Release Raspberry Pi Images
+name: Build and Release Raspberry Pi Images and Luckfox Bundle
 
 on:
   push:
@@ -117,9 +117,42 @@ jobs:
           if-no-files-found: error
           overwrite: true
 
+  build-luckfox:
+    name: Build Luckfox ARMv7 bundle
+    needs: prepare
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 120
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Enable ARMv7 containers on the ARM64 runner
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm
+
+      - name: Build the bundle and checksum
+        working-directory: ${{ runner.temp }}
+        run: |
+          bash "$GITHUB_WORKSPACE/packaging/luckfox/build-bundle.sh"
+          sha256sum whisplay-ai-chatbot-luckfox.tar.gz > whisplay-ai-chatbot-luckfox.tar.gz.sha256
+
+      - name: Upload the Luckfox release assets
+        working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: |
+          gh release upload "$RELEASE_TAG" --clobber \
+            whisplay-ai-chatbot-luckfox.tar.gz whisplay-ai-chatbot-luckfox.tar.gz.sha256
+
   publish-release:
-    name: Publish all four images
-    needs: build-image
+    name: Publish images and Luckfox bundle
+    needs: [build-image, build-luckfox]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

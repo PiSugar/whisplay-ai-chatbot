@@ -2,7 +2,6 @@
 
 const fs = require("fs");
 const net = require("net");
-const path = require("path");
 
 const SOCKET_PATH = "/tmp/whisplay-daemon.sock";
 const APP_ID = "whisplay-ai-chatbot";
@@ -43,14 +42,17 @@ function sendRequest(socketPath, request) {
 
 async function main() {
   if (!fs.existsSync(SOCKET_PATH)) {
+    if (process.argv.includes("--require-daemon")) {
+      console.error("[DaemonRegister] daemon socket missing");
+      process.exitCode = 1;
+      return;
+    }
     console.log("[DaemonRegister] daemon socket not found, skip");
     return;
   }
 
   const repoRoot = process.cwd();
   const enableAutostart = process.argv.includes("--autostart");
-  const launchScript = path.join(repoRoot, "run_chatbot.sh");
-  const logFile = path.join(repoRoot, "chatbot.log");
   const request = {
     version: 1,
     cmd: "app.register",
@@ -58,7 +60,7 @@ async function main() {
       app_id: APP_ID,
       display_name: DISPLAY_NAME,
       icon: ICON,
-      launch_command: `bash ${launchScript} >> ${logFile} 2>&1`,
+      launch_command: "bash ./run_chatbot.sh >> ./chatbot.log 2>&1",
       cwd: repoRoot,
       persist: true,
     },
@@ -68,6 +70,7 @@ async function main() {
     const res = await sendRequest(SOCKET_PATH, request);
     if (!res || !res.ok) {
       const reason = (res && res.error) || "unknown error";
+      if (process.argv.includes("--require-daemon")) throw new Error(reason);
       console.log(`[DaemonRegister] register failed: ${reason}`);
       return;
     }
@@ -94,6 +97,7 @@ async function main() {
     });
     if (!launchRes || !launchRes.ok) {
       const reason = (launchRes && launchRes.error) || "unknown error";
+      if (process.argv.includes("--require-daemon")) throw new Error(reason);
       console.log(`[DaemonRegister] autostart saved; immediate launch skipped: ${reason}`);
       return;
     }

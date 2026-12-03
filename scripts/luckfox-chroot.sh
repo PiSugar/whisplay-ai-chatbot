@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+app=$(cd "$(dirname "$0")/.." && pwd -P)
+[[ -L "$app/.luckfox-root" ]] || { echo "Run bash install_dependencies.sh first." >&2; exit 1; }
+root=$(readlink -f "$app/.luckfox-root")
+[[ -x "$root/usr/local/bin/node" ]] || { echo "Run bash install_dependencies.sh first." >&2; exit 1; }
+(
+    flock -x 9
+    for path in /dev /proc /sys /tmp "$app"; do
+        mkdir -p "$root$path"
+        if ! mountpoint -q "$root$path"; then
+            mount --bind "$path" "$root$path"
+        fi
+    done
+    cp /etc/resolv.conf "$root/etc/resolv.conf"
+    cp /etc/hosts "$root/etc/hosts"
+    if [[ -f /etc/asound.conf ]]; then cp /etc/asound.conf "$root/etc/asound.conf"; fi
+) 9>/run/whisplay-chatbot-mount.lock
+exec chroot "$root" /usr/bin/env -u PYTHONPATH -u LD_LIBRARY_PATH -u NODE_PATH \
+    WHISPLAY_LUCKFOX_CHROOT=1 HOME=/root PATH=/usr/local/bin:/usr/bin:/bin /bin/bash -c 'cd "$1" || exit 1; shift; exec "$@"' bash "$app" "$@"

@@ -49,6 +49,8 @@ If you are setting up the chatbot on your own Raspberry Pi OS installation, inst
 
 ## Installation Steps
 
+On a **Luckfox Lyra Zero W running Buildroot**, run `bash install_dependencies.sh` as root from the chatbot checkout. The installer downloads and verifies the ARMv7 bundle from GitHub Releases. Use `whisplay update [bundle.tar.gz]` for subsequent updates. See [Luckfox installation and updates](docs/luckfox.md). For Raspberry Pi, follow the steps below.
+
 1. Clone the repository:
    ```bash
    git clone https://github.com/PiSugar/whisplay-ai-chatbot.git

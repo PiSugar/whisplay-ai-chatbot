@@ -1,4 +1,9 @@
 #!/bin/bash
+project_root=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+source "$project_root/scripts/luckfox-platform.sh"
+if is_luckfox_buildroot; then
+    exec bash "$project_root/bin/whisplay" upgrade-env "$@"
+fi
 
 # if file use_npm exists and is true, use npm
 if [ -f "use_npm" ]; then
