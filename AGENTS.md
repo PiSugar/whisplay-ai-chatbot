@@ -588,6 +588,7 @@ The chatbot supports web search functionality via multiple providers:
 | Provider | API Key Required | Features |
 |----------|------------------|----------|
 | Tavily | `TAVILY_API_KEY` | AI-optimized search, recommended |
+| Keenable | `KEENABLE_API_KEY` | Web search API for agents (no image search) |
 | SerpAPI | `SERP_API_KEY` | Google Search results |
 | Bing | `BING_SEARCH_API_KEY` | Microsoft Bing Search |
 | Google | `GOOGLE_SEARCH_API_KEY` + `GOOGLE_SEARCH_CX` | Custom Search API, optional `GOOGLE_SEARCH_BASE_URL` |
@@ -598,7 +599,7 @@ The chatbot supports web search functionality via multiple providers:
 # Enable web search
 WEB_SEARCH_ENABLED=true
 
-# Select provider (default: tavily)
+# Select provider (default: tavily; keenable if KEENABLE_API_KEY is set and TAVILY_API_KEY is not)
 WEB_SEARCH_PROVIDER=tavily
 
 # Optional: max results (default: 5)
