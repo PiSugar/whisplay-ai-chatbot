@@ -122,3 +122,70 @@ over `/usr/bin/wifibt-init.sh` and reboot.
 Disabling firmware power saving is a mitigation for the observed connection
 stalls. Idle first-packet delays around 500 ms persisted during testing, so
 this setting alone has not established the full cause of intermittent loss.
+
+### Receive reordering delay
+
+A later stall occurred with `ps_on=N`, so disabling power saving alone did
+not prevent the fault. The interface stayed associated and could scan, but its
+RX packet counter stopped increasing. Reassociation restored data reception.
+
+The same driver defaults to a 500 ms receive-reordering timeout. Reducing it
+to 20 ms improved the observed idle first-packet latency. Apply this setting
+immediately without disconnecting Wi-Fi:
+
+```sh
+echo 20 > /sys/module/aic8800_fdrv/parameters/reorder_timeout
+cat /sys/module/aic8800_fdrv/parameters/reorder_timeout
+```
+
+To keep both settings at boot, use the following line in the AIC8800 branch
+of `/usr/bin/wifibt-init.sh` described above:
+
+```sh
+insmod "$1.ko" ps_on=0 reorder_timeout=20
+```
+
+Restore the default timeout with `echo 500 > /sys/module/aic8800_fdrv/parameters/reorder_timeout`
+and remove `reorder_timeout=20` from the boot script to undo this tuning.
+The latency improvement has been measured. Prevention of the intermittent
+receive stall still requires a longer run.
+
+## Clock synchronization after boot
+
+The tested Buildroot image resets its clock to 1970 after power loss. With that
+clock, ASR fails with `certificate is not yet valid` and quickly returns to
+idle even when recording and Wi-Fi work.
+
+Install the supplied time service from the project directory as root on the
+Buildroot host:
+
+```sh
+install -m 755 docs/luckfox-kiosk/S98whisplay-time /etc/init.d/S98whisplay-time
+/etc/init.d/S98whisplay-time start
+cat /tmp/whisplay-time.log
+date -u
+```
+
+The service starts at boot and uses the image's `rdate` utility to fetch time
+from `time-b-g.nist.gov` or `time.nist.gov` over TCP port 37. It retries
+after 15 seconds when networking is unavailable and resynchronizes hourly
+after success. Ensure the network permits DNS and outbound TCP port 37.
+This corrects the Buildroot host clock shared by both Debian runtimes.
+
+Wait for `Network time synchronized` in `/tmp/whisplay-time.log`, then confirm
+that `date -u` shows the current UTC date and time. Synchronization is also
+recorded in the system log under `whisplay-time`. To apply a changed service
+script immediately:
+
+```sh
+/etc/init.d/S98whisplay-time restart
+```
+
+If synchronization fails, check the service log, Wi-Fi connectivity, DNS and
+TCP port 37 access. The retry loop continues when the network becomes
+available. To remove the service:
+
+```sh
+/etc/init.d/S98whisplay-time stop
+rm /etc/init.d/S98whisplay-time
+```

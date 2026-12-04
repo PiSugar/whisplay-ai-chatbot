@@ -122,6 +122,7 @@ cd /opt/whisplay-ai-chatbot
 On the Buildroot host, install the init script and reboot:
 
 ```sh
+install -D -m 755 /tmp/luckfox-kiosk/S98whisplay-time /etc/init.d/S98whisplay-time
 install -D -m 755 /tmp/luckfox-kiosk/S99whisplay-plus-kiosk /etc/init.d/S99whisplay-plus-kiosk
 sync
 reboot

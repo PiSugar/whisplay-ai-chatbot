@@ -1,0 +1,48 @@
+#!/bin/sh
+# Keep the Buildroot host clock valid for TLS and signed cloud API requests.
+pidfile=/run/whisplay-time.pid
+
+case "${1:-}" in
+    start)
+        if [ -s "$pidfile" ] && kill -0 "$(cat "$pidfile")" 2>/dev/null; then
+            exit 0
+        fi
+        setsid "$0" run </dev/null >/tmp/whisplay-time.log 2>&1 &
+        echo "$!" > "$pidfile"
+        ;;
+    stop)
+        if [ -s "$pidfile" ]; then
+            kill -TERM -- "-$(cat "$pidfile")" 2>/dev/null || true
+            rm -f "$pidfile"
+        fi
+        ;;
+    restart)
+        "$0" stop
+        "$0" start
+        ;;
+    run)
+        exec 9>/run/whisplay-time.lock
+        flock -n 9 || exit 0
+        while :; do
+            synced=false
+            for server in time-b-g.nist.gov time.nist.gov; do
+                if timeout 10 rdate -s "$server"; then
+                    synced=true
+                    break
+                fi
+            done
+            if [ "$synced" = true ]; then
+                logger -t whisplay-time "Network time synchronized: $(date -u)"
+                echo "Network time synchronized: $(date -u)"
+                sleep 3600
+            else
+                echo "Network time unavailable; retrying in 15 seconds"
+                sleep 15
+            fi
+        done
+        ;;
+    *)
+        echo "Usage: $0 {start|stop|restart}" >&2
+        exit 1
+        ;;
+esac
