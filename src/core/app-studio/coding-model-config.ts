@@ -12,6 +12,7 @@ const modelSettings = new Map<string, [envKey: string, fallback: string]>([
   ["volcengine", ["VOLCENGINE_DOUBAO_LLM_MODEL", "doubao-1-5-lite-32k-250115"]],
   ["openrouter", ["OPENROUTER_LLM_MODEL", "openai/gpt-4o"]],
   ["atlascloud", ["ATLASCLOUD_LLM_MODEL", "deepseek-ai/deepseek-v4-flash"]],
+  ["requesty", ["REQUESTY_LLM_MODEL", "openai/gpt-4o"]],
 ]);
 
 export const compatibleProviders = new Map<string, [secretKey: string, defaultEndpoint: string, endpointKey?: string]>([
@@ -22,6 +23,7 @@ export const compatibleProviders = new Map<string, [secretKey: string, defaultEn
   ["volcengine", ["VOLCENGINE_DOUBAO_ACCESS_TOKEN", "https://ark.cn-beijing.volces.com/api/v3"]],
   ["openrouter", ["OPENROUTER_API_KEY", "https://openrouter.ai/api/v1"]],
   ["atlascloud", ["ATLASCLOUD_API_KEY", "https://api.atlascloud.ai/v1"]],
+  ["requesty", ["REQUESTY_API_KEY", "https://router.requesty.ai/v1"]],
 ]);
 
 export function codingModelName(provider: string): string | undefined {
