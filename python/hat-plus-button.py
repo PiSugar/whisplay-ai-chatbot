@@ -5,7 +5,10 @@
 import json
 import os
 import re
+import select
 import signal
+import struct
+from pathlib import Path
 import sys
 import time
 
@@ -193,7 +196,51 @@ def _emit(event):
     print(json.dumps({"event": event}), flush=True)
 
 
+class KernelRgbLed:
+    def __init__(self):
+        self.paths = [Path(f"/sys/class/leds/whisplay:{name}/brightness")
+                      for name in ("red", "green", "blue")]
+
+    def update(self, color):
+        if not isinstance(color, str) or not re.fullmatch(r"#[0-9a-fA-F]{6}", color):
+            raise ValueError(f"Invalid RGB color: {color!r}")
+        for path, start in zip(self.paths, (1, 3, 5)):
+            path.write_text("1" if int(color[start:start + 2], 16) else "0")
+
+
+def monitor_kernel_button(device):
+    # gpio-keys debounces the switch. EV_KEY / BTN_0 values 1 and 0 are its edges.
+    event = struct.Struct("@llHHi")
+    led = KernelRgbLed()
+    if not all(path.exists() for path in led.paths):
+        led = None
+    with device.open("rb", buffering=0) as button:
+        print(json.dumps({"event": "hardware_ready", "led": led is not None}), flush=True)
+        print(f"[HatPlusButton] Listening on {device}", file=sys.stderr, flush=True)
+        buffer = b""
+        try:
+            while RUNNING:
+                ready, _, _ = select.select([button, sys.stdin], [], [], 0.5)
+                if sys.stdin in ready:
+                    buffer, connected = _read_updates(buffer, led)
+                    if not connected:
+                        return
+                if button in ready:
+                    chunk = button.read(event.size * 16)
+                    if not chunk:
+                        return
+                    for _, _, kind, code, value in event.iter_unpack(chunk):
+                        if kind == 1 and code == 0x100 and value in (0, 1):
+                            _emit("button_pressed" if value else "button_released")
+        finally:
+            if led:
+                led.update("#000000")
+
+
 def main():
+    for name in Path("/sys/class/input").glob("event*/device/name"):
+        if name.read_text().strip() == "whisplay-button":
+            return monitor_kernel_button(Path("/dev/input") / name.parents[1].name)
     chip, line, read_value = _open_button_line()
     led = None
     try:

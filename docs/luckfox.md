@@ -1,5 +1,7 @@
 # Luckfox Lyra Zero W
 
+For the 480×640 DSI touchscreen, follow [Whisplay HAT+ on Lyra Zero W](luckfox-hat-plus.md). The instructions below cover the SPI HAT and its daemon menu.
+
 Use the stock Lyra Zero W Buildroot image with the Whisplay driver and daemon installed and running. The board needs Bash, root access and space under `/opt` for the application and Debian runtime.
 
 From a fresh chatbot checkout, run `bash install_dependencies.sh` as root. The installer downloads the complete release and verifies its SHA-256 before applying it to the project directory. Use a clean checkout. The board needs HTTPS access, trusted CA certificates and a correct system clock. The default is the latest stable release, or the exact checked-out version tag when Git is available. Set `WHISPLAY_RELEASE_TAG=vX.Y.Z` to select a particular published version.
@@ -32,3 +34,91 @@ Run `whisplay update` as root to download and verify the latest stable release. 
 The updater verifies the runtime before stopping the chatbot, replaces the application and compiled dependencies, and preserves local settings, plugins, knowledge and history. If the installer fails, the updater restores the previous application files and runtime link. An app running before the update is launched again.
 
 Use `whisplay service status|start|stop|restart` for the daemon menu app and `whisplay service enable|disable` for autostart. The daemon has no menu removal API. Configuration, environment upgrades, knowledge indexing and plugin commands use the bundled Debian runtime.
+
+## Wi-Fi power saving on the stock Buildroot image
+
+The tested AIC8800 USB driver (`aic8800_fdrv` 6.4.3.0 on Linux 6.1.99) accepts
+`iw dev wlan0 set power_save off` without forwarding the change to its firmware.
+Load the driver with the parameter using this command:
+
+```sh
+insmod /lib/modules/aic8800_fdrv.ko ps_on=0
+```
+
+For a driver that is already loaded, use the complete reload sequence below.
+Check the actual loaded parameter with:
+
+```sh
+cat /sys/module/aic8800_fdrv/parameters/ps_on
+```
+
+`N` means disabled and `Y` means enabled. Run the following steps as root on
+the Buildroot host. Use USB ADB or a serial console because reloading the driver
+disconnects Wi-Fi.
+
+### Apply immediately through USB or serial
+
+To apply the parameter without rebooting, stop the existing supplicant, reload
+the Wi-Fi module and reconnect using the saved network configuration:
+
+```sh
+(
+    set -eu
+    wpa_cli -i wlan0 terminate
+    sleep 1
+    rmmod aic8800_fdrv
+    insmod /lib/modules/aic8800_fdrv.ko ps_on=0
+    for i in $(seq 1 15); do
+        test -e /sys/class/net/wlan0 && break
+        sleep 1
+    done
+    test -e /sys/class/net/wlan0
+    wpa_supplicant -B -i wlan0 -c /etc/wpa_supplicant.conf \
+        -P /run/wpa_supplicant.wlan0.pid
+    dhcpcd -n wlan0
+    cat /sys/module/aic8800_fdrv/parameters/ps_on
+)
+```
+
+Allow association and DHCP to finish, then check `wpa_cli -i wlan0 status`
+and ping the default gateway shown by `ip route`.
+
+### Keep the setting after reboot
+
+The stock image loads the driver using `insmod` in
+`/usr/bin/wifibt-init.sh`. Add an AIC8800 branch to its `do_insmod()` function.
+First save the original script:
+
+```sh
+test -f /usr/bin/wifibt-init.sh.before-ps-off || \
+    cp -p /usr/bin/wifibt-init.sh /usr/bin/wifibt-init.sh.before-ps-off
+```
+
+Replace the existing module-selection block inside that function with:
+
+```sh
+if [ "$1" = "rk960" ]; then
+    insmod "$1.ko" fw_no_sleep=1
+elif [ "$1" = "aic8800_fdrv" ]; then
+    insmod "$1.ko" ps_on=0
+else
+    insmod "$1.ko"
+fi
+```
+
+Check the shell syntax, then reboot to load the new parameter:
+
+```sh
+sh -n /usr/bin/wifibt-init.sh && sync && reboot
+```
+
+After boot, verify that `cat /sys/module/aic8800_fdrv/parameters/ps_on` prints
+`N`. A `modprobe.d` setting alone is bypassed by this image's direct
+`insmod` call.
+
+To undo the persistent change, restore `/usr/bin/wifibt-init.sh.before-ps-off`
+over `/usr/bin/wifibt-init.sh` and reboot.
+
+Disabling firmware power saving is a mitigation for the observed connection
+stalls. Idle first-packet delays around 500 ms persisted during testing, so
+this setting alone has not established the full cause of intermittent loss.

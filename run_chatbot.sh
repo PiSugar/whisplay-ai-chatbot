@@ -184,7 +184,8 @@ if [ "$serve_ollama" = true ]; then
 fi
 
 # Auto-launch the Hat Plus UI using the model detected above.
-if [ "$is_hat_plus" = true ] && [ -f "scripts/start-hat-plus-ui.sh" ]; then
+if [ "$is_hat_plus" = true ] && [ "${WHISPLAY_HAT_PLUS_EXTERNAL_KIOSK:-false}" != true ] &&
+   [ -f "scripts/start-hat-plus-ui.sh" ]; then
   echo "Hat Plus detected, launching Hat Plus UI in background..."
   bash scripts/start-hat-plus-ui.sh &
   hat_plus_ui_pid=$!

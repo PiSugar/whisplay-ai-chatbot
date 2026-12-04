@@ -12,7 +12,14 @@ root=$(readlink -f "$app/.luckfox-root")
             mount --bind "$path" "$root$path"
         fi
     done
-    cp /etc/resolv.conf "$root/etc/resolv.conf"
+    # Buildroot's DHCP client replaces /tmp/resolv.conf after Wi-Fi connects.
+    # The runtime shares /tmp, so keep following that file across lease changes.
+    if [[ $(readlink -f /etc/resolv.conf) == /tmp/resolv.conf ]]; then
+        ln -sfn ../tmp/resolv.conf "$root/etc/resolv.conf"
+    else
+        if [[ -L "$root/etc/resolv.conf" ]]; then unlink "$root/etc/resolv.conf"; fi
+        cp /etc/resolv.conf "$root/etc/resolv.conf"
+    fi
     cp /etc/hosts "$root/etc/hosts"
     if [[ -f /etc/asound.conf ]]; then cp /etc/asound.conf "$root/etc/asound.conf"; fi
 ) 9>/run/whisplay-chatbot-mount.lock
