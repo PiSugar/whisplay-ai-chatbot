@@ -1,4 +1,6 @@
 import fs from "fs";
+import { HatPlusLvgl } from "./hat-plus-lvgl";
+import { hatPlusUiMode } from "../config/hat-plus-ui";
 import path from "path";
 import http from "http";
 import { Socket } from "net";
@@ -27,6 +29,10 @@ import { getPiSugarBattery } from "./battery";
 import type { AppVoiceCapture } from "../core/app-studio/studio";
 
 type ButtonHandler = () => void;
+function isLocalAppRequestForMode(socket: WebSocket): boolean {
+  const address = (socket as WebSocket & { _socket?: Socket })._socket?.remoteAddress;
+  return address === "127.0.0.1" || address === "::1" || address === "::ffff:127.0.0.1";
+}
 
 export interface HatPlusDisplayOptions {
   host: string;
@@ -51,6 +57,7 @@ export class HatPlusDisplayServer implements WebAudioBridgeServer {
   private router: Router;
   private currentStatus: Status | null = null;
   private imageRevision = 0;
+  private lvgl: HatPlusLvgl | null = null;
   private cameraFramePath: string | null = null;
   private host: string;
   private port: number;
@@ -103,8 +110,10 @@ export class HatPlusDisplayServer implements WebAudioBridgeServer {
     });
     this.app.use(this.router.routes());
     this.app.use(this.router.allowedMethods());
-    this.app.use(serve(staticRoot));
-    this.app.use(serve(path.resolve(staticRoot, "../shared")));
+    if (hatPlusUiMode() === "web") {
+      this.app.use(serve(staticRoot));
+      this.app.use(serve(path.resolve(staticRoot, "../shared")));
+    }
 
     this.server = http.createServer(this.app.callback());
     this.wsServer = new WebSocketServer({
@@ -132,6 +141,7 @@ export class HatPlusDisplayServer implements WebAudioBridgeServer {
       console.log(
         `[HatPlusDisplay] UI server running at http://${this.host}:${this.port}`,
       );
+      if (hatPlusUiMode() === "lvgl") this.lvgl = new HatPlusLvgl(this.port);
     });
   }
 
@@ -171,6 +181,8 @@ export class HatPlusDisplayServer implements WebAudioBridgeServer {
   }
 
   close(): void {
+    this.lvgl?.close();
+    this.lvgl = null;
     this.appStudio.close();
     webAudioBridge.setServer(null);
     this.wsServer?.close();
@@ -198,6 +210,7 @@ export class HatPlusDisplayServer implements WebAudioBridgeServer {
 
   private registerRoutes(staticRoot: string): void {
     this.router.get("/", (ctx) => {
+      if (hatPlusUiMode() === "lvgl") { ctx.status = 404; return; }
       ctx.set("Cache-Control", "no-store");
       ctx.type = "text/html";
       ctx.body = fs.createReadStream(path.join(staticRoot, "index.html"));
@@ -380,6 +393,10 @@ export class HatPlusDisplayServer implements WebAudioBridgeServer {
           type: "auto_listening", enabled: isAutoListeningEnabled(), error: "Unable to save Auto Listening.",
         }));
       }
+      return;
+    }
+    if (data?.type === "get_ui_mode") {
+      socket.send(JSON.stringify({ type: "ui_mode", mode: hatPlusUiMode() }));
       return;
     }
     if (data?.type === "set_volume") {

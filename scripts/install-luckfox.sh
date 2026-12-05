@@ -47,6 +47,9 @@ runner="$app/scripts/luckfox-chroot.sh"
 if [[ "${1:-}" == --build || ! -s dist/index.js || ! -d node_modules ]]; then
     bash "$runner" bash build.sh
 fi
+if grep -Eq "^[[:space:]]*WHISPLAY_HAT_PLUS_UI=[\"']?lvgl" .env && [[ ! -x native/whisplay-plus-lvgl/build/whisplay-plus-lvgl ]]; then
+    bash "$runner" bash scripts/install-lvgl.sh
+fi
 bash "$runner" node scripts/register-whisplay-daemon-app.js --require-daemon
 if [[ ! -e /usr/bin/whisplay && ! -L /usr/bin/whisplay ]]; then
     ln -sfn "$app/bin/whisplay" /usr/bin/whisplay

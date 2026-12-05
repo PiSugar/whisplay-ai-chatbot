@@ -473,7 +473,7 @@ test("app packages persist and accept atomic file edits", async t => {
   const first = studio.package(id);
   await studio.generate(id, "Update the count", device, signal, () => {});
   assert.equal(first.files["src/main.js"], "export const count = 1;");
-  assert.deepEqual(new AppStudio("mock", root).package(id), { id, revision: 2, html, files: {
+  assert.deepEqual(new AppStudio("mock", root).package(id), { id, mode: "web", scene: undefined, revision: 2, html, files: {
     "src/main.js": "export const count = 2;", "styles.css": "body { color: red; }",
   } });
   assert.equal(studio.session(id).files, undefined);

@@ -28,7 +28,9 @@ export class AppBackend {
   }
 
   private initialize(source: string): void {
-    this.deadline = performance.now() + 100;
+    // ARMv7 needs extra time for the first cold QuickJS compilation.
+    // Per-request execution keeps its separate 50 ms limit.
+    this.deadline = performance.now() + 1000;
     const program = this.vm.evalCode(source, "backend.js");
     if (program.error) {
       program.error.dispose();

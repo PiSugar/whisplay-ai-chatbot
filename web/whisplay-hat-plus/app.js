@@ -492,6 +492,7 @@ function connectWebSocket() {
     sendJson({ type: "get_volume" });
     sendJson({ type: "get_auto_listening" });
     sendJson({ type: "get_conversations" });
+    sendJson({ type: "get_ui_mode" });
     window.whisplayStudio?.connected();
   });
 
@@ -511,6 +512,8 @@ function connectWebSocket() {
       const pct = Math.round(message.percent || 0);
       volumeSlider.value = pct;
       volumeValue.textContent = `${pct}%`;
+    } else if (message.type === "ui_mode") {
+      document.getElementById("interfaceMode").textContent = message.mode === "lvgl" ? "LVGL" : "Web";
     } else if (message.type === "conversations") {
       const selectionRequested = conversationPending;
       conversationPending = false;

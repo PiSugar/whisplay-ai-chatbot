@@ -14,7 +14,11 @@ root=$(readlink -f "$app/.luckfox-root")
     done
     # Buildroot's DHCP client replaces /tmp/resolv.conf after Wi-Fi connects.
     # The runtime shares /tmp, so keep following that file across lease changes.
-    if [[ $(readlink -f /etc/resolv.conf) == /tmp/resolv.conf ]]; then
+    # BusyBox readlink -f fails while this DHCP-created target is absent.
+    # Recognize the stock link itself so offline/early boot can still start UI.
+    resolver_link=$(readlink /etc/resolv.conf || true)
+    if [[ "$resolver_link" == ../tmp/resolv.conf || "$resolver_link" == /tmp/resolv.conf ||
+          $(readlink -f /etc/resolv.conf || true) == /tmp/resolv.conf ]]; then
         ln -sfn ../tmp/resolv.conf "$root/etc/resolv.conf"
     else
         if [[ -L "$root/etc/resolv.conf" ]]; then unlink "$root/etc/resolv.conf"; fi

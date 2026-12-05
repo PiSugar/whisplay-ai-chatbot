@@ -5,6 +5,12 @@ app=/opt/whisplay-ai-chatbot
 export WHISPLAY_HAT_PLUS_EXTERNAL_KIOSK=true
 exec 9>/run/whisplay-plus-kiosk.lock
 flock -n 9 || { echo "Whisplay Plus kiosk already running"; exit 0; }
+mode=$(sed -n 's/^[[:space:]]*WHISPLAY_HAT_PLUS_UI[[:space:]]*=[[:space:]]*//p' "$app/.env" | tail -n 1 | tr -d "\"'\r ")
+if [ "$mode" = lvgl ]; then
+    cd "$app"
+    exec bash run_chatbot.sh
+fi
+
 mkdir -p "$root/run/udev"
 for path in /dev /dev/pts /dev/shm /sys /proc /run/udev; do
     mkdir -p "$root$path"

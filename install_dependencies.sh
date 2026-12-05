@@ -205,3 +205,7 @@ else
 fi
 echo "whisplay CLI installed. Run 'whisplay help' to get started."
 echo "If you run into installation issues, ask in our Discord forum: https://discord.gg/NMpCMP8RS8"
+
+if [ -f .env ] && grep -Eq "^[[:space:]]*WHISPLAY_HAT_PLUS_UI=[\"']?lvgl" .env; then
+    bash scripts/install-lvgl.sh || exit 1
+fi

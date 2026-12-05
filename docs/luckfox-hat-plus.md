@@ -1,8 +1,10 @@
 # Run the Whisplay HAT+ chatbot on Luckfox Lyra Zero W
 
 This setup uses the **261020 microSD Buildroot image (Linux 6.1.99, ARMv7)**.
-The chatbot serves its HAT+ web UI on port 17881. Chromium displays it on
-the 480×640 touchscreen in a lightweight Xorg session.
+This guide uses the native **LVGL** interface on the 480×640 touchscreen.
+It runs directly through DRM/KMS with GT911 touch input. Xorg and Chromium
+are only needed for the optional Web interface. The application-wide default
+remains `web`; this Luckfox setup explicitly selects `lvgl`.
 
 If the card previously ran the original Whisplay SPI HAT, complete the
 [driver migration steps](https://github.com/PiSugar/whisplay-plus/blob/main/luckfox/README.md#migrate-from-the-spi-whisplay-hat)
@@ -77,10 +79,97 @@ your chosen ASR, chat and TTS providers in the same file for voice use.
 ```dotenv
 WHISPLAY_HAT_MODEL=hat-plus
 WHISPLAY_HAT_PLUS_ENABLED=true
+WHISPLAY_HAT_PLUS_UI=lvgl
 WHISPLAY_HAT_PLUS_PORT=17881
 ```
 
-## Install Chromium and Xorg
+## Prepare the LVGL frontend
+
+ARMv7 bundles built from this version include the native executable and its runtime libraries.
+Check for the binary after unpacking the application:
+
+```sh
+cd /opt/whisplay-ai-chatbot
+test -x native/whisplay-plus-lvgl/build/whisplay-plus-lvgl
+```
+
+If it is missing, use a checkout containing `native/whisplay-plus-lvgl` and
+build it on the board with the supplied installer:
+
+```sh
+cd /opt/whisplay-ai-chatbot
+bash scripts/install-lvgl.sh
+```
+
+The installer enters the application's Debian runtime, installs the build
+and native-library dependencies, and compiles LVGL. Building requires working
+network access and a correct clock. It does not require the separate
+`/opt/whisplay-debian` graphical runtime.
+
+## Start LVGL at boot
+
+On the Buildroot host, install the launcher and init scripts, then reboot:
+
+```sh
+install -D -m 755 /tmp/luckfox-kiosk/whisplay-plus-kiosk /usr/local/bin/whisplay-plus-kiosk
+install -D -m 755 /tmp/luckfox-kiosk/S98whisplay-time /etc/init.d/S98whisplay-time
+install -D -m 755 /tmp/luckfox-kiosk/S99whisplay-plus-kiosk /etc/init.d/S99whisplay-plus-kiosk
+sync
+reboot
+```
+
+The launcher reads `WHISPLAY_HAT_PLUS_UI` from `.env` and starts the chatbot
+and native frontend directly in LVGL mode. It sets
+`WHISPLAY_HAT_PLUS_EXTERNAL_KIOSK=true` to own frontend startup.
+The Settings panel displays Interface as read-only. To switch modes, edit
+`WHISPLAY_HAT_PLUS_UI` in `.env` and restart the service.
+Keep any previous Xorg/Chromium kiosk stopped so LVGL can acquire the DRM
+display. The LVGL controller detects the Goodix touch event device at startup;
+the physical HAT+ button is handled separately by the chatbot.
+
+The Debian runtime follows the host's DHCP-managed `/tmp/resolv.conf` through
+a symlink, even before Wi-Fi creates that file. The interface can therefore
+start before DNS is ready. Cloud ASR, chat and TTS still need networking and
+the [time synchronization service](luckfox.md#clock-synchronization-after-boot).
+
+After boot, check the frontend log:
+
+```sh
+tail -n 40 /tmp/whisplay-kiosk.log
+```
+
+Look for `Whisplay Plus LVGL ready 480x640`. Test the Chat/App tabs and the
+physical recording button on the touchscreen device. To restart after changing
+`.env` or installing updated frontend code:
+
+```sh
+/etc/init.d/S99whisplay-plus-kiosk stop
+/etc/init.d/S99whisplay-plus-kiosk start
+```
+
+To disable automatic startup, stop the service and remove
+`/etc/init.d/S99whisplay-plus-kiosk`.
+
+## Troubleshooting LVGL
+
+| Symptom | Check on the Buildroot host |
+| --- | --- |
+| No UI after boot | Check `/tmp/whisplay-kiosk.log`, `.env` (`WHISPLAY_HAT_PLUS_UI=lvgl`), the `.luckfox-root` link and the native executable. |
+| Missing native library | Run `bash scripts/luckfox-chroot.sh ldd native/whisplay-plus-lvgl/build/whisplay-plus-lvgl` from the project directory. Install the matching runtime bundle or run `bash scripts/install-lvgl.sh`. |
+| Display unavailable or blank | Check `/dev/dri/card0` and `cat /sys/class/drm/card0-DSI-1/modes` for `480x640`. Stop other Xorg/Chromium sessions holding the display. |
+| Landscape cropped or blank below | Use the current native build with its DRM rotation patch. A logical LVGL screenshot does not establish what reached the panel; inspect the actual display. |
+| Touch does not respond | Check `/sys/class/input/event*/device/name` for Goodix and the log for input errors. If necessary set `WHISPLAY_LVGL_TOUCH=/dev/input/eventN` to the actual device in `.env`, then restart. |
+| Cloud recognition fails after boot | Check Wi-Fi, DNS, `date -u` and `/tmp/whisplay-time.log`. |
+
+In LVGL mode the HTTP root does not serve the Web interface. An HTTP 404 at
+`http://127.0.0.1:17881/` is not a frontend startup failure.
+
+## Optional: use the Web interface
+
+To use Web instead, install the browser packages below, then change
+`WHISPLAY_HAT_PLUS_UI=web` in `.env` and restart the service using the
+stop/start commands above. Web and LVGL generated apps are separate:
+each interface lists and runs only its own apps.
 
 The browser runs in a separate Debian root at `/opt/whisplay-debian`.
 This keeps the graphical packages independent of the chatbot release runtime.
@@ -116,33 +205,3 @@ cd /opt/whisplay-ai-chatbot
     install -D -m 755 /tmp/luckfox-kiosk/whisplay-plus-kiosk /usr/local/bin/whisplay-plus-kiosk
 )
 ```
-
-## Start the chatbot and Chromium at boot
-
-On the Buildroot host, install the init script and reboot:
-
-```sh
-install -D -m 755 /tmp/luckfox-kiosk/S98whisplay-time /etc/init.d/S98whisplay-time
-install -D -m 755 /tmp/luckfox-kiosk/S99whisplay-plus-kiosk /etc/init.d/S99whisplay-plus-kiosk
-sync
-reboot
-```
-
-Buildroot starts the kiosk after the HAT+ driver on each boot. Xorg uses
-`-nocursor` to hide the pointer throughout the kiosk session. GT911 touch
-input stays enabled through libinput. To disable automatic startup on the next
-boot, remove `/etc/init.d/S99whisplay-plus-kiosk`.
-
-The launcher starts the chatbot if needed, waits for its HTTP endpoint, then
-starts Xorg on VT7 and Chromium as the unprivileged `whisplay-kiosk` user.
-Allow a few minutes for Chromium's first window on the Lyra. The touchscreen
-should display **Whisplay Hat Plus**. On the tested board, the window loaded,
-Chromium connected to the local chatbot, and Xorg registered GT911 as a
-touchscreen. Physical-button press/release, cloud ASR, and TTS playback were
-also exercised on the board. The in-app touch flow needs a separate test.
-
-| Symptom | Check on the Buildroot host |
-| --- | --- |
-| UI service unavailable | Run `wget -qO - http://127.0.0.1:17881/ \| grep -i '<title>'`. Check `/tmp/whisplay-plus-chatbot.log`, the runtime link, and the HAT model in `.env`. |
-| Service ready, screen blank | Check `/tmp/whisplay-kiosk.log` and `/opt/whisplay-debian/var/log/Xorg.0.log`. Confirm `cat /sys/class/drm/card0-DSI-1/modes` includes `480x640`. |
-| Screen works, touch does not | Check `readlink -f /dev/input/by-path/platform-ff050000.i2c-event`. The launcher resolves the current event node and mounts `/run/udev` so libinput can identify it. Look for GT911 with type `TOUCHSCREEN` in the Xorg log. |

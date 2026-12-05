@@ -6,6 +6,8 @@ import { arch, platform, release } from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
+import { hatPlusUiMode, type HatPlusUiMode } from "../../config/hat-plus-ui";
+import { lvglScene, lvglPrompt } from "./lvgl-scene";
 import type { CodingTool, CodingMessage, CodingModel } from "./coding-model";
 import { codingModelName } from "./coding-model-config";
 import { appApiOrigins, appFiles, maxAppLength } from "./app-files";
@@ -70,6 +72,8 @@ const storedApp = z.object({
   customTitle: z.boolean().optional(),
   icon: appIcon.optional(),
   html: z.string().max(maxHtmlLength),
+  mode: z.enum(["web", "lvgl"]).default("web"),
+  scene: lvglScene.optional(),
   files: appFiles.optional(),
   revision: z.number().int().nonnegative(),
   updatedAt: z.number(),
@@ -221,7 +225,20 @@ export class AppOutputError extends AppStudioError {
   }
 }
 
-function readAppAction(input: unknown, html: string, files: Record<string, string>) {
+function readAppAction(input: unknown, html: string, files: Record<string, string>, mode: HatPlusUiMode = "web") {
+  const kind = (input as { action?: unknown } | null)?.action;
+  if (mode === "lvgl" && kind === "publishLvglApp") {
+    const published = z.object({
+      action: z.literal("publishLvglApp"), scene: z.string().max(maxHtmlLength),
+      reply: z.string().trim().min(1).max(maxMessageLength),
+      title: appTitle.optional(), files: appFiles.optional(),
+    }).parse(input);
+    const scene = lvglScene.parse(JSON.parse(published.scene));
+    return { ...published, action: "publishApp" as const, html: JSON.stringify(scene) };
+  }
+  if (kind === "publishLvglApp" || mode === "lvgl" && (kind === "publishApp" || kind === "editApp")) {
+    throw new AppOutputError("invalid_action", "This build targets the other interface mode.");
+  }
   const result = modelAction.safeParse(input);
   if (!result.success) {
     throw new AppOutputError("invalid_action", "The coding model returned a response that could not be read as an app action. Tap Retry to try the same request.");
@@ -249,19 +266,24 @@ function readAppAction(input: unknown, html: string, files: Record<string, strin
 export class AppStudio {
   private readonly apps = new Map<string, StoredApp>();
   private activeId?: string;
+  private readonly otherModeIds = new Set<string>();
 
   constructor(
     readonly provider = process.env.CODING_LLM_PROVIDER?.trim().toLowerCase() || "",
     private readonly root = path.resolve(__dirname, "../../..", ".whisplay-apps"),
     private readonly makeModel: (provider: string) => CodingModel | undefined | Promise<CodingModel | undefined> =
       async provider => (await import("./coding-model")).createCodingModel(provider),
+    readonly mode: HatPlusUiMode = hatPlusUiMode(),
   ) {
     try {
       for (const entry of readdirSync(root, { withFileTypes: true })) {
         if (!entry.isFile() || !entry.name.endsWith(".json")) continue;
         try {
           const app = storedApp.parse(JSON.parse(readFileSync(path.join(root, entry.name), "utf8")));
-          if (entry.name === `${app.id}.json`) this.apps.set(app.id, app);
+          if (entry.name === `${app.id}.json`) {
+            if (app.mode === this.mode) this.apps.set(app.id, app);
+            else this.otherModeIds.add(app.id);
+          }
         } catch {
           console.warn("[AppStudio] Skipped unreadable app record.");
         }
@@ -279,12 +301,12 @@ export class AppStudio {
 
   list() {
     return [...this.apps.values()].sort((a, b) => b.updatedAt - a.updatedAt).map(app => ({
-      id: app.id, title: app.title, icon: app.icon, revision: app.revision, busy: this.activeId === app.id,
+      id: app.id, title: app.title, icon: app.icon, mode: app.mode, revision: app.revision, busy: this.activeId === app.id,
     }));
   }
 
   session(id: string) {
-    const { html, files, ...app } = this.get(id);
+    const { html, files, scene, ...app } = this.get(id);
     return { ...app, busy: this.activeId === id };
   }
 
@@ -294,7 +316,7 @@ export class AppStudio {
 
   package(id: string) {
     const app = this.apps.get(id);
-    return app?.html ? { id, revision: app.revision, html: app.html, files: app.files ?? {} } : undefined;
+    return app && (app.html || app.scene) ? { id, mode: app.mode, revision: app.revision, html: app.html, scene: app.scene, files: app.files ?? {} } : undefined;
   }
 
   has(id: string): boolean {
@@ -311,12 +333,14 @@ export class AppStudio {
 
   delete(id: string): void {
     if (!appId.safeParse(id).success) throw new AppStudioError("Invalid app ID.");
+    if (this.otherModeIds.has(id)) throw new AppStudioError("This app belongs to another interface mode.");
     rmSync(path.join(this.root, `${id}.json`), { force: true });
     this.apps.delete(id);
   }
 
   assertReady(id: string, draft?: AppStudioDraft): void {
     if (!appId.safeParse(id).success) throw new AppStudioError("Invalid app ID.");
+    if (this.otherModeIds.has(id)) throw new AppStudioError("This app belongs to another interface mode.");
     if (!draft) this.get(id);
     if (this.activeId) throw new AppStudioError("An app is already being generated.");
     if (!this.provider) throw new AppStudioError("Set CODING_LLM_PROVIDER to generate apps.");
@@ -343,7 +367,7 @@ export class AppStudio {
     const previous = this.apps.get(id) ?? {
       id, title: title ?? defaultAppTitle, customTitle: title !== undefined,
       icon: icon?.data ?? { symbol: "initial", color: appIconColors[randomInt(appIconColors.length)] },
-      revision: 0, html: "", updatedAt: Date.now(), messages: [],
+      mode: this.mode, revision: 0, html: "", scene: undefined, updatedAt: Date.now(), messages: [],
     };
     const app = retrying ? previous : { ...previous, messages: [...previous.messages, { role: "user", content: input } as const] };
     const steps: AppStudioStep[] = [];
@@ -357,7 +381,8 @@ export class AppStudio {
       onProgress("preparing");
       const model = await waitForCodingStep(signal, () => this.makeModel(this.provider));
       if (!model) throw new AppStudioError("Check CODING_LLM_PROVIDER and its API credentials.");
-      if (app.html) onProgress("reviewing");
+      const appSource = app.scene ? JSON.stringify(app.scene) : app.html;
+      if (appSource) onProgress("reviewing");
       const hardware = {
         hat: "Whisplay HAT Plus",
         board: deviceModel(),
@@ -365,7 +390,7 @@ export class AppStudio {
         os: platform(),
         kernel: release(),
         architecture: arch(),
-        display: "480 × 640 Raspberry Pi DSI touchscreen, Chromium kiosk with 0/90/180/270° rotation",
+        display: this.mode === "lvgl" ? "480 x 640 native LVGL touchscreen" : "480 × 640 Raspberry Pi DSI touchscreen, Chromium kiosk with 0/90/180/270° rotation",
         audio: "whisplaysound ALSA microphone and speaker",
         microphoneCapture: device.browserAudio ? "browser" : "ALSA",
         cameraAvailableToChatbot: device.camera,
@@ -386,17 +411,17 @@ export class AppStudio {
         ...history.slice(Math.max(0, historyEnd - 11), historyEnd).map(({ role, content }) => ({ role, content })),
         { role: "user", content: input },
       ];
-      const source = app.html
-        ? `Current app title: ${JSON.stringify(app.title)}\nCurrent index.html source:\n${app.html}`
+      const source = appSource
+        ? `Current app title: ${JSON.stringify(app.title)}\nCurrent app source:\n${appSource}`
         : `Current app: ${JSON.stringify({ title: app.title, html: app.html })}`;
-      const context = `Device: ${JSON.stringify(hardware)}\n${source}${app.files ? "\nApp asset files: " + JSON.stringify(app.files) : ""}`;
-      const system = `${systemPrompt}\n${actionInstructions}${app.html ? "\n" + editInstructions : ""}\n${context}`;
+      const context = `App interface: ${this.mode}\nDevice: ${JSON.stringify(hardware)}\n${source}${app.files ? "\nApp asset files: " + JSON.stringify(app.files) : ""}`;
+      const system = this.mode === "lvgl" ? `${lvglPrompt}\n${context}` : `${systemPrompt}\n${actionInstructions}${app.html ? "\n" + editInstructions : ""}\n${context}`;
       const readResponse = async (tool: CodingTool) => {
-        const prompt = tool === "full" ? `${system}\n${recoveryPrompt}` : system;
-        const input = await waitForCodingStep(signal, () => model(prompt, messages, signal, tool));
+        const prompt = tool === "full" && this.mode === "web" ? `${system}\n${recoveryPrompt}` : system;
+        const input = await waitForCodingStep(signal, () => model(prompt, messages, signal, tool, this.mode));
         signal.throwIfAborted();
         onProgress("reading_response");
-        const action = readAppAction(input, app.html, app.files ?? {});
+        const action = readAppAction(input, appSource, app.files ?? {}, this.mode);
         if (action.action === "publishApp" && action.html.length +
           Object.values(action.files ?? app.files ?? {}).reduce((total, content) => total + content.length, 0) > maxAppLength) {
           throw new AppOutputError("invalid_html", "The generated app exceeds the package size limit.");
@@ -428,9 +453,9 @@ export class AppStudio {
           continue;
         }
         if (action.action === "publishApp") {
-          onProgress(app.html ? "editing_file" : "creating_file");
+          onProgress(appSource ? "editing_file" : "creating_file");
           onProgress("validating");
-          if (!/^<!doctype html\s*>/i.test(action.html)) throw new AppStudioError("The model did not return a complete HTML app.");
+          if (this.mode === "web" && !/^<!doctype html\s*>/i.test(action.html)) throw new AppStudioError("The model did not return a complete HTML app.");
         }
         const beforeNaming = this.get(id);
         const firstRequest = beforeNaming.messages.find(message => message.role === "user")?.content ?? input;
@@ -458,7 +483,7 @@ export class AppStudio {
           title: !current.customTitle && current.title === defaultAppTitle && suggestedTitle
             ? suggestedTitle : current.title,
           ...(action.action === "publishApp"
-            ? { html: action.html, files: action.files ?? current.files, revision: current.revision + 1 }
+            ? { html: this.mode === "web" ? action.html : "", scene: this.mode === "lvgl" ? lvglScene.parse(JSON.parse(action.html)) : undefined, files: action.files ?? current.files, revision: current.revision + 1 }
             : {}),
           messages: [...current.messages, { role: "assistant", content: action.reply, build }],
           updatedAt: Date.now(),

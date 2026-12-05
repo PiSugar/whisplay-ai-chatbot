@@ -1,3 +1,5 @@
+import { lvglScene } from "../core/app-studio/lvgl-scene";
+import { z } from "zod";
 import type Router from "@koa/router";
 import type { IncomingMessage } from "node:http";
 import { randomUUID } from "node:crypto";
@@ -117,9 +119,9 @@ export class AppStudioWeb {
 
   private appPackage(id: string, revision?: string) {
     const runtime = this.runtime;
-    if (runtime?.id === id && String(runtime.package.revision) === revision) return runtime.package;
+    if (runtime?.id === id && runtime.package.mode === "web" && String(runtime.package.revision) === revision) return runtime.package;
     const app = this.studio.package(id);
-    return app && (revision === undefined || String(app.revision) === revision) ? app : undefined;
+    return app?.mode === "web" && (revision === undefined || String(app.revision) === revision) ? app : undefined;
   }
 
   addClient(socket: WebSocket, request: IncomingMessage): void {
@@ -190,14 +192,15 @@ export class AppStudioWeb {
               return;
             }
             runtime.backend = backend;
-          } catch {
+          } catch (error) {
+            console.warn("[AppStudio] Backend startup failed:", error instanceof Error ? error.message : "unknown error");
             if (this.runtime !== runtime) return;
             this.releaseRuntime();
             throw new AppStudioError("The app's backend could not start. Ask for a build that fixes backend.js.");
           }
         }
         this.options.hardware?.setLed("#000000");
-        this.send(socket, { type: "studio_runtime_opened", id, revision: app.revision });
+        this.send(socket, { type: "studio_runtime_opened", id, revision: app.revision, mode: app.mode, scene: app.scene });
         return;
       }
       case "studio_runtime_close":
@@ -221,14 +224,27 @@ export class AppStudioWeb {
           !/^[\w-]{1,64}$/.test(requestId) || typeof method !== "string" || !/^[\w.-]{1,64}$/.test(method)) return;
         const reply = { type: "studio_backend", id, requestId };
         const now = Date.now();
-        if (now - (runtime.lastBackendAt ?? 0) < 100) {
+        if (now - (runtime.lastBackendAt ?? 0) < (runtime.package.mode === "lvgl" ? 16 : 100)) {
           this.send(socket, { ...reply, error: "App backend request rate exceeded." });
           return;
         }
         runtime.lastBackendAt = now;
         try {
           if (!runtime.backend) throw new Error("This app has no backend.");
-          this.send(socket, { ...reply, result: runtime.backend.request(method, params) });
+          const result = runtime.backend.request(method, params);
+          if (runtime.package.mode === "lvgl" && result && typeof result === "object") {
+            const response = result as { scene?: unknown; updates?: unknown };
+            if (response.scene !== undefined) lvglScene.parse(response.scene);
+            if (response.updates !== undefined) z.record(z.object({
+              text: z.string().max(8000).optional(),
+              value: z.number().min(-100000).max(100000).optional(),
+              points: z.array(z.number().min(-100000).max(100000)).max(200).optional(),
+              color: z.string().regex(/^#[a-fA-F0-9]{6}$/).optional(),
+              background: z.string().regex(/^#[a-fA-F0-9]{6}$/).optional(),
+            }).strict()).refine(updates => Object.keys(updates).every(id =>
+              runtime.package.scene?.widgets.some(widget => widget.id === id))).parse(response.updates);
+          }
+          this.send(socket, { ...reply, result });
         } catch (error) {
           this.send(socket, { ...reply, error: (error as Error).message });
         }

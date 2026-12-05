@@ -1,6 +1,6 @@
 # Luckfox Lyra Zero W
 
-For the 480×640 DSI touchscreen, follow [Whisplay HAT+ on Lyra Zero W](luckfox-hat-plus.md). The instructions below cover the SPI HAT and its daemon menu.
+For the 480×640 DSI touchscreen, follow [Whisplay HAT+ with LVGL on Lyra Zero W](luckfox-hat-plus.md). That guide uses the native LVGL interface and includes boot startup; Web is optional. The instructions below cover the SPI HAT and its daemon menu.
 
 Use the stock Lyra Zero W Buildroot image with the Whisplay driver and daemon installed and running. The board needs Bash, root access and space under `/opt` for the application and Debian runtime.
 

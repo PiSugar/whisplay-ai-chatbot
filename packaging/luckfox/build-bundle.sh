@@ -19,10 +19,12 @@ trap cleanup EXIT
 assets=https://storage.whisplay.ai/whisplay-ai-chatbot
 curl -fLSs --retry 3 "$assets/NotoSansSC-Bold.ttf" -o "$work/font.ttf"
 curl -fLSs --retry 3 "$assets/emoji_svg.zip" -o "$work/emoji.zip"
+curl -fLSs --retry 3 https://github.com/lvgl/lvgl/archive/refs/tags/v9.2.2.tar.gz -o "$work/lvgl.tar.gz"
 docker build --platform linux/arm/v7 -t whisplay-chatbot-luckfox:bookworm "$repo/packaging/luckfox"
 container=$(docker create --platform linux/arm/v7 -v whisplay-chatbot-yarn-armv7:/usr/local/share/.cache/yarn whisplay-chatbot-luckfox:bookworm sleep infinity)
 docker start "$container" >/dev/null
 docker exec "$container" sh -ec 'test "$(dpkg --print-architecture)" = armhf && test "$(node -p process.arch)" = arm'
+docker cp "$work/lvgl.tar.gz" "$container:/tmp/lvgl.tar.gz"
 docker cp "$work/font.ttf" "$container:/tmp/font.ttf"
 docker cp "$work/emoji.zip" "$container:/tmp/emoji.zip"
 docker cp "$work/source.tar" "$container:/tmp/whisplay-source.tar"
@@ -35,6 +37,13 @@ docker exec -e "NPM_REGISTRY=${NPM_REGISTRY:-https://registry.npmjs.org}" "$cont
     tar xf /tmp/whisplay-source.tar
     cp .env.template .env
     bash build.sh
+    apt-get -o Acquire::Retries=3 update
+    DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+        build-essential cmake pkg-config patch libdrm-dev libfreetype6-dev libjson-c-dev libjpeg62-turbo-dev
+    mkdir -p native/whisplay-plus-lvgl/build
+    tar xzf /tmp/lvgl.tar.gz -C native/whisplay-plus-lvgl/build
+    LVGL_BUILD_JOBS=2 bash native/whisplay-plus-lvgl/build.sh
+    rm -rf native/whisplay-plus-lvgl/build/cmake native/whisplay-plus-lvgl/build/lvgl-9.2.2
     rm .env
     cp /tmp/font.ttf python/NotoSansSC-Bold.ttf
     unzip -qo /tmp/emoji.zip -d python

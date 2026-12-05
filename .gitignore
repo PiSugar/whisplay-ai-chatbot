@@ -26,3 +26,5 @@ __pycache__
 /luckfox-debian.tgz
 /luckfox-debian.tgz.sha256
 /whisplay-ai-chatbot-luckfox.tar.gz
+
+/native/whisplay-plus-lvgl/build/
