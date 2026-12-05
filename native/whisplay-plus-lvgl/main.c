@@ -79,7 +79,7 @@ static void pager_poll(void) {
         touch_start_x=point.x;
         drag_x=point.x;drag_y=point.y;
         pager_dragging=false;edge_swiping=false;
-        pager_tracking=pager && pager_index>=0 && !pager_animating && point.y>=60;
+        pager_tracking=pager && pager_index>=0 && !pager_animating && point.y>=lv_obj_get_y(pager);
         /* Do not steal recording, input, slider or switch gestures. */
         for(size_t i=0;pager_tracking && i<widget_count;i++) {
             widget_t *w=&widgets[i];

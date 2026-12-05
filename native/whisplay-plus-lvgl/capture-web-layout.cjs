@@ -33,12 +33,17 @@ let chrome;
  await new Promise(r=>server.listen(19882,'127.0.0.1',r));
  if(!process.env.LVGL_REFERENCE_EXTERNAL)chrome=spawn(process.env.CHROME_BINARY || 'chromium',['--headless=new','--disable-gpu','--no-first-run','--no-default-browser-check','--remote-debugging-port=19883','--user-data-dir='+path.join(out,'profile'),'about:blank'],{stdio:'ignore'});
  let tabs;
- for(let i=0;i<2400;i++){try{tabs=await(await fetch('http://127.0.0.1:19883/json')).json();break;}catch{await new Promise(r=>setTimeout(r,100));}}
+ for(let i=0;i<300;i++){try{tabs=await(await fetch('http://127.0.0.1:19883/json')).json();break;}catch{await new Promise(r=>setTimeout(r,100));}}
+ if(!Array.isArray(tabs) || !tabs.some(t=>t.type==='page'))throw Error('Reference browser DevTools endpoint is unavailable');
  const ws=new WebSocket(tabs.find(t=>t.type==='page').webSocketDebuggerUrl);
  await new Promise(r=>ws.on('open',r));let id=0;const pending=new Map();
  ws.on('message',raw=>{const m=JSON.parse(raw);if(m.id){const p=pending.get(m.id);pending.delete(m.id);m.error?p.reject(Error(JSON.stringify(m.error))):p.resolve(m.result);}});
  const call=(method,params={})=>new Promise((resolve,reject)=>{let n=++id;pending.set(n,{resolve,reject});ws.send(JSON.stringify({id:n,method,params}));});
- const js=async expression=>(await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true})).result.value;
+ const js=async expression=>{
+  const response=await call('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});
+  if(response.exceptionDetails)throw Error(response.exceptionDetails.exception?.description || response.exceptionDetails.text);
+  return response.result.value;
+ };
  const wait=ms=>new Promise(r=>setTimeout(r,ms));
  await call('Page.enable');await call('Runtime.enable');
  const manifest={};
@@ -46,7 +51,20 @@ let chrome;
   const size=w+'x'+h;manifest[size]={};
   await call('Emulation.setDeviceMetricsOverride',{width:w,height:h,deviceScaleFactor:1,mobile:false});
   await call('Page.navigate',{url:'http://127.0.0.1:19882/'});await wait(900);
-  await js('localStorage.clear();document.body.dataset.rotation="0"');await wait(200);
+  await js('localStorage.clear();document.body.dataset.rotation="0"');
+  // The first page can paint before App Studio and conversations reveal controls.
+  await js(`(async()=>{
+   await document.fonts.ready;
+   for(let i=0;i<300;i++){
+    const tabs=document.querySelector('.main-tabs');
+    const conversations=document.getElementById('conversationBtn');
+    if(tabs && !tabs.hidden && conversations && !conversations.hidden &&
+       document.querySelectorAll('#studioApps .studio-card').length===3)return true;
+    await new Promise(resolve=>setTimeout(resolve,50));
+   }
+   throw Error('Reference UI did not finish initializing');
+  })()`);
+  await wait(200);
   const capture=async name=>{
    await wait(350);
    const geometry=await js(`(()=>{
@@ -54,12 +72,17 @@ let chrome;
     const elements=[...document.querySelectorAll('[id],.menu-panel,.menu-header,.menu-label,.studio-card,.studio-card-icon,.studio-card-title,.studio-card-hint,.menu-section,.volume-control,.rotation-options,.studio-composer,.status-icons,.battery')];
     for(const e of elements){
      const r=e.getBoundingClientRect(),s=getComputedStyle(e);
-     if(!r.width||!r.height||s.visibility==='hidden'||s.display==='none')continue;
+     const overlay=e.closest('.menu-overlay');
+     if(overlay && !overlay.classList.contains('open'))continue;
+     if(!r.width||!r.height||s.visibility==='hidden'||s.display==='none'||r.bottom<=0||r.top>=innerHeight)continue;
      const key=e.id||'.'+e.className.split(' ').join('.');
      if(!result[key])result[key]=[];
      result[key].push({x:r.x,y:r.y,w:r.width,h:r.height,text:e.childElementCount?'':e.textContent,font:parseFloat(s.fontSize),weight:s.fontWeight,color:s.color,background:s.backgroundColor,radius:s.borderRadius,border:s.borderColor,padding:[s.paddingTop,s.paddingRight,s.paddingBottom,s.paddingLeft],lineHeight:s.lineHeight,scrollHeight:e.scrollHeight});
     }return result;
    })()`);
+   if(name==='chat')for(const key of ['chatPage','chatTab','appsTab','conversationBtn','emojiText']){
+    if(!geometry[key]?.length)throw Error('Missing ready-state geometry: '+size+' '+key);
+   }
    manifest[size][name]=geometry;
    const skins=name==='chat'?['recordBtn','menuBtn','conversationBtn']:name==='session'?['studioVoice']:[];
    for(const key of skins){

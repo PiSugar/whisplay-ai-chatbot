@@ -110,7 +110,7 @@ class Interface:
     def widget(self, ident, kind, x, y, w, h, text="", callback=None, **props):
         if self.content_parent and "parent" not in props:
             props["parent"] = self.content_parent
-            y -= 60
+            y -= self.page_origin()
         spec = dict(id=ident, type=kind, x=x, y=y, w=w, h=h, **props)
         if text or kind in ("label", "button", "textarea", "scrolltext"):
             spec["text"] = str(text)
@@ -159,9 +159,10 @@ class Interface:
             self.overlay(self.page)
         elif self.page in ("chat", "apps"):
             width,height=self.viewport()
-            self.widget("pager","box",-width*int(self.page=="apps"),60,width*2,height-60,background=BG)
+            origin=self.page_origin()
+            self.widget("pager","box",-width*int(self.page=="apps"),origin,width*2,height-origin,background=BG)
             for index,page in enumerate(("chat","apps")):
-                self.widget("page_"+page,"box",index*width,0,width,height-60,parent="pager",background=BG)
+                self.widget("page_"+page,"box",index*width,0,width,height-origin,parent="pager",background=BG)
                 self.content_parent="page_"+page
                 (self.chat_page if page=="chat" else self.apps_page)()
             self.content_parent=None
@@ -321,13 +322,23 @@ class Interface:
         self.widget("battery_tip","box",round(shell["x"]+30),round(shell["y"]+4),2,6,background="#7f8a99")
         self.web("network","label","batteryText","chat",text=f"{level}%" if level is not None else "--%",font=14,color="#7f8a99")
 
+    def panel_rect(self, page):
+        ref="settings" if page=="exit_confirm" else page
+        studio=page in ("session","app_settings")
+        key=".menu-panel.studio-panel" if studio else ".menu-panel"
+        anchor=self.rect("studioClose" if studio else "conversationClose" if page=="conversations" else "menuClose",ref)
+        size="640x480" if self.rotation in (90,270) else "480x640"
+        candidates=self.layout[size].get(ref,{}).get(key,[])
+        if anchor:
+            x=anchor["x"]+anchor["w"]/2;y=anchor["y"]+anchor["h"]/2
+            return next((r for r in candidates if r["x"]<=x<r["x"]+r["w"] and r["y"]<=y<r["y"]+r["h"]),None)
+        return None
+
     def overlay(self, page):
         self.widget("shade","box",0,0,640 if self.rotation in (90,270) else 480,
                     480 if self.rotation in (90,270) else 640,background="#000000",opacity=179)
         # Same bottom sheet as the web Settings, conversations and generation dialogs.
-        ref="settings" if page=="exit_confirm" else page
-        key=".menu-panel.studio-panel" if page in ("session","app_settings") else ".menu-panel"
-        rect=self.rect(key,ref)
+        rect=self.panel_rect(page)
         if not rect:
             return
         self.widget("panel","container",round(rect["x"]),round(rect["y"]),round(rect["w"]),round(rect["h"]),
@@ -476,6 +487,9 @@ class Interface:
         self.page = "session"
         self.progress = None
         self.send("studio_session", id=ident)
+
+    def page_origin(self):
+        return round(self.rect("chatPage","chat")["y"])
 
     def viewport(self):
         return (640,480) if self.rotation in (90,270) else (480,640)
