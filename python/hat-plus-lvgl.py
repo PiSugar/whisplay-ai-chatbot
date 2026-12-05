@@ -180,9 +180,18 @@ class Interface:
         self.chat_reset=False
 
 
-    def network_text(self):
+    def battery_widgets(self):
+        shell = self.rect("batteryShell", "chat")
         level = self.status.get("battery_level")
-        return f"{level}%" if level is not None else "--%"
+        width = round((shell["w"] - 6) * min(100, max(0, level or 0)) / 100)
+        # Keep the overlay offscreen when inactive so a state patch can reveal
+        # it without rebuilding the page or disturbing an open settings panel.
+        bolt_x = round(shell["x"] + (shell["w"] - 17) / 2)
+        return {
+            "battery_fill": {"w": width, "background": self.status.get("battery_color") or ACCENT},
+            "battery_bolt": {"x": bolt_x if self.status.get("battery_charging") is True else -17},
+            "battery_text": {"text": f"{level}%" if level is not None else "--%"},
+        }
 
     def emoji_path(self, emoji):
         name = "-".join(f"{ord(char):x}" for char in emoji if ord(char) != 0xfe0f)
@@ -315,12 +324,15 @@ class Interface:
             self.web("net","image","netIcon","chat",path="A:"+str(ROOT/"web/whisplay-hat-plus/img/wifi.png"))
         self.web("battery_shell","box","batteryShell","chat",background=BG,border="#54585e",borderWidth=1,radius=0)
         shell=self.rect("batteryShell","chat")
-        level=self.status.get("battery_level")
-        if level is not None:
-            self.widget("battery_fill","box",round(shell["x"]+3),round(shell["y"]+3),
-                        max(1,round(22*level/100)),8,background="#44f28a")
+        battery = self.battery_widgets()
+        self.widget("battery_fill", "box", round(shell["x"]+3), round(shell["y"]+3),
+                    h=8, **battery["battery_fill"])
         self.widget("battery_tip","box",round(shell["x"]+30),round(shell["y"]+4),2,6,background="#7f8a99")
-        self.web("network","label","batteryText","chat",text=f"{level}%" if level is not None else "--%",font=14,color="#7f8a99")
+        bolt = ROOT / "native/whisplay-plus-lvgl/assets/battery-charging.png"
+        self.widget("battery_bolt", "image", y=round(shell["y"]+(shell["h"]-20)/2),
+                    w=17, h=20, path="A:"+str(bolt), **battery["battery_bolt"])
+        self.web("battery_text", "label", "batteryText", "chat", font=14, color="#7f8a99",
+                 **battery["battery_text"])
 
     def panel_rect(self, page):
         ref="settings" if page=="exit_confirm" else page
@@ -696,14 +708,18 @@ class Interface:
         kind = message.get("type")
         if kind == "state":
             previous = (bool(self.status.get("camera_mode")),bool(self.status.get("image")), bool(self.status.get("camera_available")))
+            old_battery = self.battery_widgets()
             self.status = message.get("payload", {})
             current = (bool(self.status.get("camera_mode")),bool(self.status.get("image")), bool(self.status.get("camera_available")))
             if previous != current and self.page == "chat":
                 self.render()
             if self.page == "chat":
                 self.patch(status={"text": self.status.get("status", "")},
-                           emoji={"path": self.emoji_path(self.status.get("emoji", "😴"))},
-                           network={"text": self.network_text()})
+                           emoji={"path": self.emoji_path(self.status.get("emoji", "😴"))})
+            if self.page != "runtime":
+                battery = self.battery_widgets()
+                if battery != old_battery:
+                    self.patch(**battery)
             self.chat_dirty=True
         elif kind in ("conversation_message", "conversation_transcript"):
             if kind == "conversation_transcript":
