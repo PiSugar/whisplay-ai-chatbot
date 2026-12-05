@@ -282,6 +282,22 @@ export function registerLLMPlugins(): void {
   } as LLMPlugin);
 
   pluginRegistry.register({
+    name: "requesty",
+    displayName: "Requesty LLM",
+    version: "1.0.0",
+    type: "llm",
+    description: "Requesty AI model router (OpenAI-compatible)",
+    activate: () => {
+      const mod = require("../../cloud-api/requesty/requesty-llm").default;
+      return {
+        chatWithLLMStream: mod.chatWithLLMStream,
+        resetChatHistory: mod.resetChatHistory,
+        summaryTextWithLLM: mod.summaryTextWithLLM,
+      };
+    },
+  } as LLMPlugin);
+
+  pluginRegistry.register({
     name: "image-tool-direct",
     displayName: "Image Tool Direct LLM",
     version: "1.0.0",
