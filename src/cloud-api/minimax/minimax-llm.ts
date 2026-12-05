@@ -26,9 +26,9 @@ import { compactMessagesForContextWindow } from "../context-window";
 dotenv.config();
 
 const minimaxApiKey = process.env.MINIMAX_API_KEY || "";
-const minimaxLLMModel = process.env.MINIMAX_LLM_MODEL || "MiniMax-Text-01";
+const minimaxLLMModel = process.env.MINIMAX_LLM_MODEL || "MiniMax-M3.1-Flash";
 const minimaxApiUrl =
-  process.env.MINIMAX_API_URL || "https://api.minimax.chat/v1/chat/completions";
+  process.env.MINIMAX_API_URL || "https://api.minimaxi.com/v1/chat/completions";
 
 const chatHistoryFileName = `minimax_chat_history_${moment().format(
   "YYYY-MM-DD_HH-mm-ss",
