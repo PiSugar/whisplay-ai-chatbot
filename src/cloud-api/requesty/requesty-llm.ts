@@ -213,65 +213,49 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
 
   let answer = "";
   let functionCalls: FunctionCall[] = [];
-  if (requestyUseStream) {
-    const chatCompletion = await requesty.chat.completions
-      .create({
+  try {
+    if (requestyUseStream) {
+      const chatCompletion = await requesty.chat.completions.create({
         model: requestyModel,
         messages: requestMessages as any,
         stream: true,
         tools: requestyEnableTools && canCallTools ? llmTools : undefined,
-      })
-      .catch((error) => {
-        console.log(
-          "[Requesty] Error during chat completion request:",
-          error.message,
-        );
-        endResolve();
-        endCallback();
-        return [];
       });
-    let partialAnswer = "";
-    const functionCallsPackages: any[] = [];
-    for await (const chunk of chatCompletion) {
-      const delta = chunk.choices?.[0]?.delta;
-      if (!delta) continue;
-      if (delta.content) {
-        partialCallback(delta.content);
-        partialAnswer += delta.content;
+      const functionCallsPackages: any[] = [];
+      for await (const chunk of chatCompletion) {
+        const delta = chunk.choices?.[0]?.delta;
+        if (!delta) continue;
+        if (delta.content) {
+          partialCallback(delta.content);
+          answer += delta.content;
+        }
+        if (delta.tool_calls) {
+          functionCallsPackages.push(...delta.tool_calls);
+        }
       }
-      if (delta.tool_calls) {
-        functionCallsPackages.push(...delta.tool_calls);
-      }
-    }
-    answer = partialAnswer;
-    functionCalls = combineFunction(functionCallsPackages);
-  } else {
-    const chatCompletion = await requesty.chat.completions
-      .create({
+      functionCalls = combineFunction(functionCallsPackages);
+    } else {
+      const chatCompletion = await requesty.chat.completions.create({
         model: requestyModel,
         messages: requestMessages as any,
         stream: false,
         tools: requestyEnableTools && canCallTools ? llmTools : undefined,
-      })
-      .catch((error) => {
-        console.log(
-          "[Requesty] Error during chat completion request:",
-          error.message,
-        );
-        endResolve();
-        endCallback();
-        return null;
       });
-    if (
-      chatCompletion &&
-      chatCompletion.choices &&
-      chatCompletion.choices.length > 0
-    ) {
-      const msg = chatCompletion.choices[0].message;
-      answer = msg?.content || "";
-      partialCallback(answer);
-      functionCalls = combineFunction((msg?.tool_calls as any) || []);
+      const msg = chatCompletion.choices?.[0]?.message;
+      if (msg) {
+        answer = msg.content || "";
+        partialCallback(answer);
+        // Complete tool calls have no streaming fragment index.
+        functionCalls = ((msg.tool_calls as any[]) || []).map(
+          (call: any, i: number) => ({ ...call, index: call.index ?? i }),
+        );
+      }
     }
+  } catch (error: any) {
+    console.log("[Requesty] Error during chat completion:", error?.message);
+    endResolve();
+    endCallback();
+    return promise;
   }
   if (!requestyEnableTools || !canCallTools) functionCalls = [];
   messages.push({
@@ -335,6 +319,8 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
     );
     if (responseContent) {
       newMessages.push({ role: "assistant", content: responseContent });
+      // Keep the tool call, its results and the final reply together in history.
+      messages.push(...newMessages);
       await stimulateStreamResponse({
         content: responseContent,
         partialCallback,
