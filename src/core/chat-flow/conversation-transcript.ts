@@ -21,13 +21,17 @@ export class ConversationTranscript {
   }
 
   add(id: string, message: ConversationMessage): { changed: boolean; titled?: boolean } {
-    if (!message.text.trim()) return { changed: false };
+    if (!message.text.trim() && !message.tool_display) return { changed: false };
     let messages = this.messages.get(id);
     if (!messages) {
       messages = new Map();
       this.messages.set(id, messages);
     }
-    if (messages.get(message.key)?.text === message.text) return { changed: false };
+    const previous = messages.get(message.key);
+    if (previous?.text === message.text &&
+        JSON.stringify(previous.tool_display) === JSON.stringify(message.tool_display)) {
+      return { changed: false };
+    }
     messages.set(message.key, message);
     if (message.role !== "user" || this.titles.has(id)) return { changed: true };
 

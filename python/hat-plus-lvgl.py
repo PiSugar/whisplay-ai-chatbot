@@ -213,20 +213,36 @@ class Interface:
                 max(40,round(record["y"]-start["y"]-24)))
 
     def chat_widgets(self):
-        import hashlib
-        width=self.chat_region()[2]
-        specs=[];y=3
+        width = self.chat_region()[2]
         if self.display_mode=="classic":
             text=self.status.get("text","")
-            path,w,h=self.text_renderer.render(text,width,size=20,line_height=31)
-            specs.append(dict(id="chat_classic",type="image",x=0,y=0,w=w,h=h,path=path,parent="chat_messages"))
-            return specs
+            path,w,h=self.text_renderer.render(text,width,size=20,line_height=31,
+                                               tool_placeholders=self.status.get("tool_placeholders", {}))
+            specs = [dict(id="chat_classic",type="image",x=0,y=0,w=w,h=h,path=path,parent="chat_messages")]
+        else:
+            specs = self.chat_bubbles(width)
+
+        terminal = self.status.get("terminal_text", "")
+        if terminal:
+            y = specs[-1]["y"] + specs[-1]["h"] + 8 if specs else 3
+            path, w, h = self.text_renderer.render(terminal, width, size=12, line_height=16,
+                                                  color=ACCENT, background="#000000", padding=(8, 6))
+            specs.append(dict(id="command_terminal", type="image", parent="chat_messages",
+                              x=0, y=y, w=w, h=h, path=path))
+        return specs
+
+    def chat_bubbles(self, width):
+        import hashlib
+        specs = []
+        y = 3
         for index,message in enumerate(self.messages):
-            text=message.get("text","")
+            user=message.get("role")=="user"
+            tool_display={} if user else message.get("tool_display", {})
+            text=tool_display.get("text",message.get("text",""))
             if not text:
                 continue
-            user=message.get("role")=="user"
-            path,w,h=self.text_renderer.render(text,round(width*.86),background="#174b3e" if user else "#1d293a",user=user,padding=(12,8))
+            path,w,h=self.text_renderer.render(text,round(width*.86),background="#174b3e" if user else "#1d293a",
+                                               user=user,padding=(12,8),tool_placeholders=tool_display.get("placeholders"))
             key=hashlib.sha256(str(message.get("key",index)).encode()).hexdigest()[:16]
             specs.append(dict(id="chat_msg_"+key,type="image",x=width-w if user else 0,y=y,w=w,h=h,path=path,parent="chat_messages"))
             y+=h+10
@@ -234,7 +250,8 @@ class Interface:
         if not self.messages or state in ("listening","recognizing","error"):
             text=self.status.get("text","")
             if text:
-                path,w,h=self.text_renderer.render(text,width,color="#b9cadb",padding=(0,4))
+                path,w,h=self.text_renderer.render(text,width,color="#b9cadb",padding=(0,4),
+                                                   tool_placeholders=self.status.get("tool_placeholders", {}))
                 specs.append(dict(id="chat_status",type="image",x=0,y=y-4 if self.messages else 9,w=w,h=h,path=path,parent="chat_messages"))
         return specs
 

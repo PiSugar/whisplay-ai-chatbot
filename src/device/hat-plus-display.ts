@@ -279,6 +279,7 @@ export class HatPlusDisplayServer implements WebAudioBridgeServer {
       status: this.currentStatus.status,
       emoji: this.currentStatus.emoji,
       text: this.currentStatus.text,
+      terminal_text: this.currentStatus.terminal_text,
       tool_placeholders: this.currentStatus.tool_placeholders,
       camera_available: this.cameraAvailable,
       scroll_speed: this.currentStatus.scroll_speed,

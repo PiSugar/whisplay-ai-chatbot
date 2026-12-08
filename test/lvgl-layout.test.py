@@ -44,6 +44,32 @@ class LayoutTests(unittest.TestCase):
                     self.assertLessEqual(widget['y'] + widget['h'], height - origin)
                 self.assertGreater(widgets['conversations']['x'], widgets['menu']['x'])
 
+    def test_command_terminal_follows_last_message(self):
+        ui = module.Interface.__new__(module.Interface)
+        ui.status = {}
+        ui.messages = [{"key": "user", "text": "question", "role": "user"}]
+        ui.chat_region = lambda: (0, 0, 420, 250)
+        renders = []
+
+        class Renderer:
+            def render(self, text, width, **style):
+                renders.append((text, style))
+                return "A:/tmp/test.png", width, 22
+
+        ui.text_renderer = Renderer()
+        for mode in ("bubbles", "classic"):
+            with self.subTest(mode=mode):
+                ui.display_mode = mode
+                ui.status["terminal_text"] = "$ pwd"
+                previous, terminal = ui.chat_widgets()
+                self.assertEqual(terminal["id"], "command_terminal")
+                self.assertEqual(terminal["parent"], "chat_messages")
+                self.assertGreater(terminal["y"], previous["y"] + previous["h"])
+                self.assertEqual(renders[-1], ("$ pwd", dict(size=12, line_height=16,
+                                 color="#44f28a", background="#000000", padding=(8, 6))))
+                ui.status["terminal_text"] = ""
+                self.assertEqual(len(ui.chat_widgets()), 1)
+
     def test_conversation_panel_contains_its_own_visible_header(self):
         layout = json.loads((ROOT / 'native/whisplay-plus-lvgl/assets/web-layout.json').read_text())
         for angle in (0, 90, 180, 270):

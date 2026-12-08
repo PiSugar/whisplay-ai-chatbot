@@ -30,6 +30,7 @@ const textViewport = document.querySelector(".text-viewport");
 let conversationDragging = false;
 const chatMessages = document.getElementById("chatMessages");
 const chatStatus = document.getElementById("chatStatus");
+const commandTerminal = document.getElementById("commandTerminal");
 const displayModeSetting = document.getElementById("displayModeSetting");
 const batteryFill = document.getElementById("batteryFill");
 const batteryShell = document.getElementById("batteryShell");
@@ -391,6 +392,11 @@ function updateMusicBar(progress, durationMs) {
   musicTotal.textContent = formatMusicTime(dur);
 }
 
+function updateCommandTerminal(text = "") {
+  if (commandTerminal.textContent !== text) commandTerminal.textContent = text;
+  commandTerminal.hidden = !text;
+}
+
 function applyState(data) {
   conversationIdle = data?.status === "idle";
   updateConversationControls();
@@ -398,11 +404,12 @@ function applyState(data) {
 
   statusText.textContent = data.status || "";
   updateEmoji(data.emoji || "");
-  const followChat = !chatMessages.hidden && isNearTextBottom(textViewport);
+  const followBottom = isNearTextBottom(textViewport);
   latestDisplayState = data;
   updateText(data.text || "", data.tool_placeholders);
   updateChatStatus();
-  if (followChat) jumpTextToBottom(textViewport);
+  updateCommandTerminal(data.terminal_text);
+  if (followBottom) jumpTextToBottom(textViewport);
 
   // LED dot
   const ledColor = normalizeColor(data.RGB);
@@ -558,6 +565,7 @@ function connectWebSocket() {
   });
 
   ws.addEventListener("close", () => {
+    updateCommandTerminal();
     setPressed(false);
     window.whisplayStudio?.disconnected();
     conversationIdle = false;
@@ -862,6 +870,7 @@ function showConversationError(error) {
 }
 
 function appendBubble(message) {
+  if (!message.text?.trim()) return;
   let bubble = bubbleNodes.get(message.key);
   if (!bubble) {
     bubble = document.createElement("div");

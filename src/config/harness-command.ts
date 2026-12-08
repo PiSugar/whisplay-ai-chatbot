@@ -49,8 +49,9 @@ const DEFAULT_TEMP_DIR = "/tmp/whisplay-harness";
 const DEFAULT_SKILL_RETURN_CHARS = 8_000;
 const DEFAULT_MAX_CONCURRENT_COMMANDS = 2;
 const DEFAULT_COMMAND_CHECK_AFTER_SECONDS = 15;
-const TERMINAL_MAX_LINES = 5;
-const TERMINAL_MIN_VISIBLE_MS = 1_000;
+const TERMINAL_MAX_LINES = 10;
+const TERMINAL_MAX_LINE_CHARS = 512;
+const TERMINAL_COMPLETION_HOLD_MS = 3_000;
 const MAX_SKILL_SCAN_DEPTH = 3;
 const SUPPRESSED_OUTPUT_LINES = new Set([
   "SSH is enabled and the default password for the 'pi' user has not been changed.",
@@ -61,7 +62,6 @@ const commandJobs = new Map<string, CommandJob>();
 let activeCommandCount = 0;
 let commandJobSeq = 0;
 let terminalClearTimer: NodeJS.Timeout | null = null;
-let terminalShownAt: number | null = null;
 let terminalDisplayUpdates: Promise<void> = Promise.resolve();
 const SAFE_COMMANDS = new Set([
   "pwd",
@@ -183,56 +183,42 @@ const writeTerminalDisplay = (text: string): void => {
 };
 
 const scheduleTerminalClear = (): void => {
-  if (terminalClearTimer) return;
-  if (terminalShownAt === null) {
-    writeTerminalDisplay("");
-    return;
-  }
-
-  const elapsedMs = Date.now() - terminalShownAt;
-  const delayMs = Math.max(0, TERMINAL_MIN_VISIBLE_MS - elapsedMs);
+  if (activeCommandCount > 0 || terminalClearTimer) return;
   terminalClearTimer = setTimeout(() => {
     terminalClearTimer = null;
-    terminalShownAt = null;
     writeTerminalDisplay("");
-  }, delayMs);
+  }, TERMINAL_COMPLETION_HOLD_MS);
 };
 
-const updateTerminalProgress = (text: string | null): void => {
-  if (text === null) {
-    scheduleTerminalClear();
-    return;
-  }
+const updateTerminalProgress = (text: string): void => {
   if (terminalClearTimer) {
     clearTimeout(terminalClearTimer);
     terminalClearTimer = null;
   }
-  if (terminalShownAt === null) {
-    terminalShownAt = Date.now();
-  }
   writeTerminalDisplay(text);
 };
 
-const getTerminalOutputTail = (output: string, command: string): string => {
-  const lines = sanitizeCommandOutput(output)
+const formatTerminalCommand = (job: CommandJob): string => {
+  const lines = sanitizeCommandOutput(job.output)
     .replace(/\r\n/g, "\n")
     .replace(/\r/g, "\n")
-    .split("\n")
-    .filter((line) => line.length > 0);
-  if (lines.length === 0) return `$ ${command}`;
-  return lines.slice(-TERMINAL_MAX_LINES).join("\n");
+    .replace(/\n+$/, "")
+    .split("\n");
+  const command = truncateText(job.command, 1000);
+  const output = lines.slice(-TERMINAL_MAX_LINES)
+    .map((line) => line.length > TERMINAL_MAX_LINE_CHARS
+      ? `${line.slice(0, TERMINAL_MAX_LINE_CHARS - 1)}…`
+      : line)
+    .join("\n");
+  return output ? `$ ${command}\n${output}` : `$ ${command}`;
 };
 
 const showCommandJobStatus = (
   job: CommandJob,
   status: string = job.status,
-  clearAfter = true,
 ): void => {
-  updateTerminalProgress(
-    `${status} ${job.id}\n${getTerminalOutputTail(job.output, job.command)}`,
-  );
-  if (clearAfter) {
-    scheduleTerminalClear();
+  if (job.status === "running") {
+    updateTerminalProgress(`${formatTerminalCommand(job)}\n${status} ${job.id}`);
   }
 };
 
@@ -431,7 +417,7 @@ const startCommandJob = (job: CommandJob): void => {
   job.status = "running";
   job.startedAt = startedAt;
   activeCommandCount += 1;
-  updateTerminalProgress(`$ ${job.command}`);
+  updateTerminalProgress(formatTerminalCommand(job));
 
   const child = spawn("bash", ["-lc", job.command], {
     detached: true,
@@ -442,7 +428,7 @@ const startCommandJob = (job: CommandJob): void => {
   const append = (chunk: Buffer): void => {
     output += chunk.toString("utf8");
     job.output = output;
-    updateTerminalProgress(getTerminalOutputTail(output, job.command));
+    updateTerminalProgress(formatTerminalCommand(job));
   };
 
   child.stdout.on("data", append);
@@ -464,13 +450,9 @@ const startCommandJob = (job: CommandJob): void => {
       output,
       ...spill,
     });
-    if (job.backgrounded) {
-      const finalStatus = job.stopRequested ? "job stopped" : "job completed";
-      updateTerminalProgress(
-        `${finalStatus}\n${getTerminalOutputTail(output, job.command)}`,
-      );
-    }
-    scheduleTerminalClear();
+    const running = [...commandJobs.values()].find((entry) => entry.status === "running");
+    updateTerminalProgress(formatTerminalCommand(running ?? job));
+    if (!running) scheduleTerminalClear();
     startQueuedCommands();
   };
 
@@ -556,7 +538,7 @@ const runShellCommand = async (command: string): Promise<string> => {
   enqueueCommandJob(job);
   const result = await waitForCommandForeground(job);
   if (result) return formatResult(result);
-  showCommandJobStatus(job, `${job.status} job`, false);
+  showCommandJobStatus(job, `${job.status} job`);
   return formatBackgroundStatus(job);
 };
 

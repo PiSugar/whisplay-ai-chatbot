@@ -60,7 +60,7 @@ function fixture({ runAnswers = false, playbackClosed, autoListening = false, no
     },
     "../../cloud-api/chat-turn": require("../../dist/cloud-api/chat-turn"),
     "../../cloud-api/server": {
-      async chatWithLLMStream(_messages, partial, end) { replies.push({ partial, end }); },
+      async chatWithLLMStream(_messages, partial, end, _thinking, tool) { replies.push({ partial, end, tool }); },
       startRecordingStream: (onPartial, onEndpoint) => {
         const final = deferred();
         const stream = { onPartial, onEndpoint, finishCount: 0, cancelCount: 0, final, chunks: [],
@@ -428,5 +428,53 @@ test("an interrupted reply cannot finish a new Zipformer turn", async () => {
   f.replies[1].end();
   await tick();
   assert.equal(f.playbackWaits(), 1);
+  assert.equal(f.ctx.currentFlowName, "sleep");
+});
+
+
+test("speech before a tool call plays while the tool is still running", async () => {
+  const f = fixture({ runAnswers: true });
+  const responder = {};
+  const spoken = [];
+  const offsets = [];
+  const audio = Buffer.from("test audio");
+  const responderSource = fs.readFileSync(path.join(__dirname, "../../dist/core/StreamResponsor.js"), "utf8");
+  vm.runInNewContext(responderSource, {
+    exports: responder, process: { env: {} }, console: { time() {}, timeEnd() {}, log() {} },
+    require(id) {
+      if (id === "../utils") return {
+        splitSentences: text => ({ sentences: [], remaining: text }),
+        purifyTextForTTS: text => text,
+      };
+      if (id === "../device/audio") return {
+        async playAudioData(result) { spoken.push(result.text); },
+        stopPlaying() {},
+      };
+      if (id === "dotenv") return { config() {} };
+      throw new Error("Unexpected module " + id);
+    },
+  });
+  f.ctx.streamResponser = new responder.StreamResponser(
+    async text => ({ text, buffer: audio, duration: 100 }), undefined, undefined,
+    info => offsets.push(info.charEnd),
+  );
+  f.ctx.appendToolCallDisplay = () => {};
+  f.ctx.finishToolCallDisplay = () => {};
+  f.ctx.asrText = "Run a command.";
+  f.ctx.transitionTo("answer");
+  await tick();
+  const reply = f.replies[0];
+  reply.partial("先查一下");
+  reply.tool("runCommand");
+  await tick();
+  assert.deepEqual(spoken, ["先查一下"]);
+  assert.equal(f.ctx.currentFlowName, "answer");
+
+  reply.tool("runCommand", "[success] done");
+  reply.partial("执行完成");
+  reply.end();
+  await tick();
+  assert.deepEqual(spoken, ["先查一下", "执行完成"]);
+  assert.deepEqual(offsets, [4, 9]);
   assert.equal(f.ctx.currentFlowName, "sleep");
 });

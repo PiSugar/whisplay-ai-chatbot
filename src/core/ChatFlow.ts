@@ -417,7 +417,18 @@ class ChatFlow implements ChatFlowContext {
 
   private recordConversationReply(): void {
     if (this.transcriptReplyKey) {
-      this.recordConversationMessage({ key: this.transcriptReplyKey, role: "assistant", text: this.answerDisplayText });
+      const message: ConversationMessage = {
+        key: this.transcriptReplyKey,
+        role: "assistant",
+        text: this.answerDisplayText,
+      };
+      if (this.toolDisplayItems.length) {
+        message.tool_display = {
+          text: this.composeAnswerDisplayText(),
+          placeholders: this.getToolPlaceholders(),
+        };
+      }
+      this.recordConversationMessage(message);
     }
   }
 
@@ -537,6 +548,7 @@ class ChatFlow implements ChatFlowContext {
       }
       item.elapsedSeconds = elapsedSeconds;
       this.refreshToolDisplayText();
+      if (this.isAnswerFlow()) this.recordConversationReply();
       display({ tool_placeholders: this.getToolPlaceholders() });
     }, 1000);
     this.toolDisplayItems.push(item);

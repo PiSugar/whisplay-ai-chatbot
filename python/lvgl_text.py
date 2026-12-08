@@ -9,6 +9,10 @@ import unicodedata
 from PIL import Image, ImageDraw, ImageFont
 
 
+TOOL_PLACEHOLDER = re.compile(r'\{tool:([A-Za-z0-9_-]+)\}')
+TOOL_TAG = re.compile(r'[%％﹪]\s*([A-Za-z_][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)*)(?:\s+([0-9]+s))?\.\.\.')
+
+
 class InlineTextRenderer:
     def __init__(self, root, cache=None):
         self.root = Path(root)
@@ -66,6 +70,19 @@ class InlineTextRenderer:
         if plain:
             yield ('text', plain)
 
+    def display_tokens(self, text, placeholders):
+        if placeholders is None:
+            yield from self.tokens(text)
+            return
+        cursor = 0
+        for marker in TOOL_PLACEHOLDER.finditer(text):
+            yield from self.tokens(text[cursor:marker.start()])
+            tag = TOOL_TAG.fullmatch(placeholders.get(marker[1], ''))
+            if tag:
+                yield 'tool', ' '.join(part for part in tag.groups() if part)
+            cursor = marker.end()
+        yield from self.tokens(text[cursor:])
+
     def face(self, size, cjk=False):
         key = (size, cjk)
         if key not in self.fonts:
@@ -93,7 +110,7 @@ class InlineTextRenderer:
     def width(self, text, size):
         return sum(face.getlength(run) for run, face in self.runs(text, size))
 
-    def layout(self, text, width, size):
+    def layout(self, text, width, size, tool_placeholders=None):
         lines = [[]]
         widths = [0.0]
         def add(kind, value, advance):
@@ -102,7 +119,17 @@ class InlineTextRenderer:
                 widths.append(0.0)
             lines[-1].append((kind, value, widths[-1]))
             widths[-1] += advance
-        for kind, value in self.tokens(text):
+        for kind, value in self.display_tokens(text, tool_placeholders):
+            if kind == 'tool':
+                face = self.face(round(size * .72))
+                label = value
+                if face.getlength(label) + 12 > width:
+                    label = label[:128]
+                    while label and face.getlength(label + '…') + 12 > width:
+                        label = label[:-1]
+                    label += '…'
+                add(kind, label, min(width, math.ceil(face.getlength(label)) + 12))
+                continue
             if kind == 'emoji':
                 add(kind, value, round(size * 1.2) + 2)
                 continue
@@ -132,16 +159,16 @@ class InlineTextRenderer:
         return self.emoji_images[key]
 
     def render(self, text, max_width, size=20, color='#e4ecf4', background=None,
-               user=False, line_height=None, padding=(0, 0)):
+               user=False, line_height=None, padding=(0, 0), tool_placeholders=None):
         text = str(text).replace('\r\n', '\n').replace('\r', '\n')
-        signature = repr((text, max_width, size, color, background, user, line_height, padding))
+        signature = repr((text, max_width, size, color, background, user, line_height, padding, tool_placeholders))
         key = hashlib.sha256(signature.encode()).hexdigest()[:24]
         if key in self.images:
             result = self.images.pop(key)
             self.images[key] = result
             return result
         horizontal, vertical = padding
-        lines, width = self.layout(text, max(1, max_width - horizontal * 2), size)
+        lines, width = self.layout(text, max(1, max_width - horizontal * 2), size, tool_placeholders)
         line_height = line_height or round(size * 1.38)
         width += horizontal * 2
         height = max(1, len(lines) * line_height + vertical * 2)
@@ -161,7 +188,13 @@ class InlineTextRenderer:
             baseline = vertical + row * line_height + round(size * 1.05)
             for kind, value, offset in items:
                 x = horizontal + round(offset)
-                if kind == 'emoji':
+                if kind == 'tool':
+                    face = self.face(round(size * .72))
+                    tag_width = min(width - horizontal - x, math.ceil(face.getlength(value)) + 12)
+                    top = baseline - face.size
+                    draw.rounded_rectangle((x, top, x + tag_width - 1, baseline + 4), radius=5, fill='#082a70')
+                    draw.text((x + 6, baseline), value, font=face, fill='#ffffff', anchor='ls')
+                elif kind == 'emoji':
                     emoji_size = round(size * 1.2)
                     image.alpha_composite(self.emoji_image(value, emoji_size), (x + 1, baseline - emoji_size + round(size * .2)))
                 else:
