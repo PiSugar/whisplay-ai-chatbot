@@ -5,6 +5,7 @@ import * as path from "path";
 import moment from "moment";
 import { get, isEmpty } from "lodash";
 import {
+  maxToolRounds,
   shouldResetChatHistory,
   systemPrompt,
   updateLastMessageTime,
@@ -55,7 +56,9 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
   endCallback: () => void,
   partialThinkingCallback?: (partialThinking: string) => void,
   invokeFunctionCallback?: (functionName: string, result?: string) => void,
+  toolCallRounds = 0,
 ): Promise<void> => {
+  const canCallTools = toolCallRounds < maxToolRounds;
   if (!minimaxApiKey) {
     console.error("MiniMax API key is not set.");
     return;
@@ -69,7 +72,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
     provider: "minimax",
     model: minimaxLLMModel,
     messages,
-    tools: llmTools,
+    tools: canCallTools ? llmTools : undefined,
     invokeFunctionCallback,
   });
 
@@ -94,7 +97,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
         model: minimaxLLMModel,
         messages,
         stream: true,
-        tools: llmTools,
+        tools: canCallTools ? llmTools : undefined,
         temperature: 0.7,
       },
       {
@@ -132,13 +135,13 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
 
     lines.on("close", async () => {
       console.log("Stream ended");
-      const functionCalls = combineFunction(functionCallsPackages);
+      const functionCalls = canCallTools ? combineFunction(functionCallsPackages) : [];
       console.log("functionCalls: ", JSON.stringify(functionCalls));
       messages.push({
         role: "assistant",
         content: partialAnswer,
         ...(partialThinking ? { reasoning_content: partialThinking } : {}),
-        tool_calls: functionCalls,
+        tool_calls: functionCalls.length ? functionCalls : undefined,
       });
 
       if (!isEmpty(functionCalls)) {
@@ -217,6 +220,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
           },
           partialThinkingCallback,
           invokeFunctionCallback,
+          toolCallRounds + 1,
         );
         return;
       } else {

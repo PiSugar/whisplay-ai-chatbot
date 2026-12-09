@@ -9,6 +9,13 @@ cmd_service() {
   local subcmd="${1:-help}"
   shift || true
 
+  if [[ ${WHISPLAY_LUCKFOX_CHROOT:-} == 1 ]]; then
+    case "$subcmd" in
+      install) node "$PROJECT_ROOT/scripts/register-whisplay-daemon-app.js" --require-daemon --autostart; return ;;
+      start|stop|restart|status|enable|disable) python3 "$PROJECT_ROOT/scripts/luckfox_service.py" "$subcmd"; return ;;
+      uninstall) echo "The daemon has no app removal API. Use service disable and service stop." >&2; return 1 ;;
+    esac
+  fi
   case "$subcmd" in
     install)  _service_install ;;
     uninstall) _service_uninstall ;;
@@ -192,8 +199,10 @@ _service_help() {
   echo "Usage: whisplay service <sub-command>"
   echo ""
   echo "Sub-commands:"
-  echo "  install   Install & register the chatbot systemd service (runs startup.sh)"
-  echo "  uninstall Stop, disable and remove the chatbot systemd service"
+  echo "  install   Install and configure chatbot startup"
+  if [[ ${WHISPLAY_LUCKFOX_CHROOT:-} != 1 ]]; then
+    echo "  uninstall Stop, disable and remove the chatbot systemd service"
+  fi
   echo "  enable    Enable auto-start on boot"
   echo "  disable   Disable auto-start on boot"
   echo "  start     Start the service"

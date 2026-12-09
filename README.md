@@ -29,14 +29,16 @@ Tutorial (offline version build on RPi 5):
 
 ## Pre-build Image
 
-Choose the image for your HAT from the [release assets](https://github.com/PiSugar/whisplay-ai-chatbot/releases/latest).
+GitHub Actions builds four images for each version tag. Choose the image that matches your HAT and whether you want bundled offline models. [Release assets](https://github.com/PiSugar/whisplay-ai-chatbot/releases/latest)
 
-- **Whisplay HAT (SPI LCD)** — `whisplay-basic.img.xz`
-- **Whisplay HAT+ (MIPI DSI touchscreen)** — `whisplay-basic-plus.img.xz`
+| HAT | Basic | Pi 5 Offline |
+| --- | --- | --- |
+| Whisplay HAT (SPI LCD) | `whisplay-basic.img.xz` · [Setup](docs/basic-image.md) | `whisplay-pi5-offline.img.gz` · [Setup](docs/pi5-offline-image.md) |
+| Whisplay HAT+ (MIPI DSI touchscreen) | `whisplay-basic-plus.img.xz` · [Setup](docs/basic-image.md) | `whisplay-pi5-offline-plus.img.gz` · [Setup](docs/pi5-offline-image.md) |
 
-See the [basic image startup guide](docs/basic-image.md) for flashing and setup, or the [project wiki](https://github.com/PiSugar/whisplay-ai-chatbot/wiki) for other images.
+The Pi 5 Offline images require a Raspberry Pi 5 and bundle models for local speech recognition, chat, and speech synthesis.
 
-- [Zipformer offline ASR setup](docs/zipformer-asr.md)
+If the release lists numbered parts for your image, download every part and verify and join them before flashing. [Split image download guide](docs/split-image-downloads.md)
 
 ## Drivers
 
@@ -46,6 +48,8 @@ If you are setting up the chatbot on your own Raspberry Pi OS installation, inst
 - **Whisplay HAT+ (MIPI DSI touchscreen)** requires 64-bit Raspberry Pi OS Desktop and the [Whisplay Plus driver](https://github.com/PiSugar/whisplay-plus#install).
 
 ## Installation Steps
+
+On a **Luckfox Lyra Zero W running Buildroot**, run `bash install_dependencies.sh` as root from the chatbot checkout. The installer downloads and verifies the ARMv7 bundle from GitHub Releases. Use `whisplay update [bundle.tar.gz]` for subsequent updates. See [Luckfox installation and updates](docs/luckfox.md). For Raspberry Pi, follow the steps below.
 
 1. Clone the repository:
    ```bash
@@ -108,6 +112,7 @@ WHISPLAY_HAT_MODEL=hat-plus
 Start the app with `bash run_chatbot.sh`. The fullscreen touchscreen UI opens automatically and is also available at `http://<raspberry-pi-ip>:17881/` by default.
 
 - Press and hold either the physical button or the on-screen microphone button to speak, then release it to send the recording.
+- A physical button press or a detected wake word wakes the display during desktop screen blanking. On an existing or manual installation, install `wtype` for labwc/Wayland (`sudo apt install wtype`) or `xdotool` for X11 (`sudo apt install xdotool`).
 - Use the three-dot settings button to adjust volume and brightness or exit the app. Whisplay Plus keeps the current speaker volume when the app starts.
 - If `ENABLE_CAMERA=true`, use the camera button beside Settings to open the preview. Tap the preview to focus, then use the physical button or the on-screen shutter button to take a photo.
 - GPIO17 must be available for the physical button. Stop or reconfigure any other hardware service that owns GPIO17.
@@ -184,8 +189,7 @@ in `whisplay configure`, then restart the chatbot. On Whisplay Plus, change
 **Settings → Auto Listening** to apply and save the setting immediately. A single press starts automatic
 listening and speech ends after a pause. Press again while listening to cancel,
 or press during recognition or playback to start listening again. The button and
-wake word share the automatic recording and conversation timeouts. Zipformer
-shows live subtitles with the local microphone. Under **AI Features → Auto Listening**,
+wake word share the automatic recording and conversation timeouts. Under **AI Features → Auto Listening**,
 set `AUTO_LISTENING_END_KEYWORDS` to a comma-separated list of phrases that return
 a button-started session to standby after recognition, regardless of letter case.
 The defaults are `byebye,goodbye,bye for now,stop,all done,end conversation`.
@@ -202,6 +206,8 @@ enabled, use the on-screen camera control on supported displays.
 
 [Whisplay Chatbot Case (FDM) for Pi5 & LLM8850](https://github.com/PiSugar/suit-cases/tree/main/pi5-whisplay-chatbot-llm8850)
 
+[Whisplay Plus Chatbot Case (FDM) for Pi5](https://github.com/PiSugar/suit-cases/tree/main/pi5-whisplay-plus-chatbot)
+
 ## AI Accelerator Card Support
 
 [EASY EAI EAI182X-M2 offline chat, vision, ASR, and TTS](docs/eai182x-m2.md)
@@ -212,13 +218,18 @@ enabled, use the on-screen camera control on supported displays.
 
 ## Goals
 
-- Support LLM8850 whisper ✅
-- Support LLM8850 melottsTTS ✅
-- Support LLM8850 Qwen3 llm api (not support tool) ✅
-- Support LLM8850 Qwen3-VL multimodal llm api (not support tool) ✅ 
-- Support LLM8850 image generation ✅
-- Suppprt Raspberry Pi AI Hat+2 (Hailo-10H) whisper, llm, vlm ✅
-- Support speaker recognition
+### Delivered
+
+- Provide ready-to-flash Basic and Pi 5 Offline images for both Whisplay HAT and HAT+. [Image setup](docs/basic-image.md)
+- Support wake-word activation and automatic listening. [Auto Listening](#auto-listening)
+- Support Whisplay Plus touchscreen controls, camera capture, and switching between in-memory conversations. [Quick start](#whisplay-plus-quick-start)
+- Run Whisper ASR, MeloTTS, Qwen3 text inference, Qwen3-VL vision inference, and image generation on LLM8850. [LLM8850 integration](https://github.com/PiSugar/whisplay-ai-chatbot/wiki/LLM8850-Integration)
+- Run Whisper ASR, local chat, and vision on Raspberry Pi AI HAT+ 2 (Hailo-10H). [AI HAT+ 2 setup](https://github.com/PiSugar/whisplay-ai-chatbot/wiki/Raspberry-Pi-AI-HAT+-2)
+- Run offline chat, vision, ASR, and TTS on EASY EAI EAI182X-M2. [EAI182X-M2 setup](docs/eai182x-m2.md)
+
+### Planned
+
+- Add speaker recognition.
 
 ## Star History
 

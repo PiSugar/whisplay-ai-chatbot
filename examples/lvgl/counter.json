@@ -1,0 +1,111 @@
+{
+  "id": "ee7f73f2-b1ad-40fa-aeb8-76ef538a3a22",
+  "title": "LVGL Demo",
+  "customTitle": true,
+  "icon": {
+    "symbol": "game",
+    "color": "teal"
+  },
+  "html": "",
+  "mode": "lvgl",
+  "scene": {
+    "width": 480,
+    "height": 640,
+    "background": "#0b1016",
+    "tickMs": 60000,
+    "widgets": [
+      {
+        "id": "title",
+        "type": "label",
+        "x": 24,
+        "y": 56,
+        "w": 432,
+        "h": 36,
+        "text": "LVGL Demo · 计数器",
+        "font": 28,
+        "color": "#e4ecf4"
+      },
+      {
+        "id": "description",
+        "type": "label",
+        "x": 24,
+        "y": 100,
+        "w": 432,
+        "h": 28,
+        "text": "点击按钮，或按 HAT+ 物理按键",
+        "font": 18,
+        "color": "#7f8a99"
+      },
+      {
+        "id": "count",
+        "type": "label",
+        "x": 24,
+        "y": 154,
+        "w": 432,
+        "h": 66,
+        "text": "0",
+        "font": 48,
+        "color": "#44f28a"
+      },
+      {
+        "id": "increment",
+        "type": "button",
+        "x": 24,
+        "y": 244,
+        "w": 208,
+        "h": 64,
+        "text": "＋ 加一",
+        "font": 24,
+        "background": "#21364a",
+        "color": "#92ead5",
+        "method": "increment"
+      },
+      {
+        "id": "reset",
+        "type": "button",
+        "x": 248,
+        "y": 244,
+        "w": 208,
+        "h": 64,
+        "text": "清零",
+        "font": 24,
+        "background": "#202d42",
+        "color": "#e4ecf4",
+        "method": "reset"
+      },
+      {
+        "id": "history",
+        "type": "label",
+        "x": 24,
+        "y": 336,
+        "w": 432,
+        "h": 32,
+        "text": "准备就绪",
+        "font": 18,
+        "color": "#b9cadb"
+      },
+      {
+        "id": "hint",
+        "type": "label",
+        "x": 24,
+        "y": 410,
+        "w": 432,
+        "h": 40,
+        "text": "从屏幕左边缘向右滑动，显示退出按钮",
+        "font": 16,
+        "color": "#7f8a99"
+      }
+    ]
+  },
+  "files": {
+    "backend.js": "let count = 0;\nglobalThis.appBackend = {\n  handleRequest(method, params) {\n    let status;\n    if (method === \"increment\" || (method === \"button\" && params.pressed)) {\n      count += 1;\n      status = method === \"button\" ? \"物理按键 +1\" : \"触摸按钮 +1\";\n    } else if (method === \"reset\") {\n      count = 0;\n      status = \"已清零\";\n    } else if (method !== \"init\") {\n      return {};\n    }\n    return {updates: {count: {text: String(count)}, history: {text: status || \"准备就绪\"}}};\n  }\n};\n"
+  },
+  "revision": 1,
+  "updatedAt": 1796438244134,
+  "messages": [
+    {
+      "role": "assistant",
+      "content": "LVGL 计数器演示：触摸加一、清零，支持 HAT+ 物理按键。"
+    }
+  ]
+}

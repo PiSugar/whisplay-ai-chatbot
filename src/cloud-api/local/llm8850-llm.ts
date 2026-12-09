@@ -42,8 +42,8 @@ const messages: OllamaMessage[] = [
 
 let responseInterval: NodeJS.Timeout | null = null;
 
-const resetChatHistory = (): void => {
-  axios
+const resetChatHistory = (): Promise<void> => {
+  const reset = axios
     .post(`${llm8850llmEndpoint}/api/reset`, {
       system_prompt: `${systemPrompt}${
         !llm8850enableThinking ? "/no_think" : ""
@@ -64,6 +64,7 @@ const resetChatHistory = (): void => {
     role: "system",
     content: systemPrompt,
   });
+  return reset.then(() => {});
 };
 
 // Reset chat history on LLM8850 server side
@@ -112,9 +113,13 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
       });
     }
 
+    const userPrompt = [...inputMessages].reverse().find(message => message.role === "user")?.content || "";
+    const prompt = inputMessages.some(message => message.role === "assistant")
+      ? inputMessages.map(message => `${message.role}: ${message.content}`).join("\n")
+      : userPrompt;
     await axios
       .post(`${llm8850llmEndpoint}/api/generate`, {
-        prompt: inputMessages.find(msg => msg.role === "user")?.content || "",
+        prompt,
         temperature: llm8850llmTemprature,
         "top-k": llm8850llmTopK,
       })

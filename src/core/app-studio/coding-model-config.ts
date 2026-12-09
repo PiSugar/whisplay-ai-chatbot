@@ -1,0 +1,32 @@
+const modelSettings = new Map<string, [envKey: string, fallback: string]>([
+  ["openai", ["OPENAI_LLM_MODEL", "gpt-4o"]],
+  ["deepseek", ["DEEPSEEK_LLM_MODEL", "deepseek-flash"]],
+  ["anthropic", ["ANTHROPIC_LLM_MODEL", "claude-opus-4-5"]],
+  ["gemini", ["GEMINI_MODEL", "gemini-2.5-flash"]],
+  ["ollama", ["OLLAMA_MODEL", "deepseek-r1:1.5b"]],
+  ["eai182x", ["EAI182X_LLM_MODEL", "Qwen3.5-2B"]],
+  ["grok", ["GROK_LLM_MODEL", "grok-4-latest"]],
+  ["kimi", ["KIMI_LLM_MODEL", "moonshot-v1-8k"]],
+  ["minimax", ["MINIMAX_LLM_MODEL", "MiniMax-Text-01"]],
+  ["qwen", ["QWEN_LLM_MODEL", "qwen-plus"]],
+  ["volcengine", ["VOLCENGINE_DOUBAO_LLM_MODEL", "doubao-1-5-lite-32k-250115"]],
+  ["openrouter", ["OPENROUTER_LLM_MODEL", "openai/gpt-4o"]],
+  ["atlascloud", ["ATLASCLOUD_LLM_MODEL", "deepseek-ai/deepseek-v4-flash"]],
+]);
+
+export const compatibleProviders = new Map<string, [secretKey: string, defaultEndpoint: string, endpointKey?: string]>([
+  ["grok", ["GROK_API_KEY", "https://api.x.ai/v1"]],
+  ["kimi", ["KIMI_API_KEY", "https://api.moonshot.cn/v1", "KIMI_API_URL"]],
+  ["minimax", ["MINIMAX_API_KEY", "https://api.minimax.chat/v1", "MINIMAX_API_URL"]],
+  ["qwen", ["QWEN_API_KEY", "https://dashscope.aliyuncs.com/compatible-mode/v1", "QWEN_API_URL"]],
+  ["volcengine", ["VOLCENGINE_DOUBAO_ACCESS_TOKEN", "https://ark.cn-beijing.volces.com/api/v3"]],
+  ["openrouter", ["OPENROUTER_API_KEY", "https://openrouter.ai/api/v1"]],
+  ["atlascloud", ["ATLASCLOUD_API_KEY", "https://api.atlascloud.ai/v1"]],
+]);
+
+export function codingModelName(provider: string): string | undefined {
+  const settings = modelSettings.get(provider);
+  if (!settings) return;
+  const [envKey, fallback] = settings;
+  return process.env.CODING_LLM_MODEL?.trim() || process.env[envKey] || fallback;
+}

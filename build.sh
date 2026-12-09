@@ -1,4 +1,10 @@
 #!/bin/bash
+project_root=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+source "$project_root/scripts/luckfox-platform.sh"
+if is_luckfox_buildroot; then
+    exec bash "$project_root/scripts/luckfox-chroot.sh" bash build.sh "$@"
+fi
+
 NPM_REGISTRY="${NPM_REGISTRY:-https://registry.npmjs.org}"
 
 if [ ! -f .env ]; then

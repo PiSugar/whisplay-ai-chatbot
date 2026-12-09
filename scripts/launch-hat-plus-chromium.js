@@ -1,7 +1,38 @@
-const { spawn } = require("node:child_process");
+const { execFileSync, spawn } = require("node:child_process");
 const { setTimeout: wait } = require("node:timers/promises");
 
-const [, , executable, url, ...args] = process.argv;
+const [, , executable, url, ...options] = process.argv;
+const args = options.filter(option => option !== "--password-store" && !option.startsWith("--password-store="));
+// A dedicated kiosk profile uses Chromium's basic store without desktop keyring prompts.
+args.push("--password-store=basic");
+const wayland = args.includes("--ozone-platform=wayland");
+
+function desktopSize() {
+  if (!wayland) return;
+  try {
+    const outputs = JSON.parse(execFileSync("wlr-randr", ["--json"], {
+      encoding: "utf8", timeout: 1500, stdio: ["ignore", "pipe", "ignore"],
+    }));
+    const name = process.env.WHISPLAY_HAT_PLUS_OUTPUT || "DSI-1";
+    const output = outputs.find(item => item.name === name && item.enabled);
+    const mode = output?.modes?.find(item => item.current);
+    if (!mode || !(mode.width > 0 && mode.height > 0 && output.scale > 0)) return;
+    const swapped = /(?:^|-)(90|270)$/.test(String(output.transform));
+    return {
+      width: Math.round((swapped ? mode.height : mode.width) / output.scale),
+      height: Math.round((swapped ? mode.width : mode.height) / output.scale),
+    };
+  } catch {
+    // Use Chromium's reported display geometry when the compositor query is unavailable.
+  }
+}
+
+const initialSize = desktopSize();
+if (initialSize) {
+  const { width, height } = initialSize;
+  console.log(`[hat-plus-ui] Wayland display size ${width}x${height}.`);
+  args.push(`--window-size=${width},${height}`);
+}
 const browser = spawn(executable, [...args, "--remote-debugging-pipe", url], {
   stdio: ["ignore", "inherit", "inherit", "pipe", "pipe"],
 });
@@ -62,6 +93,8 @@ async function verifyStartup() {
   let targetId;
   let sessionId;
   let retried = false;
+  let pageLoaded = false;
+  let reportedMismatch = false;
 
   // After an offline cold boot Chromium may keep a blank document even after
   // its network service restarts. Verify the first navigation over a private pipe.
@@ -80,9 +113,33 @@ async function verifyStartup() {
     }
     if (!sessionId) continue;
 
-    const document = await command("Runtime.evaluate", { expression: "document.URL" }, sessionId);
-    const documentUrl = document?.result?.value;
+    const document = await command("Runtime.evaluate", {
+      expression: "({url:document.URL,width:innerWidth,height:innerHeight,screenWidth:screen.width,screenHeight:screen.height,rotation:document.body?.dataset.rotation})",
+      returnByValue: true,
+    }, sessionId);
+    const viewport = document?.result?.value;
+    const documentUrl = viewport?.url;
     if (documentUrl === url) {
+      pageLoaded = true;
+      const window = await command("Browser.getWindowForTarget", { targetId });
+      if (!window?.bounds || !(viewport.width > 0 && viewport.height > 0)) continue;
+      const display = desktopSize() ?? { width: viewport.screenWidth, height: viewport.screenHeight };
+      const mismatched = display.width > 0 && display.height > 0 &&
+        (Math.abs(display.width - viewport.width) > 2 || Math.abs(display.height - viewport.height) > 2);
+      const fullscreen = window.bounds.windowState === "fullscreen";
+      if (!fullscreen || mismatched) {
+        if (fullscreen) {
+          if (!reportedMismatch) {
+            console.warn(`[hat-plus-ui] Chromium viewport ${viewport.width}x${viewport.height} does not match the display ${display.width}x${display.height}; reapplying fullscreen.`);
+            reportedMismatch = true;
+          }
+          await command("Browser.setWindowBounds", { windowId: window.windowId, bounds: { windowState: "normal" } });
+          await wait(250, undefined, { signal: stopped.signal });
+        }
+        await command("Browser.setWindowBounds", { windowId: window.windowId, bounds: { windowState: "fullscreen" } });
+        continue;
+      }
+      console.log(`[hat-plus-ui] Chromium fullscreen (${viewport.width}x${viewport.height}, app rotation ${viewport.rotation ?? "unknown"}°).`);
       if (retried) console.log("[hat-plus-ui] Chromium loaded the kiosk page after retrying.");
       return;
     }
@@ -92,7 +149,10 @@ async function verifyStartup() {
       await command("Page.navigate", { url }, sessionId);
     }
   }
-  if (!stopped.signal.aborted) console.warn("[hat-plus-ui] Chromium kiosk page did not load during startup.");
+  if (!stopped.signal.aborted) {
+    const problem = pageLoaded ? "viewport did not match fullscreen output" : "page did not load";
+    console.warn(`[hat-plus-ui] Chromium kiosk ${problem} during startup.`);
+  }
 }
 
 verifyStartup().catch((error) => {

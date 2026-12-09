@@ -120,6 +120,8 @@ def main():
         f"[Split-image guide for Windows, macOS, and Linux]({SPLIT_IMAGE_GUIDE})",
         "The Pi 5 Offline images require a Raspberry Pi 5 and include chatbot-managed speech services. "
         "Each image includes a separate `.info` package list.",
+        "## Luckfox Lyra Zero W",
+        "Download `whisplay-ai-chatbot-luckfox.tar.gz` and its `.sha256` file for the stock Buildroot image.",
         END,
     ]
     managed = "\n\n".join(sections)

@@ -11,13 +11,17 @@ export class WakeWordListener extends EventEmitter {
   private buffer: string = "";
   private stopping: Promise<void> | null = null;
   private wakePending: boolean = false;
+  private stopGeneration = 0;
 
   start(): void {
     const enabled = (process.env.WAKE_WORD_ENABLED || "").toLowerCase();
     if (enabled !== "true") return;
 
     if (this.stopping) {
-      void this.stopping.then(() => this.start());
+      const generation = this.stopGeneration;
+      void this.stopping.then(() => {
+        if (generation === this.stopGeneration) this.start();
+      });
       return;
     }
     if (this.process) return;
@@ -41,7 +45,11 @@ export class WakeWordListener extends EventEmitter {
           this.wakePending = true;
           // The wake-word process owns the capture device. Do not notify the
           // chat flow until it and its SoX child have released the microphone.
-          void this.stop().then(() => this.emit("wake", line));
+          const stopped = this.stop();
+          const generation = this.stopGeneration;
+          void stopped.then(() => {
+            if (generation === this.stopGeneration) this.emit("wake", line);
+          });
         } else if (line) {
           console.log(`[WakeWord] ${line}`);
         }
@@ -65,6 +73,7 @@ export class WakeWordListener extends EventEmitter {
   }
 
   stop(): Promise<void> {
+    this.stopGeneration += 1;
     if (this.stopping) return this.stopping;
     const child = this.process;
     if (!child) return Promise.resolve();

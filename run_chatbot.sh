@@ -1,4 +1,10 @@
 #!/bin/bash
+project_root=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+source "$project_root/scripts/luckfox-platform.sh"
+if is_luckfox_buildroot; then
+    exec bash "$project_root/scripts/luckfox-chroot.sh" bash run_chatbot.sh "$@"
+fi
+
 # Set working directory and environment
 os_name=$(uname -s 2>/dev/null || echo "unknown")
 is_linux=false
@@ -178,7 +184,9 @@ if [ "$serve_ollama" = true ]; then
 fi
 
 # Auto-launch the Hat Plus UI using the model detected above.
-if [ "$is_hat_plus" = true ] && [ -f "scripts/start-hat-plus-ui.sh" ]; then
+if [ "$is_hat_plus" = true ] && [ "${WHISPLAY_HAT_PLUS_UI:-web}" = web ] &&
+   [ "${WHISPLAY_HAT_PLUS_EXTERNAL_KIOSK:-false}" != true ] &&
+   [ -f "scripts/start-hat-plus-ui.sh" ]; then
   echo "Hat Plus detected, launching Hat Plus UI in background..."
   bash scripts/start-hat-plus-ui.sh &
   hat_plus_ui_pid=$!

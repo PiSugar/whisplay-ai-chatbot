@@ -1,4 +1,10 @@
 #!/bin/bash
+project_root=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+source "$project_root/scripts/luckfox-platform.sh"
+if is_luckfox_buildroot; then
+    exec flock -x /run/whisplay-chatbot-maintenance.lock bash "$project_root/scripts/install-luckfox.sh" "$@"
+fi
+
 NVM_VERSION="0.39.3"
 NVM_URL="https://cdn.pisugar.com/PiSugar-wificonfig/script/nvm/v$NVM_VERSION.tar.gz"
 NPM_REGISTRY="${NPM_REGISTRY:-https://registry.npmjs.org}"
@@ -19,7 +25,7 @@ command_exists() {
 # apt install sox libsox-fmt-mp3 mpg123 and other dependencies
 sudo apt-get update
 sudo apt-get install -y sox mpg123 libsox-fmt-mp3 python3-dev libcairo2 libcairo2-dev unzip python3-lgpio ffmpeg \
-    python3-numpy python3-pillow python3-flask python3-opencv python3-spidev python3-rpi.gpio patchelf
+    python3-numpy python3-pillow python3-flask python3-opencv python3-spidev python3-smbus python3-rpi.gpio patchelf
 
 # Fix libmad executable stack issue on modern kernels (required for MP3 support)
 # Without this fix, sox cannot encode/decode MP3 files on Raspberry Pi OS Bookworm+
@@ -199,3 +205,7 @@ else
 fi
 echo "whisplay CLI installed. Run 'whisplay help' to get started."
 echo "If you run into installation issues, ask in our Discord forum: https://discord.gg/NMpCMP8RS8"
+
+if [ -f .env ] && grep -Eq "^[[:space:]]*WHISPLAY_HAT_PLUS_UI=[\"']?lvgl" .env; then
+    bash scripts/install-lvgl.sh || exit 1
+fi

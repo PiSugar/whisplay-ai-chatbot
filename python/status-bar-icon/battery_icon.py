@@ -3,7 +3,7 @@ from icon_constants import STATUS_ICON_HEIGHT
 
 
 class BatteryStatusIcon:
-    def __init__(self, battery_level, battery_color, battery_font, status_font_size):
+    def __init__(self, battery_level, battery_color, battery_font, status_font_size, charging=False):
         self.battery_level = battery_level
         self.battery_color = battery_color
         self.battery_font = battery_font
@@ -15,16 +15,21 @@ class BatteryStatusIcon:
         self.head_width = 2
         self.head_height = 5
         self.outline_color = "white"
+        self.charging = charging
+        self.level_text = str(battery_level)
+        left, _, right, _ = battery_font.getbbox(self.level_text)
+        self.level_text_width = right - left
+        self.bolt_space = 11 if charging else 0
 
     def measure(self):
-        return (self.battery_width + self.head_width, self.battery_height)
+        return (self.battery_width + self.head_width + self.bolt_space, self.battery_height)
 
     def get_top_y(self):
         return self.status_font_size // 2
 
     def render(self, draw, x, y):
         fill_color = self.battery_color or (0, 0, 0)
-        battery_x = x
+        battery_x = x + self.bolt_space
         battery_y = y
 
         # Draw rounded corners
@@ -70,12 +75,14 @@ class BatteryStatusIcon:
                        fill=self.outline_color)
 
         # Battery level text
-        battery_text = str(self.battery_level)
-        text_bbox = self.battery_font.getbbox(battery_text)
-        text_w = text_bbox[2] - text_bbox[0]
         text_y = battery_y + (self.battery_height - (self.battery_font.getmetrics()[0] + self.battery_font.getmetrics()[1])) // 2
-        text_x = battery_x + (self.battery_width - text_w) // 2
-
         luminance = ColorUtils.calculate_luminance(fill_color)
         text_fill_color = "black" if luminance > 128 else "white"
-        draw.text((text_x, text_y), battery_text, font=self.battery_font, fill=text_fill_color)
+        if self.charging:
+            cx = x + 4
+            cy = battery_y + self.battery_height // 2
+            points = [(cx + 1, cy - 5), (cx - 4, cy + 1), (cx - 1, cy + 1),
+                      (cx - 2, cy + 5), (cx + 4, cy - 1), (cx, cy - 1)]
+            draw.polygon(points, fill=self.outline_color)
+        text_x = battery_x + (self.battery_width - self.level_text_width) // 2
+        draw.text((text_x, text_y), self.level_text, font=self.battery_font, fill=text_fill_color)

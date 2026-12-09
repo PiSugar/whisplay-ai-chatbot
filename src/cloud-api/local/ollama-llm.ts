@@ -4,6 +4,7 @@ import * as fs from "fs";
 import * as path from "path";
 import { isEmpty } from "lodash";
 import {
+  configuredMaxToolRounds,
   shouldResetChatHistory,
   systemPrompt,
   updateLastMessageTime,
@@ -37,10 +38,9 @@ const ollamaEndpoint =
   process.env.OLLAMA_ENDPOINT || `http://localhost:${defaultPortMap.ollama}`;
 const ollamaModel = process.env.OLLAMA_MODEL || "deepseek-r1:1.5b";
 const ollamaEnableTools = process.env.OLLAMA_ENABLE_TOOLS === "true";
-const ollamaMaxToolRounds = Math.max(
-  0,
-  parseInt(process.env.OLLAMA_MAX_TOOL_ROUNDS || "4", 10) || 0,
-);
+const ollamaMaxToolRounds =
+  configuredMaxToolRounds ??
+  Math.max(0, parseInt(process.env.OLLAMA_MAX_TOOL_ROUNDS || "4", 10) || 0);
 const ollamaPredictNum = process.env.OLLAMA_PREDICT_NUM
   ? parseInt(process.env.OLLAMA_PREDICT_NUM)
   : undefined;
@@ -123,7 +123,7 @@ const keepAliveOllama = (attempt = 1): void => {
       },
       think: false,
       stream: false,
-      tools: ollamaEnableTools ? llmTools : undefined,
+      tools: ollamaEnableTools && ollamaMaxToolRounds > 0 ? llmTools : undefined,
       keep_alive: -1,
     })
     .then((response) => {
@@ -270,6 +270,7 @@ const chatWithLLMStreamInternal = async (
   invokeFunctionCallback?: (functionName: string, result?: string) => void,
   toolLoopState: ToolLoopState = { round: 0, signatures: new Set<string>() },
 ): Promise<void> => {
+  const canCallTools = ollamaEnableTools && ollamaMaxToolRounds > 0;
   if (toolLoopState.signal?.aborted) {
     endCallback();
     return;
@@ -283,7 +284,7 @@ const chatWithLLMStreamInternal = async (
     provider: "ollama",
     model: ollamaModel,
     messages,
-    tools: ollamaEnableTools ? llmTools : undefined,
+    tools: canCallTools ? llmTools : undefined,
     outputReserveTokens: ollamaPredictNum,
     contextWindowResolver: resolveOllamaContextWindow,
     invokeFunctionCallback,
@@ -342,7 +343,7 @@ const chatWithLLMStreamInternal = async (
           temperature: 0.7,
           num_predict: ollamaPredictNum,
         },
-        tools: ollamaEnableTools ? llmTools : undefined,
+        tools: canCallTools ? llmTools : undefined,
         keep_alive: -1,
       },
       {
@@ -368,7 +369,7 @@ const chatWithLLMStreamInternal = async (
     });
 
     console.log("Stream ended");
-    const functionCalls = functionCallsPackages.flat();
+    const functionCalls = canCallTools ? functionCallsPackages.flat() : [];
     console.log(
       "functionCallsPackages: ",
       JSON.stringify(functionCallsPackages),
@@ -378,7 +379,7 @@ const chatWithLLMStreamInternal = async (
 
     if (!isEmpty(functionCalls)) {
       if (toolLoopState.round >= ollamaMaxToolRounds) {
-        console.warn(`[ToolLoop] Reached OLLAMA_MAX_TOOL_ROUNDS=${ollamaMaxToolRounds}.`);
+        console.warn(`[ToolLoop] Reached the Ollama tool-round limit (${ollamaMaxToolRounds}).`);
         await answerFromAvailableToolResults({
           instruction:
             "You have already checked enough tool results for this request. Answer the user's latest request now using the available conversation and tool results. Do not call or ask for another tool. Do not mention internal tool instructions, raw status markers such as [success], exit_code, duration_ms, timed_out, truncated, or phrases like previous tool result.",
@@ -548,6 +549,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
   endCallback: () => void,
   partialThinkingCallback?: (partialThinking: string) => void,
   invokeFunctionCallback?: (functionName: string, result?: string) => void,
+  toolCallRounds = 0,
 ): Promise<void> => {
   if (activeAnswer) {
     console.warn("[Ollama] New question before the previous answer finished; cancelling the previous answer.");
@@ -567,7 +569,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
       endCallback,
       partialThinkingCallback,
       invokeFunctionCallback,
-      { round: 0, signatures: new Set<string>(), signal: answer.controller.signal },
+      { round: toolCallRounds, signatures: new Set<string>(), signal: answer.controller.signal },
     );
   } finally {
     if (activeAnswer === answer) activeAnswer = null;

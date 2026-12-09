@@ -5,6 +5,21 @@ const NOT_CONFIGURED_MSG = "LLM service is not configured. Please set LLM_SERVER
 
 export function registerLLMPlugins(): void {
   pluginRegistry.register({
+    name: "agent-mesh-inference",
+    displayName: "Agent Mesh Inference",
+    version: "1.0.0",
+    type: "llm",
+    activate: ctx => require("../../cloud-api/agent-mesh/inference").createMeshInferenceProvider(ctx.env),
+  } as LLMPlugin);
+  pluginRegistry.register({
+    name: "agent-mesh-a2a",
+    displayName: "Agent Mesh A2A",
+    version: "1.0.0",
+    type: "llm",
+    activate: ctx => require("../../cloud-api/agent-mesh/a2a").createMeshA2AProvider(ctx.env),
+  } as LLMPlugin);
+
+  pluginRegistry.register({
     name: "test",
     displayName: "Test LLM (Not Configured)",
     version: "1.0.0",
@@ -101,6 +116,7 @@ export function registerLLMPlugins(): void {
       return {
         chatWithLLMStream: mod.chatWithLLMStream,
         resetChatHistory: mod.resetChatHistory,
+        resetSessionHistory: mod.resetSessionHistory,
         summaryTextWithLLM: mod.summaryTextWithLLM,
       };
     },
@@ -250,6 +266,22 @@ export function registerLLMPlugins(): void {
   } as LLMPlugin);
 
   pluginRegistry.register({
+    name: "atlascloud",
+    displayName: "Atlas Cloud LLM",
+    version: "1.0.0",
+    type: "llm",
+    description: "Atlas Cloud AI model gateway (OpenAI-compatible)",
+    activate: () => {
+      const mod = require("../../cloud-api/atlascloud/atlascloud-llm").default;
+      return {
+        chatWithLLMStream: mod.chatWithLLMStream,
+        resetChatHistory: mod.resetChatHistory,
+        summaryTextWithLLM: mod.summaryTextWithLLM,
+      };
+    },
+  } as LLMPlugin);
+
+  pluginRegistry.register({
     name: "image-tool-direct",
     displayName: "Image Tool Direct LLM",
     version: "1.0.0",
@@ -303,7 +335,6 @@ export function registerLLMPlugins(): void {
         attachImages: inlineVision && env.USE_CAPTURED_IMAGE_IN_CHAT?.toLowerCase() !== "false",
         rememberImages: inlineVision,
         contextWindow: Number.isSafeInteger(contextSize) && contextSize > 0 ? contextSize : 4096,
-        maxToolCallDepth: 5,
       });
     },
   } as LLMPlugin);

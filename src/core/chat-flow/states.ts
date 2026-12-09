@@ -26,6 +26,7 @@ import {
 } from "../../device/audio";
 import { chatWithLLMStream, startRecordingStream } from "../../cloud-api/server";
 import { isImMode, summaryTextWithLLM } from "../../cloud-api/llm";
+import { chatTurn } from "../../cloud-api/chat-turn";
 import { getSystemPromptWithKnowledge } from "../Knowledge";
 import { enableRAG } from "../../cloud-api/knowledge";
 import { cameraDir } from "../../utils/dir";
@@ -75,7 +76,7 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
         return;
       }
       await ctx.pauseWakeWordListener();
-      if (ctx.currentFlowName !== "sleep") return;
+      if (ctx.currentFlowName !== "sleep" || !ctx.chatActive) return;
       ctx.transitionTo("listening");
     });
     onButtonReleased(noop);
@@ -132,6 +133,14 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
         }
         : {}),
     });
+  },
+  app_voice: () => {
+    onButtonPressed(noop);
+    onButtonReleased(noop);
+    onButtonDoubleClick(null);
+    onCameraModeRequest(null);
+    onTextInput(noop);
+    display({ status: "app voice", RGB: "#00c8a3" });
   },
   camera: (ctx: ChatFlowContext) => {
     onButtonDoubleClick(null);
@@ -226,7 +235,7 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
     const listeningStartedAt = performance.now();
     const turn = ctx.answerId;
     const playbackClosed = waitForPlaybackToStop();
-    if (playbackClosed || ctx.autoCapture) await Promise.all([playbackClosed, ctx.autoCapture?.closed]);
+    if (playbackClosed || ctx.chatCapture) await Promise.all([playbackClosed, ctx.chatCapture?.closed]);
     if (ctx.answerId !== turn || ctx.currentFlowName !== "listening") return;
     // If button was already released before we entered this state, go back to sleep
     if (releasedBeforeCapture || !isButtonDown()) {
@@ -246,6 +255,13 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
         stream.write(chunk);
       } : undefined,
     );
+    const task = ctx.chatCapture = {
+      cancel: () => { if (releasedAt === undefined) stop(); },
+      closed: result.then(noop, noop),
+    };
+    void task.closed.then(() => {
+      if (ctx.chatCapture === task) ctx.chatCapture = undefined;
+    });
     if (stream) {
       const isCurrentTurn = () => ctx.answerId === turn && ctx.currentFlowName === "asr";
       ctx.recordingRecognition = {
@@ -258,10 +274,7 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
           if (!isCurrentTurn()) return "";
           return text ?? ctx.recognizeAudio(path);
         },
-        cancel: () => {
-          stream.cancel();
-          if (releasedAt === undefined) stop();
-        },
+        cancel: () => stream.cancel(),
       };
     }
     const handleRelease = () => {
@@ -309,7 +322,7 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
     ctx.musicDisplayText = "";
     ctx.isFromWakeListening = true;
     const turn = ++ctx.answerId;
-    const previousCapture = ctx.autoCapture?.closed;
+    const previousCapture = ctx.chatCapture?.closed;
     const chime = ctx.wakeChimePending;
     ctx.wakeChimePending = false;
     const controller = new AbortController();
@@ -367,7 +380,7 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
       } : undefined, endpoint.signal);
     };
     const result = capture();
-    const task = ctx.autoCapture = {
+    const task = ctx.chatCapture = {
       cancel: () => {
         controller.abort();
         cancelStream();
@@ -375,7 +388,7 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
       closed: result.then(noop, noop),
     };
     void task.closed.then(() => {
-      if (ctx.autoCapture === task) ctx.autoCapture = undefined;
+      if (ctx.chatCapture === task) ctx.chatCapture = undefined;
     });
     void result.then((path) => {
       if (!path || !isCurrent()) {
@@ -468,13 +481,16 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
     ctx.musicDisplayText = "";
     ctx.resetToolCallDisplay();
     ctx.answerDisplayText = "";
+    ctx.recordConversationInput?.(ctx.asrText);
     display({
       status: "answering...",
       RGB: "#00c8a3",
     });
     const currentAnswerId = ctx.answerId;
+    const turn = new AbortController();
+    ctx.answerAbort = turn;
     const isCurrentAnswer = (): boolean =>
-      currentAnswerId === ctx.answerId && ctx.currentFlowName === "answer";
+      !turn.signal.aborted && currentAnswerId === ctx.answerId && ctx.currentFlowName === "answer";
     if (isImMode) {
       onButtonPressed(() => listenFromButton(ctx));
       onButtonReleased(noop);
@@ -487,8 +503,9 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
             content: ctx.asrText,
           },
         ];
-      sendWhisplayIMMessage(prompt)
+      sendWhisplayIMMessage(prompt, ctx.getActiveConversationId?.())
         .then((ok) => {
+          if (!ok) ctx.discardExternalConversationRequest?.(currentAnswerId);
           if (!isCurrentAnswer()) return;
           if (ok) {
             display({
@@ -530,6 +547,7 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
     const llmDonePromise = new Promise<void>((resolve) => {
       resolveLlmDone = resolve;
     });
+    turn.signal.addEventListener("abort", () => resolveLlmDone(), { once: true });
     ctx.partialThinking = "";
     ctx.thinkingSentences = [];
     Promise.all([
@@ -576,7 +594,7 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
             content: ctx.asrText,
           },
         ]);
-        chatWithLLMStream(
+        chatTurn.run(turn.signal, () => chatWithLLMStream(
           prompt,
           trackingPartial,
           () => {
@@ -636,7 +654,8 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
               ctx.finishToolCallDisplay(functionName);
             }
           },
-        ).catch((error) => {
+        )).catch((error) => {
+          if (turn.signal.aborted) return;
           console.error("[answer] LLM stream failed:", error);
           if (isCurrentAnswer()) {
             endPartial();
@@ -678,6 +697,7 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
       }
     });
     onButtonPressed(() => {
+      turn.abort();
       stopPlaying();
       clearPendingCapturedImgForChat();
       display({ image_icon_visible: false });
@@ -764,6 +784,7 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
       return;
     }
     const turn = ++ctx.answerId;
+    ctx.recordExternalConversationReply?.();
     ctx.resetToolCallDisplay();
     ctx.answerDisplayText = "";
     display({

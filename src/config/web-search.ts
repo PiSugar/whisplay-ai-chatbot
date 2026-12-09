@@ -7,8 +7,13 @@ dotenv.config();
 
 // Web search configuration
 const webSearchEnabled = process.env.WEB_SEARCH_ENABLED !== "false";
-const webSearchProvider = (process.env.WEB_SEARCH_PROVIDER || "tavily").toLowerCase();
 const tavilyApiKey = process.env.TAVILY_API_KEY || "";
+const keenableApiKey = process.env.KEENABLE_API_KEY || "";
+const webSearchProvider = resolveWebSearchProvider(
+  process.env.WEB_SEARCH_PROVIDER,
+  tavilyApiKey,
+  keenableApiKey,
+);
 const serpApiKey = process.env.SERP_API_KEY || "";
 const bingApiKey = process.env.BING_SEARCH_API_KEY || "";
 const googleApiKey = process.env.GOOGLE_SEARCH_API_KEY || "";
@@ -24,6 +29,7 @@ const googleSearchBaseUrl = (process.env.GOOGLE_SEARCH_BASE_URL || "").trim();
 const legacyWebSearchEnabled =
   process.env.WEB_SEARCH_LEGACY_ENABLED === "true" ||
   isConfiguredValue(tavilyApiKey) ||
+  isConfiguredValue(keenableApiKey) ||
   isConfiguredValue(serpApiKey) ||
   isConfiguredValue(bingApiKey) ||
   (webSearchProvider === "deepseek" && isConfiguredValue(deepseekSearchApiKey)) ||
@@ -141,6 +147,9 @@ if (webSearchEnabled && legacyWebSearchEnabled) {
     case "tavily":
       hasValidConfig = isConfiguredValue(tavilyApiKey);
       break;
+    case "keenable":
+      hasValidConfig = isConfiguredValue(keenableApiKey);
+      break;
     case "serp":
       hasValidConfig = isConfiguredValue(serpApiKey);
       break;
@@ -191,7 +200,7 @@ if (webSearchEnabled && legacyWebSearchEnabled) {
       },
     });
 
-    if (includeImages) {
+    if (includeImages && webSearchProvider !== "keenable") {
       webSearchTools.push({
         type: "function",
         function: {
@@ -233,6 +242,8 @@ async function performWebSearch(query: string): Promise<string> {
   switch (webSearchProvider) {
     case "tavily":
       return performTavilySearch(query);
+    case "keenable":
+      return performKeenableSearch(query);
     case "serp":
       return performSerpSearch(query);
     case "bing":
@@ -250,6 +261,8 @@ async function performWebImageSearch(query: string): Promise<string> {
   switch (webSearchProvider) {
     case "tavily":
       return performTavilyImageSearch(query);
+    case "keenable":
+      throw new Error("Keenable Search API does not support image search.");
     case "serp":
       return performSerpImageSearch(query);
     case "bing":
@@ -702,6 +715,21 @@ async function webToolFetch(
   }
 }
 
+// WEB_SEARCH_PROVIDER wins when set. Otherwise Tavily stays the default, and
+// Keenable is picked only when KEENABLE_API_KEY is the one key configured.
+export function resolveWebSearchProvider(
+  explicit: string | undefined,
+  tavilyKey: string,
+  keenableKey: string,
+): string {
+  const provider = (explicit || "").trim().toLowerCase();
+  if (provider) return provider;
+  if (!isConfiguredValue(tavilyKey) && isConfiguredValue(keenableKey)) {
+    return "keenable";
+  }
+  return "tavily";
+}
+
 function isConfiguredValue(value: string): boolean {
   return !!value && !/^your_/i.test(value) && value !== "your_google_api_key" && value !== "your_google_cx";
 }
@@ -839,6 +867,59 @@ function formatTavilyResults(data: any): string {
     result += `Content: ${item.content?.substring(0, 300)}${item.content?.length > 300 ? "..." : ""}\n`;
     if (item.published_date) {
       result += `Published: ${item.published_date}\n`;
+    }
+    result += "\n";
+  });
+
+  return result.trim();
+}
+
+// Keenable Implementation (https://docs.keenable.ai/api-reference/search)
+async function performKeenableSearch(query: string): Promise<string> {
+  const response = await webToolFetch("https://api.keenable.ai/v1/search", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-API-Key": keenableApiKey,
+    },
+    body: JSON.stringify({
+      query,
+      mode: "realtime",
+      max_results: clampNumber(maxResults, 1, 50, 5),
+      // formatKeenableResults keeps 300 characters per result; 180 is the API minimum.
+      snippet_max_length: 300,
+      // Card links expire after a day, so ask for plain page URLs only.
+      disable_cards: true,
+    }),
+  });
+
+  if (!response.ok) {
+    throw new Error(`Keenable API error: ${response.status} ${response.statusText}`);
+  }
+
+  const data: any = await response.json();
+  if (!Array.isArray(data?.results)) {
+    throw new Error("Keenable API error: response has no results array");
+  }
+  return formatKeenableResults(data);
+}
+
+export function formatKeenableResults(data: any): string {
+  const items = (data.results || []).filter(
+    (item: any) => item && typeof item.url === "string",
+  );
+  if (items.length === 0) {
+    return "No detailed results found.";
+  }
+
+  let result = "Search Results:\n\n";
+  items.forEach((item: any, index: number) => {
+    const snippet = `${item.snippet || ""}`;
+    result += `[${index + 1}] ${item.title || item.url}\n`;
+    result += `URL: ${item.url}\n`;
+    result += `Content: ${snippet.substring(0, 300)}${snippet.length > 300 ? "..." : ""}\n`;
+    if (item.published_at) {
+      result += `Published: ${item.published_at}\n`;
     }
     result += "\n";
   });

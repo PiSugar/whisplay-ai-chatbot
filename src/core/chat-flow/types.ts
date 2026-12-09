@@ -6,6 +6,7 @@ export type FlowName =
   | "camera"
   | "music"
   | "listening"
+  | "app_voice"
   | "wake_listening"
   | "asr"
   | "answer"
@@ -24,9 +25,11 @@ export interface ChatFlowContext {
   partialThinking: string;
   thinkingSentences: string[];
   answerId: number;
+  answerAbort?: AbortController;
   enableCamera: boolean;
   autoListeningEnabled: boolean;
-  autoCapture?: { cancel: () => void; closed: Promise<void> };
+  chatActive: boolean;
+  chatCapture?: { cancel: () => void; closed: Promise<void> };
   wakeChimePending: boolean;
   knowledgePrompts: string[];
   wakeSessionActive: boolean;
@@ -47,6 +50,10 @@ export interface ChatFlowContext {
   answerDisplayText: string;
   recordingRecognition?: { resolve: () => Promise<string>; cancel: () => void };
 
+  recordConversationInput?: (text: string) => void;
+  recordExternalConversationReply?: () => void;
+  getActiveConversationId?: () => string | undefined;
+  discardExternalConversationRequest?: (answerId: number) => void;
   transitionTo: (flowName: FlowName) => void;
   composeAnswerDisplayText: (text?: string) => string;
   updateAnswerDisplayText: (text: string) => void;

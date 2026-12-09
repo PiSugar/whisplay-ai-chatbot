@@ -92,6 +92,7 @@ const topLevelGroups: TopLevelGroup[] = [
         "Kimi (Moonshot AI)",
         "Alibaba Cloud Qwen",
         "OpenRouter",
+        "Atlas Cloud",
         "Perplexity",
       ].includes(section.title),
   },
@@ -128,6 +129,7 @@ const topLevelGroups: TopLevelGroup[] = [
         "Conversation & Runtime",
         "Web Search",
         "Tavily Search API",
+        "Keenable Search API",
         "SerpAPI (Google Search via SerpAPI)",
         "Bing Search API",
         "Google Custom Search API",
@@ -139,6 +141,12 @@ const topLevelGroups: TopLevelGroup[] = [
         "MemPalace (Long-term AI Memory)",
         "AI Behavior",
       ].includes(section.title),
+  },
+  {
+    key: "coding",
+    title: "Coding",
+    description: "HAT Plus app generation provider, model and hardware diagnostics.",
+    matches: (section) => section.title === "Coding",
   },
   {
     key: "camera",
@@ -163,9 +171,9 @@ const topLevelGroups: TopLevelGroup[] = [
   {
     key: "integration-network",
     title: "Integration & Network",
-    description: "Proxy and bridge integrations.",
+    description: "Agent Mesh, proxy and bridge integrations.",
     matches: (section) =>
-      ["Proxy Settings", "Whisplay IM bridge (use OpenClaw as IM backend)"].includes(section.title),
+      ["Agent Mesh", "Proxy Settings", "Whisplay IM bridge (use OpenClaw as IM backend)"].includes(section.title),
   },
   {
     key: "advanced",
@@ -529,6 +537,7 @@ function buildSectionMenuNodes(
 
   const isWebSearchProviderSection = (title: string): boolean =>
     title.startsWith("Tavily Search API") ||
+    title.startsWith("Keenable Search API") ||
     title.startsWith("SerpAPI") ||
     title.startsWith("Bing Search API") ||
     title.startsWith("Google Custom Search API") ||

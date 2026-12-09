@@ -1,0 +1,36 @@
+#!/bin/sh
+set -eu
+name=whisplay-kiosk
+id "$name" >/dev/null 2>&1 || useradd --create-home --shell /bin/sh "$name"
+export HOME=/home/$name DISPLAY=:0 XDG_RUNTIME_DIR=/run/$name
+install -d -m 700 -o "$name" -g "$name" "$XDG_RUNTIME_DIR"
+install -d -m 0755 /run/whisplay-xorg
+export XAUTHORITY=/run/whisplay-xorg/Xauthority
+umask 077
+python3 - <<'COOKIE'
+import os
+import struct
+from pathlib import Path
+
+def field(value):
+    return struct.pack(">H", len(value)) + value
+
+record = [b"", b"0", b"MIT-MAGIC-COOKIE-1", os.urandom(16)]
+Path(os.environ["XAUTHORITY"]).write_bytes(b"\xff\xff" + b"".join(map(field, record)))
+COOKIE
+chgrp "$name" "$XAUTHORITY"
+chmod 0640 "$XAUTHORITY"
+touch_device=$(readlink -f /dev/input/by-path/platform-ff050000.i2c-event)
+test -c "$touch_device"
+sed "s|/dev/input/by-path/platform-ff050000.i2c-event|$touch_device|" /etc/X11/whisplay-plus.conf > /etc/X11/whisplay-plus-active.conf
+/usr/lib/xorg/Xorg :0 vt7 -nocursor -noreset -nolisten tcp -auth "$XAUTHORITY" -config /etc/X11/whisplay-plus-active.conf >/tmp/whisplay-xorg.log 2>&1 &
+xp=$!
+trap 'kill "$xp" 2>/dev/null || true' EXIT
+trap 'exit 0' TERM INT
+for i in $(seq 1 30); do
+    xdpyinfo >/dev/null 2>&1 && break
+    kill -0 "$xp" || exit 1
+    sleep 1
+done
+xdpyinfo >/dev/null
+setpriv --reuid="$name" --regid="$name" --init-groups env USER="$name" LOGNAME="$name" dbus-run-session -- chromium --renderer-process-limit=2 --ozone-platform=x11 --disable-gpu --disable-dev-shm-usage --disable-background-networking --disable-component-update --no-first-run --no-default-browser-check --disable-translate --password-store=basic --kiosk --window-position=0,0 --window-size=480,640 --app=http://127.0.0.1:17881/

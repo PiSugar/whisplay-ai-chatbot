@@ -3,6 +3,7 @@ import path from "path";
 import moment from "moment";
 import { isEmpty } from "lodash";
 import {
+  maxToolRounds,
   shouldResetChatHistory,
   systemPrompt,
   updateLastMessageTime,
@@ -17,7 +18,10 @@ import {
   hasPendingCapturedImgForChat,
 } from "../../utils/image";
 import { compactMessagesForContextWindow } from "../context-window";
-import { ChatWithLLMStreamFunction, SummaryTextWithLLMFunction } from "../interface";
+import {
+  ChatWithLLMStreamFunction,
+  SummaryTextWithLLMFunction,
+} from "../interface";
 import { proxyFetch } from "../proxy-fetch";
 import {
   deepseek,
@@ -216,11 +220,12 @@ const executeFunctionCalls = async (
 };
 
 const runResponsesRequest = async (
+  canCallTools: boolean,
   partialCallback: (partial: string) => void,
   partialThinkingCallback?: (partial: string) => void,
 ): Promise<{ answer: string; functionCalls: FunctionCall[]; output: any[] }> => {
   const tools = [
-    ...(enableTools ? responseTools : []),
+    ...(canCallTools ? responseTools : []),
     ...serverTools,
   ];
   const request: any = {
@@ -301,6 +306,7 @@ const buildChatMessages = (imagePath: string): any[] => {
 };
 
 const runChatCompletionsRequest = async (
+  canCallTools: boolean,
   imagePath: string,
   partialCallback: (partial: string) => void,
   partialThinkingCallback?: (partial: string) => void,
@@ -311,7 +317,7 @@ const runChatCompletionsRequest = async (
   serverToolCalls?: any[];
 }> => {
   const tools = [
-    ...(enableTools ? normalizedTools : []),
+    ...(canCallTools ? normalizedTools : []),
     ...serverTools,
   ];
   const request: any = {
@@ -358,12 +364,14 @@ const runChatCompletionsRequest = async (
 };
 
 const chatWithLLMStream: ChatWithLLMStreamFunction = async (
-  inputMessages = [],
-  partialCallback,
-  endCallback,
-  partialThinkingCallback,
-  invokeFunctionCallback,
+  inputMessages: Message[] = [],
+  partialCallback: (partial: string) => void,
+  endCallback: () => void,
+  partialThinkingCallback?: (partialThinking: string) => void,
+  invokeFunctionCallback?: (functionName: string, result?: string) => void,
+  toolCallRounds = 0,
 ): Promise<void> => {
+  const canCallTools = enableTools && toolCallRounds < maxToolRounds;
   if (!deepseek) throw new Error("DEEPSEEK_API_KEY is not set.");
   if (shouldResetChatHistory()) resetChatHistory();
   updateLastMessageTime();
@@ -400,7 +408,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
     provider: "deepseek",
     model: deepseekLLMModel,
     messages,
-    tools: enableTools ? normalizedTools : undefined,
+    tools: canCallTools ? normalizedTools : undefined,
     contextWindowResolver: resolveContextWindow,
     invokeFunctionCallback,
   });
@@ -414,21 +422,25 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
     let serverToolCalls: any[] | undefined;
     if (apiMode === "responses") {
       const result = await runResponsesRequest(
+        canCallTools,
         partialCallback,
         partialThinkingCallback,
       );
       answer = result.answer;
-      functionCalls = result.functionCalls;
-      responseConversation.push(...result.output);
+      functionCalls = canCallTools ? result.functionCalls : [];
+      responseConversation.push(...(canCallTools
+        ? result.output
+        : result.output.filter((item) => item.type !== "function_call")));
     } else {
       const result = await runChatCompletionsRequest(
+        canCallTools,
         capturedImagePath,
         partialCallback,
         partialThinkingCallback,
       );
       answer = result.answer;
       reasoning = result.reasoning;
-      functionCalls = result.functionCalls;
+      functionCalls = canCallTools ? result.functionCalls : [];
       serverToolCalls = result.serverToolCalls;
     }
 
@@ -454,6 +466,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
         },
         partialThinkingCallback,
         invokeFunctionCallback,
+        toolCallRounds + 1,
       );
       return;
     }

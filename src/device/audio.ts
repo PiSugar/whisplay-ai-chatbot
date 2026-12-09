@@ -9,7 +9,7 @@ import { pluginRegistry } from "../plugin";
 import type { ASRPlugin, TTSPlugin, AudioFormat } from "../plugin";
 import { ASRServer, TTSResult, TTSServer } from "../type";
 import { alsaInputDevice, alsaOutputDevice } from "./audio-device";
-import { webAudioBridge } from "./web-audio-bridge";
+import { webAudioBridge, type WebRecordingClient } from "./web-audio-bridge";
 import { pcm16WavHeader, VOICE_PCM_SAMPLE_RATE } from "../utils/pcm-wav";
 import { getVoiceDetectEndLevel } from "./voice-detect";
 import { getVoiceDetectEndSilenceSeconds } from "../config/auto-listening";
@@ -305,12 +305,12 @@ const recordPcm = (outputPath: string, onPcm: (audio: Buffer) => void, effects: 
 };
 
 const recordAudioManually = (
-  outputPath: string, onPcm?: (audio: Buffer) => void,
+  outputPath: string, onPcm?: (audio: Buffer) => void, client?: WebRecordingClient,
 ): { result: Promise<string>; stop: () => void } => {
   // Delegate to browser microphone when web audio is enabled and a client is connected.
-  if (webAudioBridge.isAvailable()) {
+  if (client ? webAudioBridge.isAudioEnabled() : webAudioBridge.isAvailable()) {
     console.log(`[WebAudio] Starting manual browser recording...`);
-    return webAudioBridge.startManualRecording(outputPath);
+    return webAudioBridge.startManualRecording(outputPath, client);
   }
   if (onPcm) return recordPcm(outputPath, onPcm);
 

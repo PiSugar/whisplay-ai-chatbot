@@ -29,3 +29,8 @@ export function detectHatModel(): HatModel {
 
   return "hat";
 }
+
+export function isHatPlusUiEnabled(): boolean {
+  const value = process.env.WHISPLAY_HAT_PLUS_ENABLED;
+  return value ? value.toLowerCase() === "true" || value === "1" : detectHatModel() === "hat-plus";
+}

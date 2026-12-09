@@ -19,3 +19,12 @@ docker/volume
 .DS_Store
 __pycache__
 .env.backups
+
+/.whisplay-apps/
+
+/.luckfox-root
+/luckfox-debian.tgz
+/luckfox-debian.tgz.sha256
+/whisplay-ai-chatbot-luckfox.tar.gz
+
+/native/whisplay-plus-lvgl/build/

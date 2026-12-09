@@ -58,6 +58,7 @@ function fixture({ runAnswers = false, playbackClosed, autoListening = false, no
       },
       recordFileFormat: "wav",
     },
+    "../../cloud-api/chat-turn": require("../../dist/cloud-api/chat-turn"),
     "../../cloud-api/server": {
       async chatWithLLMStream(_messages, partial, end) { replies.push({ partial, end }); },
       startRecordingStream: (onPartial, onEndpoint) => {

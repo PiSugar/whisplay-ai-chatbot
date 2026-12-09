@@ -163,7 +163,7 @@ Offline images add bundled models and chatbot-managed
 Faster Whisper and Piper HTTP. Gemma thinking defaults to off. The HAT daemon
 autostarts the offline chatbot, and the HAT+ starts it at desktop login.
 
-The release job publishes after all four images pass inspection and their uploads
+The Luckfox release job builds the application bundle in a linux/arm/v7 container on an ARM64 runner with QEMU and uploads the archive and checksum. The release job waits for that upload and publishes after all four images pass inspection and their uploads
 are verified. Asset names stay fixed within a tag. Reruns replace matching assets
 and remove obsolete parts for the same image. Images at or above the GitHub
 per-file limit are split into 1900 MiB parts. Release notes use software versions
@@ -319,14 +319,35 @@ whisplay.on_button_release(callback)
   and backlight under desktop control.
 - The physical button keeps push-to-talk behavior while idle and becomes the shutter
   while camera mode is active. Hat Plus does not use the double-click camera shortcut.
+- Physical button presses and accepted wake words wake the display when Linux
+  has bound a DSI device to the Whisplay Plus panel driver. The app uses `wtype`
+  on labwc/Wayland and `xdotool` on X11 to signal activity so the desktop can
+  resume and restart its screen-blanking timer.
 - The Hat Plus browser UI exposes a camera entry button when `ENABLE_CAMERA=true`,
   plus shutter, back, and tap-to-focus controls in the camera preview.
 - The Hat Plus kiosk checks Chromium's first navigation over a private DevTools
   pipe. It retries the local UI URL if Chromium starts on a blank or error page.
+  On Wayland it uses the configured DSI output's logical size, including the
+  desktop transform, and reapplies fullscreen when the page viewport differs.
+  Its Chromium launcher explicitly uses the basic password store for the kiosk
+  profile to avoid desktop keyring setup prompts.
+- Generated apps can request short sound effects through the HAT+ hardware
+  bridge. The host plays tones through the configured ALSA output and stops
+  them when the app releases its hardware lease.
+- The local Hat Plus kiosk pauses chat wake-word detection and push-to-talk in
+  Apps, Settings, the conversation list, and the camera preview. Leaving Chat
+  cancels any chat capture. The Apps recorder and hardware controls remain available.
 - Hat Plus Settings offers clockwise app UI rotation at 0°, 90°, 180°, or 270°.
   The kiosk browser persists the angle in local storage and reapplies it on
   launch. CSS rotates the app surface and its settings overlay, and camera
   focus taps are mapped back to the preview's coordinates.
+- The Hat Plus desktop orientation script preserves native multi-touch by
+  setting `mouseEmulation="no"` on the mapped labwc touchscreen.
+- Hat Plus enables in-memory conversations automatically. The list button
+  shows first-input titles and timestamps. The browser defaults to chat bubbles
+  and saves the chosen display mode locally. The backend sends the active
+  transcript on connect or switch and sends updates while replies stream.
+  Providers with a single mutable history restore text dialogue on switch.
 - `python/camera.py` accepts normalized `focus` coordinates and uses Picamera2 autofocus
   windows when the connected camera exposes autofocus controls.
 - With `ENABLE_CAMERA=true`, set `USB_CAMERA_DEVICE` to a V4L2 capture
@@ -343,6 +364,34 @@ whisplay.on_button_release(callback)
   Hat Plus shows the camera entry when the node is present. Disconnecting the
   webcam exits camera mode, and reconnecting restores the entry without an app
   restart. Missing USB devices reject shutter requests.
+
+### Whisplay HAT Plus App Generation
+
+The local kiosk has shared Chat and App tabs and tracks horizontal swipes
+between pages. The app launcher displays the configured coding model and
+its creation tile follows the installed app tiles. Its
+voice composer reserves the existing microphone and ASR without entering the
+ordinary chat conversation. `CODING_LLM_PROVIDER` selects a separate model
+client. Per-app source and dialogue are saved atomically in `.whisplay-apps/`.
+Generated apps run in an opaque iframe with an index.html entry point and
+optional revision-scoped assets. They can request battery, connectivity and
+system status through the host. An optional backend.js runs per app lease in
+a QuickJS WebAssembly sandbox and receives a system snapshot on each request.
+The prompt and runtime expose PiSugar 2/3 model, percent and charging state
+from the kernel power supply or PiSugar Power Manager.
+The kiosk supplies default drag scrolling and dark scrollbars. `WHISPLAY_APP_API_ORIGINS` authorizes direct
+browser fetches to configured HTTPS origins. A running app leases the HAT+ RGB LED, physical button and motion
+sensors from the kiosk. Exiting releases the peripherals and returns to the
+launcher or the conversation that opened the app. Generation reports build
+stages and supports cancellation. The UI reveals new model replies character by
+character. Successful builds replace the progress card with a Run App action
+until the conversation closes. The generation tool
+can read fixed Raspberry Pi diagnostics.
+All coding providers submit builds, retries, and titles through structured
+function calls. Targeted edits can apply exact replacements to saved files.
+App Studio retries unusable outputs once for a complete package. Changes are published only
+after the complete result is accepted.
+See [HAT Plus app generation](docs/hat-plus-apps.md).
 
 ### Optional Hardware Daemon
 - The optional local-only `whisplay-daemon` service now lives in the separate `Whisplay` driver repository, not in this repo.
@@ -518,6 +567,15 @@ image with Chatbot-managed speech, bind both services to loopback, select their
 models in `.env`, and leave the old ASR and TTS systemd units disabled. The desktop
 launcher can wait for the standalone Ollama service before starting Chatbot.
 
+### Agent Mesh
+
+An opt-in MCP plugin exposes configured remote tools to function-calling
+providers. The `agent-mesh-inference` provider reuses OpenAI-compatible
+streaming, and `agent-mesh-a2a` calls a configured A2A 0.3 JSON-RPC agent.
+Both use a separately installed local Agent Mesh node and support in-memory
+conversation switching from the list button next to Hat Plus Settings. Remote requests share the
+active voice turn's cancellation signal. See [Agent Mesh setup](docs/agent-mesh.md).
+
 ### Adding a New Tool for LLM
 1. Define tool schema in `src/config/llm-tools.ts`
 2. Implement handler function
@@ -530,6 +588,7 @@ The chatbot supports web search functionality via multiple providers:
 | Provider | API Key Required | Features |
 |----------|------------------|----------|
 | Tavily | `TAVILY_API_KEY` | AI-optimized search, recommended |
+| Keenable | `KEENABLE_API_KEY` | Web search API for agents (no image search) |
 | SerpAPI | `SERP_API_KEY` | Google Search results |
 | Bing | `BING_SEARCH_API_KEY` | Microsoft Bing Search |
 | Google | `GOOGLE_SEARCH_API_KEY` + `GOOGLE_SEARCH_CX` | Custom Search API, optional `GOOGLE_SEARCH_BASE_URL` |
@@ -540,7 +599,7 @@ The chatbot supports web search functionality via multiple providers:
 # Enable web search
 WEB_SEARCH_ENABLED=true
 
-# Select provider (default: tavily)
+# Select provider (default: tavily; keenable if KEENABLE_API_KEY is set and TAVILY_API_KEY is not)
 WEB_SEARCH_PROVIDER=tavily
 
 # Optional: max results (default: 5)
@@ -594,3 +653,29 @@ Set `CLEAN_DATA_FOLDER_ON_START=true` in `.env` to clear recordings on startup.
 - **Hardware Docs**: https://docs.pisugar.com/
 - **Discord**: https://discord.gg/NMpCMP8RS8
 - **License**: GPL-3.0
+
+## Luckfox Lyra Zero W installation
+
+Host entry points use `scripts/luckfox-platform.sh` to identify the stock Buildroot board. `packaging/luckfox/build-bundle.sh` prepares the ARMv7 userspace and builds the app on a Docker host. The installer registers the chatbot with the host daemon, and `scripts/luckfox-chroot.sh` runs it inside Debian with access to the daemon socket and audio devices. See [the installation guide](docs/luckfox.md).
+
+Luckfox CLI updates run on the Buildroot host and apply a staged ARMv7 bundle. Runtime CLI commands enter Debian via the launcher. Luckfox service controls use the daemon socket and wait for the old process to exit before restarting.
+
+Fresh Luckfox source installs consume the ARMv7 archive and SHA-256 asset generated by the tag release workflow. Updates share the same downloader and can also use an offline bundle.
+
+Luckfox HAT+ uses the kernel whisplay-button input device and sysfs RGB LEDs. Its setup guide selects `WHISPLAY_HAT_PLUS_UI=lvgl` for native DRM/KMS rendering and Goodix touch; the application default remains `web`. The boot launcher sets `WHISPLAY_HAT_PLUS_EXTERNAL_KIOSK=true` and branches between native startup and the optional Xorg/Chromium kiosk. Setup examples are in `docs/luckfox-kiosk/` and `docs/luckfox-hat-plus.md`.
+
+The LVGL frontend uses `python/hat-plus-lvgl.py` for host protocols and measured
+Web layout coordinates, and `native/whisplay-plus-lvgl/main.c` for rendering,
+DRM rotation, touch tracking, page drag/settle animation and keyboard avoidance.
+App icons are cached PNGs so embedded font coverage does not affect symbols.
+`python/lvgl_text.py` lays out chat text with the bundled SVG emoji, including
+ZWJ, skin-tone, flag and keycap sequences. It draws Web-colored user/assistant
+bubbles into temporary PNGs; native image patches update streamed messages
+without rebuilding the page and preserve scroll position away from the bottom.
+Settings and conversation-list vertical scrolling never dismisses their panel.
+A left-edge right swipe reveals the native gradient exit mask and bottom Exit.
+App Studio selects its prompt and model output tool from the active UI mode:
+LVGL accepts scenes, Web accepts HTML, and records remain isolated by mode.
+Settings displays the interface mode read-only; change `.env` and restart to switch.
+
+The Buildroot clock service example `docs/luckfox-kiosk/S98whisplay-time` uses rdate with NIST fallback, retries until networking is available, and synchronizes hourly to keep TLS certificates and cloud request signatures valid.

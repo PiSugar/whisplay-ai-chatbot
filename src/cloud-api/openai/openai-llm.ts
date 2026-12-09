@@ -5,6 +5,7 @@ import * as path from "path";
 import { isEmpty } from "lodash";
 import moment from "moment";
 import {
+  maxToolRounds,
   shouldResetChatHistory,
   systemPrompt,
   updateLastMessageTime,
@@ -14,6 +15,7 @@ import { combineFunction, formatToolResultsForLog } from "../../utils";
 import { openai } from "./openai";
 import { llmFuncMap, llmTools } from "../../config/llm-tools";
 import {
+  ChatWithLLMStreamFunction,
   SummaryTextWithLLMFunction,
 } from "../interface";
 import { chatHistoryDir } from "../../utils/dir";
@@ -23,6 +25,7 @@ import {
   getImageMimeType,
 } from "../../utils/image";
 import { compactMessagesForContextWindow } from "../context-window";
+import { chatTurn } from "../chat-turn";
 
 dotenv.config();
 // OpenAI LLM
@@ -193,7 +196,7 @@ type ChatProviderOptions = {
   rememberImages?: boolean;
   maxMessages?: number;
   contextWindow?: number;
-  maxToolCallDepth?: number;
+  isolatedTurns?: boolean;
 };
 
 /** Share OpenAI-compatible chat, tools, and history with local providers. */
@@ -209,49 +212,52 @@ export function createOpenaiChatProvider({
   rememberImages = false,
   maxMessages = 0,
   contextWindow,
-  maxToolCallDepth = Infinity,
+  isolatedTurns = false,
 }: ChatProviderOptions) {
   const chatHistoryFileName = `${provider}_chat_history_${moment().format(
     "YYYY-MM-DD_HH-mm-ss",
   )}.json`;
 
-  const messages: Message[] = [{ role: "system", content: systemPrompt }];
+  let history: Message[] = [{ role: "system", content: systemPrompt }];
   let photo: { message: Message; path: string } | undefined;
 
   const resetChatHistory = (): void => {
     photo = undefined;
-    messages.length = 0;
-    messages.push({
-      role: "system",
-      content: systemPrompt,
-    });
+    history.length = 0;
+    history.push({ role: "system", content: systemPrompt });
   };
 
-  const chatWithLLMStream = async (
+  const chatWithLLMStreamInternal = async (
     inputMessages: Message[] = [],
     partialCallback: (partial: string) => void,
     endCallback: () => void,
     partialThinkingCallback?: (partialThinking: string) => void,
     invokeFunctionCallback?: (functionName: string, result?: string) => void,
+    toolCallRounds = 0,
     previousResponseId?: string,
-    toolCallDepth = 0,
+    turnMessages?: Message[],
   ): Promise<void> => {
+    const canCallTools = includeTools && toolCallRounds < maxToolRounds;
     if (!client) {
       throw new Error("OpenAI API key is not set.");
     }
-    if (shouldResetChatHistory()) {
-      resetChatHistory();
+    if (!isolatedTurns) {
+      if (shouldResetChatHistory()) resetChatHistory();
+      updateLastMessageTime();
     }
-    updateLastMessageTime();
+    const signal = isolatedTurns ? chatTurn.getStore() : undefined;
+    signal?.throwIfAborted();
+    const messages = turnMessages ?? (isolatedTurns ? [...history] : history);
+    const requestOptions = signal ? { signal } : undefined;
     let endResolve: () => void = () => {};
-    const promise = new Promise<void>((resolve) => {
+    const promise = !isolatedTurns ? new Promise<void>((resolve) => {
       endResolve = resolve;
     }).finally(() => {
       fs.writeFileSync(
         path.join(chatHistoryDir, chatHistoryFileName),
         JSON.stringify(messages, null, 2),
       );
-    });
+    }) : undefined;
     messages.push(...inputMessages);
     // Trim messages to MAX_MESSAGES_LENGTH (keep first system prompt + last N messages)
     if (maxMessages > 0 && messages.length > maxMessages + 1) {
@@ -266,7 +272,7 @@ export function createOpenaiChatProvider({
       contextWindowResolver: contextWindow ? async () => contextWindow : undefined,
       model,
       messages,
-      tools: includeTools ? openaiTools : undefined,
+      tools: canCallTools ? openaiTools : undefined,
       invokeFunctionCallback,
     });
     const lastUserMessage = [...inputMessages]
@@ -318,7 +324,7 @@ export function createOpenaiChatProvider({
             input: responseInput,
             previous_response_id: previousResponseId,
             stream: true,
-            tools: includeTools ? openaiResponseTools : undefined,
+            tools: canCallTools ? openaiResponseTools : undefined,
           });
           for await (const event of responseStream) {
             if (event.type === "response.created") {
@@ -351,7 +357,7 @@ export function createOpenaiChatProvider({
             input: responseInput,
             previous_response_id: previousResponseId,
             stream: false,
-            tools: includeTools ? openaiResponseTools : undefined,
+            tools: canCallTools ? openaiResponseTools : undefined,
           });
           responseApiResponseId = response.id;
           answer = response.output_text || "";
@@ -365,10 +371,11 @@ export function createOpenaiChatProvider({
           model,
           messages: requestMessages as any,
           stream: true,
-          tools: includeTools ? openaiTools : undefined,
-        });
+          tools: canCallTools ? openaiTools : undefined,
+        }, requestOptions);
         const functionCallsPackages: any[] = [];
         for await (const chunk of chatCompletion) {
+          signal?.throwIfAborted();
           const delta = chunk.choices[0]?.delta;
           if (delta?.content) {
             partialCallback(delta.content);
@@ -391,8 +398,8 @@ export function createOpenaiChatProvider({
           model,
           messages: requestMessages as any,
           stream: false,
-          tools: includeTools ? openaiTools : undefined,
-        });
+          tools: canCallTools ? openaiTools : undefined,
+        }, requestOptions);
         if (chatCompletion.choices.length > 0) {
           const msg = chatCompletion.choices[0].message;
           answer = msg?.content || "";
@@ -401,13 +408,18 @@ export function createOpenaiChatProvider({
         }
       }
     } catch (error: any) {
+      signal?.throwIfAborted();
       const description = describeOpenaiError(error);
       console.error(
         `[${provider}] request failed model=${model} api_mode=${apiMode}: ${description}`,
       );
       throw error;
     }
-    const invokeTools = !isEmpty(functionCalls) && toolCallDepth < maxToolCallDepth;
+    signal?.throwIfAborted();
+    const invokeTools = canCallTools && !isEmpty(functionCalls);
+    if (isolatedTurns && !invokeTools && !answer.trim()) {
+      throw new Error("The remote model returned no text.");
+    }
     messages.push({
       role: "assistant",
       content: answer,
@@ -451,14 +463,15 @@ export function createOpenaiChatProvider({
         }),
       );
 
-      console.log("call results: ", formatToolResultsForLog(results, functionCalls));
+      signal?.throwIfAborted();
+      if (!isolatedTurns) console.log("call results: ", formatToolResultsForLog(results, functionCalls));
       const newMessages: Message[] = results.map(([id, result]: any) => ({
         role: "tool",
         content: result as string,
         tool_call_id: id as string,
       }));
 
-      await chatWithLLMStream(
+      await chatWithLLMStreamInternal(
         newMessages,
         partialCallback,
         () => {
@@ -467,16 +480,20 @@ export function createOpenaiChatProvider({
         },
         partialThinkingCallback,
         invokeFunctionCallback,
+        toolCallRounds + 1,
         responseApiResponseId,
-        toolCallDepth + 1,
+        messages,
       );
       return;
     } else {
+      if (isolatedTurns) history = messages;
       endResolve();
       endCallback();
     }
     return promise;
   };
+
+  const chatWithLLMStream: ChatWithLLMStreamFunction = chatWithLLMStreamInternal;
 
   const summaryTextWithLLM: SummaryTextWithLLMFunction = async (
     text: string,

@@ -1,0 +1,30 @@
+#!/bin/sh
+set -eu
+root=/opt/whisplay-debian
+app=/opt/whisplay-ai-chatbot
+export WHISPLAY_HAT_PLUS_EXTERNAL_KIOSK=true
+exec 9>/run/whisplay-plus-kiosk.lock
+flock -n 9 || { echo "Whisplay Plus kiosk already running"; exit 0; }
+mode=$(sed -n 's/^[[:space:]]*WHISPLAY_HAT_PLUS_UI[[:space:]]*=[[:space:]]*//p' "$app/.env" | tail -n 1 | tr -d "\"'\r ")
+if [ "$mode" = lvgl ]; then
+    cd "$app"
+    exec bash run_chatbot.sh
+fi
+
+mkdir -p "$root/run/udev"
+for path in /dev /dev/pts /dev/shm /sys /proc /run/udev; do
+    mkdir -p "$root$path"
+    mountpoint -q "$root$path" || mount --bind "$path" "$root$path"
+done
+if ! wget -qO /dev/null http://127.0.0.1:17881/; then
+    # The Buildroot network service creates the resolver in /tmp after boot.
+    while [ ! -r /etc/resolv.conf ]; do sleep 1; done
+    (cd "$app" && exec bash run_chatbot.sh) 9>&- </dev/null >/tmp/whisplay-plus-chatbot.log 2>&1 &
+    backend=$!
+    until wget -qO /dev/null http://127.0.0.1:17881/ 2>/dev/null; do
+        kill -0 "$backend" 2>/dev/null || { wait "$backend"; exit 1; }
+        sleep 1
+    done
+fi
+wget -qO /dev/null http://127.0.0.1:17881/
+exec chroot "$root" /usr/local/sbin/whisplay-kiosk-session
