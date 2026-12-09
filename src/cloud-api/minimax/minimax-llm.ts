@@ -1,5 +1,6 @@
 import axios from "axios";
 import * as fs from "fs";
+import { createInterface } from "readline";
 import * as path from "path";
 import moment from "moment";
 import { get, isEmpty } from "lodash";
@@ -83,6 +84,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
   });
 
   let partialAnswer = "";
+  let partialThinking = "";
   const functionCallsPackages: any[] = [];
 
   try {
@@ -104,48 +106,38 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
       },
     );
 
-    response.data.on("data", (chunk: Buffer) => {
-      const data = chunk.toString();
-      const dataLines = data.split("\n");
-      const filteredLines = dataLines.filter((line) => line.trim() !== "");
-      const filteredData = filteredLines.map((line) =>
-        line.replace(/^data:\s*/, ""),
-      );
+    const lines = createInterface({ input: response.data, crlfDelay: Infinity });
+    lines.on("line", (line) => {
+      if (!line.startsWith("data:")) return;
+      const data = line.slice(5).trim();
+      if (!data || data === "[DONE]") return;
 
       try {
-        const parsedData = filteredData.map((line) => {
-          if (line === "[DONE]") {
-            return {};
-          }
-          return JSON.parse(line);
-        });
-
-        const answer = parsedData
-          .map((item) => get(item, "choices[0].delta.content", ""))
-          .join("");
-        const toolCalls = parsedData
-          .map((item) => get(item, "choices[0].delta.tool_calls", []))
-          .filter((arr) => !isEmpty(arr));
-
-        if (toolCalls.length) {
-          functionCallsPackages.push(...toolCalls);
+        const delta = JSON.parse(data).choices?.[0]?.delta;
+        if (delta?.reasoning_content) {
+          partialThinking += delta.reasoning_content;
+          partialThinkingCallback?.(delta.reasoning_content);
         }
-        if (answer) {
-          partialCallback(answer);
-          partialAnswer += answer;
+        if (delta?.tool_calls?.length) {
+          functionCallsPackages.push(delta.tool_calls);
+        }
+        if (delta?.content) {
+          partialAnswer += delta.content;
+          partialCallback(delta.content);
         }
       } catch (error) {
         console.error("Error parsing data:", error, data);
       }
     });
 
-    response.data.on("end", async () => {
+    lines.on("close", async () => {
       console.log("Stream ended");
       const functionCalls = combineFunction(functionCallsPackages);
       console.log("functionCalls: ", JSON.stringify(functionCalls));
       messages.push({
         role: "assistant",
         content: partialAnswer,
+        ...(partialThinking ? { reasoning_content: partialThinking } : {}),
         tool_calls: functionCalls,
       });
 
