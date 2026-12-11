@@ -55,6 +55,7 @@ export enum LLMServer {
   perplexity = "perplexity",
   openrouter = "openrouter",
   atlascloud = "atlascloud",
+  requesty = "requesty",
   deepseek = "deepseek",
 }
 
