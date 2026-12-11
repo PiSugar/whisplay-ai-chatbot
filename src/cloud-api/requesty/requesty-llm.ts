@@ -143,11 +143,12 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
     requestyMaxMessagesLength > 0 &&
     messages.length > requestyMaxMessagesLength + 1
   ) {
-    const firstSystemMessage = messages[0];
-    const restMessages = messages.slice(1);
-    const trimmed = restMessages.slice(-requestyMaxMessagesLength);
-    messages.length = 0;
-    messages.push(firstSystemMessage, ...trimmed);
+    let start = messages.length - requestyMaxMessagesLength;
+    // Include the initiating assistant call and all its parallel tool results.
+    while (start > 1 && messages[start].role === "tool") {
+      start--;
+    }
+    messages.splice(1, start - 1);
   }
   await compactMessagesForContextWindow({
     provider: "requesty",

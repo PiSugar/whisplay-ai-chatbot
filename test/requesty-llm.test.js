@@ -40,7 +40,8 @@ llmFuncMap.requestyTestSuccess = async (args) => {
 };
 
 const providerPath = path.join(__dirname, "../dist/cloud-api/requesty/requesty-llm.js");
-const loadProvider = (useStream) => {
+const loadProvider = (useStream, maxMessages = 0) => {
+  process.env.REQUESTY_MAX_MESSAGES_LENGTH = String(maxMessages);
   process.env.REQUESTY_USE_STREAM = useStream ? "true" : "false";
   delete require.cache[providerPath];
   const provider = require(providerPath).default;
@@ -98,7 +99,7 @@ test("a direct tool response stays in history for the next turn", async () => {
 
 for (const ids of [["call_a"], ["call_a", "call_b"]]) {
   test(`non-streaming mode runs ${ids.length} complete tool call(s)`, async () => {
-    const provider = loadProvider(false);
+    const provider = loadProvider(false, 1);
     respond = async (_params, n) =>
       n === 1
         ? completion({
@@ -114,6 +115,9 @@ for (const ids of [["call_a"], ["call_a", "call_b"]]) {
       toolCalls,
       ids.map((_, i) => ["requestyTestSuccess", { i }]),
     );
+    const assistant = requests[1].messages[1];
+    assert.equal(assistant.role, "assistant");
+    assert.deepEqual(assistant.tool_calls.map((call) => call.id), ids);
     const toolMessages = requests[1].messages.filter((m) => m.role === "tool");
     assert.deepEqual(
       toolMessages.map((m) => m.tool_call_id),
