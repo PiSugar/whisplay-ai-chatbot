@@ -41,4 +41,12 @@ test("describeImage sends the latest image to Atlas Cloud chat completions", asy
   const [text, image] = request.body.messages[0].content;
   assert.deepEqual(text, { type: "text", text: "What is in this image?" });
   assert.equal(image.image_url.url, "data:image/jpeg;base64,/9j/2Q==");
+
+  const png = path.join(workDir, "drawing.png");
+  const pngBytes = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+  fs.writeFileSync(png, pngBytes);
+  setLatestCapturedImg(png);
+  await describe({ prompt: "Describe the drawing" });
+  assert.equal(requests[1].body.messages[0].content[1].image_url.url,
+    `data:image/png;base64,${pngBytes.toString("base64")}`);
 });
