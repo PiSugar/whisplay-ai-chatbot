@@ -3,7 +3,7 @@ export interface Message {
   content: string;
   tool_calls?: FunctionCall[];
   tool_call_id?: string;
-  /** Provider-specific thinking trace required by DeepSeek tool-call history. */
+  /** Provider-specific thinking trace used by DeepSeek and MiniMax tool-call history. */
   reasoning_content?: string;
   /** DeepSeek-managed web search / URL-reading calls retained across turns. */
   server_tool_calls?: any[];
@@ -55,6 +55,7 @@ export enum LLMServer {
   perplexity = "perplexity",
   openrouter = "openrouter",
   atlascloud = "atlascloud",
+  requesty = "requesty",
   deepseek = "deepseek",
 }
 
@@ -99,6 +100,7 @@ export enum VisionServer {
   gemini = "gemini",
   volcengine = "volcengine",
   deepseek = "deepseek",
+  atlascloud = "atlascloud",
 }
 
 

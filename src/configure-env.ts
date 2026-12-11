@@ -93,6 +93,7 @@ const topLevelGroups: TopLevelGroup[] = [
         "Alibaba Cloud Qwen",
         "OpenRouter",
         "Atlas Cloud",
+        "Requesty",
         "Perplexity",
       ].includes(section.title),
   },

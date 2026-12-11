@@ -1,5 +1,5 @@
 import { LLMTool, ToolReturnTag } from "../../type";
-import { getLatestShowedImage } from "../../utils/image";
+import { getImageMimeType, getLatestShowedImage } from "../../utils/image";
 import { get } from "lodash";
 import { readFileSync } from "fs";
 import { openai, openaiVisionModel } from "../../cloud-api/openai/openai";
@@ -49,7 +49,7 @@ export const addOpenaiVisionTool = (
                 {
                   type: "image_url",
                   image_url: {
-                    url: `data:image/jpeg;base64,${fileData}`,
+                    url: `data:${getImageMimeType(imgPath)};base64,${fileData}`,
                   },
                 },
               ],

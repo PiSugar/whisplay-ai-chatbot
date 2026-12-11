@@ -34,6 +34,9 @@ const isContextCompactionEnabled = (): boolean => {
 
 const inferContextWindowFromModel = (provider: string, model: string): number => {
   const normalized = model.toLowerCase();
+  if (provider === "minimax" && ["minimax-m4", "minimax-m3.1-flash", "minimax-m3"].includes(normalized)) {
+    return 1_000_000;
+  }
   if (normalized.includes("gpt-4.1")) return 1_047_576;
   if (normalized.includes("gpt-5")) return 400_000;
   if (normalized.includes("o3") || normalized.includes("o4")) return 200_000;
