@@ -1,3 +1,4 @@
+import { once } from "events";
 import axios from "axios";
 import * as fs from "fs";
 import { createInterface } from "readline";
@@ -133,103 +134,104 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
       }
     });
 
-    lines.on("close", async () => {
-      console.log("Stream ended");
-      const functionCalls = canCallTools ? combineFunction(functionCallsPackages) : [];
-      console.log("functionCalls: ", JSON.stringify(functionCalls));
-      messages.push({
-        role: "assistant",
-        content: partialAnswer,
-        ...(partialThinking ? { reasoning_content: partialThinking } : {}),
-        tool_calls: functionCalls.length ? functionCalls : undefined,
-      });
-
-      if (!isEmpty(functionCalls)) {
-        const results = await Promise.all(
-          functionCalls.map(async (call: FunctionCall) => {
-            const {
-              function: { arguments: argString, name },
-              id,
-            } = call;
-            let args: Record<string, any> = {};
-            try {
-              args = JSON.parse(argString || "{}");
-            } catch {
-              console.error(
-                `Error parsing arguments for function ${name}:`,
-                argString,
-              );
-            }
-            const func = llmFuncMap[name! as string];
-            invokeFunctionCallback?.(name! as string);
-            if (func) {
-              return [
-                id,
-                await func(args)
-                  .then((res) => {
-                    invokeFunctionCallback?.(name! as string, res);
-                    return res;
-                  })
-                  .catch((err) => {
-                    console.error(`Error executing function ${name}:`, err);
-                    return `Error executing function ${name}: ${err.message}`;
-                  }),
-              ];
-            } else {
-              console.error(`Function ${name} not found`);
-              return [id, `Function ${name} not found`];
-            }
-          }),
-        );
-
-        const newMessages: Message[] = results.map(([id, result]: any) => ({
-          role: "tool",
-          content: result as string,
-          tool_call_id: id as string,
-        }));
-
-        const describeMessage = newMessages.find((msg) =>
-          msg.content.startsWith(ToolReturnTag.Response),
-        );
-        const responseContent = extractToolResponse(
-          describeMessage?.content || "",
-        );
-        if (responseContent) {
-          console.log(
-            `[LLM] Tool response starts with "[response]", return it directly.`,
-          );
-          newMessages.push({
-            role: "assistant",
-            content: responseContent,
-          });
-          await stimulateStreamResponse({
-            content: responseContent,
-            partialCallback,
-            endResolve,
-            endCallback,
-          });
-          return;
-        }
-
-        await chatWithLLMStream(
-          newMessages,
-          partialCallback,
-          () => {
-            endResolve();
-            endCallback();
-          },
-          partialThinkingCallback,
-          invokeFunctionCallback,
-          toolCallRounds + 1,
-        );
-        return;
-      } else {
-        endResolve();
-        endCallback();
-      }
+    await once(lines, "close");
+    console.log("Stream ended");
+    const functionCalls = canCallTools ? combineFunction(functionCallsPackages) : [];
+    console.log("functionCalls: ", JSON.stringify(functionCalls));
+    messages.push({
+      role: "assistant",
+      content: partialAnswer,
+      ...(partialThinking ? { reasoning_content: partialThinking } : {}),
+      tool_calls: functionCalls.length ? functionCalls : undefined,
     });
+
+    if (!isEmpty(functionCalls)) {
+      const results = await Promise.all(
+        functionCalls.map(async (call: FunctionCall) => {
+          const {
+            function: { arguments: argString, name },
+            id,
+          } = call;
+          let args: Record<string, any> = {};
+          try {
+            args = JSON.parse(argString || "{}");
+          } catch {
+            console.error(
+              `Error parsing arguments for function ${name}:`,
+              argString,
+            );
+          }
+          const func = llmFuncMap[name! as string];
+          invokeFunctionCallback?.(name! as string);
+          if (func) {
+            return [
+              id,
+              await func(args)
+                .then((res) => {
+                  invokeFunctionCallback?.(name! as string, res);
+                  return res;
+                })
+                .catch((err) => {
+                  console.error(`Error executing function ${name}:`, err);
+                  return `Error executing function ${name}: ${err.message}`;
+                }),
+            ];
+          } else {
+            console.error(`Function ${name} not found`);
+            return [id, `Function ${name} not found`];
+          }
+        }),
+      );
+
+      const newMessages: Message[] = results.map(([id, result]: any) => ({
+        role: "tool",
+        content: result as string,
+        tool_call_id: id as string,
+      }));
+
+      const describeMessage = newMessages.find((msg) =>
+        msg.content.startsWith(ToolReturnTag.Response),
+      );
+      const responseContent = extractToolResponse(
+        describeMessage?.content || "",
+      );
+      if (responseContent) {
+        console.log(
+          `[LLM] Tool response starts with "[response]", return it directly.`,
+        );
+        newMessages.push({
+          role: "assistant",
+          content: responseContent,
+        });
+        await stimulateStreamResponse({
+          content: responseContent,
+          partialCallback,
+          endResolve,
+          endCallback,
+        });
+        return promise;
+      }
+
+      await chatWithLLMStream(
+        newMessages,
+        partialCallback,
+        () => {
+          endResolve();
+          endCallback();
+        },
+        partialThinkingCallback,
+        invokeFunctionCallback,
+        toolCallRounds + 1,
+      );
+      return promise;
+    } else {
+      endResolve();
+      endCallback();
+    }
   } catch (error: any) {
     console.error("Error:", error.message);
+    endResolve();
+    endCallback();
   }
 
   return promise;

@@ -57,3 +57,22 @@ test("context compaction uses direct MiniMax model limits", async () => {
   }
   assert.equal(await getModelContextWindow("minimax", "MiniMax-M4-custom"), 8_192);
 });
+
+test("a disconnected MiniMax stream ends once without executing partial tool calls", async (t) => {
+  client.resetChatHistory();
+  const calls = [{ id: "call-interrupted", index: 0, type: "function",
+    function: { name: "interruptedTool", arguments: "{}" } }];
+  const tool = t.mock.fn(async () => "unexpected");
+  llmFuncMap.interruptedTool = tool;
+  t.after(() => { delete llmFuncMap.interruptedTool; });
+  t.mock.method(axios, "post", async () => ({
+    data: Readable.from((async function* () {
+      yield event({ tool_calls: calls });
+      throw new Error("connection reset");
+    })()),
+  }));
+  const end = t.mock.fn();
+  await client.chatWithLLMStream([{ role: "user", content: "Hello" }], () => {}, end);
+  assert.equal(end.mock.callCount(), 1);
+  assert.equal(tool.mock.callCount(), 0);
+});
