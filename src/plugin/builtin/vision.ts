@@ -88,6 +88,20 @@ export function registerVisionPlugins(): void {
   } as VisionPlugin);
 
   pluginRegistry.register({
+    name: "atlascloud",
+    displayName: "Atlas Cloud Vision",
+    version: "1.0.0",
+    type: "vision",
+    description: "Atlas Cloud vision model",
+    activate: () => {
+      const { addAtlascloudVisionTool } = require("../../cloud-api/atlascloud/atlascloud-vision");
+      return {
+        addVisionTools: (tools: LLMTool[]) => addAtlascloudVisionTool(tools),
+      };
+    },
+  } as VisionPlugin);
+
+  pluginRegistry.register({
     name: "eai182x",
     displayName: "EAI182X-M2",
     version: "1.0.0",

@@ -99,6 +99,7 @@ export enum VisionServer {
   gemini = "gemini",
   volcengine = "volcengine",
   deepseek = "deepseek",
+  atlascloud = "atlascloud",
 }
 
 
