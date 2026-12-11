@@ -18,12 +18,13 @@ is_project_running() {
     return 1
 }
 
-if is_project_running; then
-    exit 0
-fi
-
 cd "$PROJECT_DIR"
 export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+
+if is_project_running; then
+    nohup setsid bash "$PROJECT_DIR/scripts/start-hat-plus-ui.sh" >>"$LOG_FILE" 2>&1 </dev/null &
+    exit 0
+fi
 
 nohup setsid bash "$PROJECT_DIR/run_chatbot.sh" >>"$LOG_FILE" 2>&1 </dev/null &
 launcher_pid=$!

@@ -1,8 +1,10 @@
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'python'))
@@ -69,6 +71,121 @@ class LayoutTests(unittest.TestCase):
                                  color="#44f28a", background="#000000", padding=(8, 6))))
                 ui.status["terminal_text"] = ""
                 self.assertEqual(len(ui.chat_widgets()), 1)
+
+    def test_app_generation_matches_web_card_and_action_placement(self):
+        layout = json.loads((ROOT / 'native/whisplay-plus-lvgl/assets/web-layout.json').read_text())
+        for angle in (0, 90):
+            with self.subTest(rotation=angle):
+                ui = module.Interface.__new__(module.Interface)
+                ui.rotation = angle
+                ui.page = "session"
+                ui.layout = layout
+                ui.values = {}
+                ui.notice = ""
+                ui.content_parent = None
+                ui.canceling_generation = None
+                ui.studio_header = lambda page: None
+                panel = ui.panel_rect("session")
+                ui.parent_panel = (round(panel["x"]), round(panel["y"]))
+
+                def render(outcome, busy):
+                    ui.session = {"busy": busy, "messages": []}
+                    ui.progress = {"generationId": "example", "outcome": outcome,
+                                   "steps": ["preparing", "generating"]}
+                    ui.widgets = []
+                    ui.handlers = {}
+                    ui.session_page()
+                    return {widget["id"]: widget for widget in ui.widgets}
+
+                active = render(None, True)
+                self.assertEqual(active["build_progress"]["parent"], "app_messages")
+                self.assertEqual(active["build_title"]["text"], "App generation")
+                self.assertEqual(active["build_step_0"]["text"], "Preparing request")
+                self.assertEqual(active["build_marker_0"]["text"], "✓")
+                self.assertEqual(active["build_marker_1"]["type"], "box")
+                stop = active["cancel"]
+                self.assertEqual(stop["parent"], "panel")
+                self.assertLessEqual(stop["y"] + stop["h"], active["prompt"]["y"])
+                self.assertLessEqual(active["app_messages"]["y"] + active["app_messages"]["h"], stop["y"])
+
+                failed = render("failed", False)
+                self.assertEqual(failed["build_title"]["text"], "Generation failed")
+                self.assertEqual(failed["build_marker_1"]["text"], "×")
+                self.assertTrue(failed["build_step_1"]["text"].endswith(" (failed)"))
+                self.assertNotIn("cancel", failed)
+                self.assertEqual(render("canceled", False)["build_title"]["text"], "Generation canceled")
+                for outcome in ("published", "reply"):
+                    self.assertNotIn("build_progress", render(outcome, False))
+
+    def test_chromium_status_fits_apps_footer(self):
+        layout = json.loads((ROOT / 'native/whisplay-plus-lvgl/assets/web-layout.json').read_text())
+        for angle in (0, 90, 180, 270):
+            with self.subTest(rotation=angle):
+                ui = module.Interface.__new__(module.Interface)
+                ui.rotation = angle
+                ui.page = "apps"
+                ui.layout = layout
+                ui.content_parent = None
+                ui.parent_panel = None
+                ui.apps = []
+                ui.browser_prewarm = True
+                ui.browser_started_at = None
+                for ready, text in [(False, "Chromium · Loading 00:00"), (True, "Chromium · Ready")]:
+                    ui.browser_warm = ready
+                    ui.widgets = []
+                    ui.handlers = {}
+                    ui.apps_page()
+                    widgets = {widget["id"]: widget for widget in ui.widgets}
+                    status = widgets["chromium_status"]
+                    self.assertEqual(status["text"], text)
+                    self.assertLessEqual(widgets["coding"]["x"] + widgets["coding"]["w"], status["x"])
+                    self.assertLessEqual(status["x"] + status["w"], ui.viewport()[0])
+                    self.assertLessEqual(status["y"] + status["h"], ui.viewport()[1])
+
+    def test_chromium_prewarm_defaults_on_and_can_be_disabled(self):
+        setting = "WHISPLAY_HAT_PLUS_CHROMIUM_PREWARM"
+        for value in (None, "true", "false"):
+            with self.subTest(value=value):
+                env = {"WHISPLAY_LVGL_TOUCH": "/dev/input/mock"}
+                if value is not None:
+                    env[setting] = value
+                with patch.dict(os.environ, env, clear=True), \
+                     patch.object(module.threading, "Thread"), \
+                     patch.object(module, "InlineTextRenderer"), \
+                     patch.object(module.Interface, "start_native"), \
+                     patch.object(module.Interface, "send"):
+                    ui = module.Interface()
+                    with patch.object(ui, "browser_root", return_value="/runtime"), \
+                         patch.object(ui, "render"), \
+                         patch.object(ui, "start_browser") as start, \
+                         patch.object(module.time, "monotonic", return_value=100):
+                        ui.host({"type": "studio_list"})
+                        if value == "false":
+                            self.assertIsNone(ui.browser_start_at)
+                            self.assertEqual(ui.chromium_status()["text"], "Chromium · Idle")
+                            ui.open_browser("example")
+                            start.assert_called_once_with("/runtime")
+                        else:
+                            self.assertEqual(ui.browser_start_at, 101)
+                            start.assert_not_called()
+
+    def test_chromium_timer_updates_only_when_the_second_changes(self):
+        ui = module.Interface.__new__(module.Interface)
+        ui.page = "apps"
+        ui.native = object()
+        ui.browser_request = None
+        ui.browser_warm = False
+        ui.browser_prewarm = False
+        ui.browser_started_at = 100
+        ui.chromium_footer_text = "Chromium · Loading 00:00"
+        updates = []
+        ui.patch = lambda **kwargs: updates.append(kwargs["chromium_status"]["text"])
+        for now in (100.8, 101.1, 101.9, 165.2):
+            with patch.object(module.time, "monotonic", return_value=now):
+                ui.refresh_chromium_footer()
+        ui.browser_warm = True
+        ui.refresh_chromium_footer()
+        self.assertEqual(updates, ["Chromium · Loading 00:01", "Chromium · Loading 01:05", "Chromium · Ready"])
 
     def test_conversation_panel_contains_its_own_visible_header(self):
         layout = json.loads((ROOT / 'native/whisplay-plus-lvgl/assets/web-layout.json').read_text())

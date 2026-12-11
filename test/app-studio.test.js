@@ -473,7 +473,7 @@ test("app packages persist and accept atomic file edits", async t => {
   const first = studio.package(id);
   await studio.generate(id, "Update the count", device, signal, () => {});
   assert.equal(first.files["src/main.js"], "export const count = 1;");
-  assert.deepEqual(new AppStudio("mock", root).package(id), { id, mode: "web", scene: undefined, revision: 2, html, files: {
+  assert.deepEqual(new AppStudio("mock", root).package(id), { id, mode: "web", revision: 2, html, files: {
     "src/main.js": "export const count = 2;", "styles.css": "body { color: red; }",
   } });
   assert.equal(studio.session(id).files, undefined);
@@ -515,6 +515,32 @@ test("app backend keeps per-launch state, receives CPU and memory data, and inte
   } finally {
     reopened.close();
   }
+});
+
+test("system telemetry calculates total and per-core CPU utilization from counter deltas", t => {
+  const os = require("node:os");
+  const { performance } = require("node:perf_hooks");
+  const { appSystemInfo } = require("../dist/device/app-system-info");
+  let now = performance.now() + 1000;
+  let processors = [];
+  const cpu = (user, idle) => ({ model: "test", times: { user, idle, nice: 0, sys: 0, irq: 0 } });
+  t.mock.method(os, "cpus", () => processors);
+  t.mock.method(performance, "now", () => now);
+
+  appSystemInfo();
+  processors = [cpu(100, 900), cpu(100, 900)];
+  assert.deepEqual(appSystemInfo().cpuCorePercents, [null, null]);
+  processors = [cpu(120, 980), cpu(250, 950)];
+  now += 100;
+  assert.equal(appSystemInfo().cpuPercent, null);
+  now += 900;
+  const system = appSystemInfo();
+  assert.deepEqual(system.cpuCorePercents, [20, 75]);
+  assert.ok(Math.abs(system.cpuPercent - 100 * 170 / 300) < 1e-9);
+
+  processors = [cpu(0, 0), cpu(250, 950)];
+  now += 1000;
+  assert.deepEqual(appSystemInfo().cpuCorePercents, [null, null]);
 });
 
 test("PiSugar battery telemetry recognizes installed models and reaches the coding prompt", async t => {

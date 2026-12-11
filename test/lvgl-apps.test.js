@@ -5,61 +5,84 @@ const { mkdtempSync, writeFileSync, readFileSync, rmSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const path = require("node:path");
 const { AppStudio } = require("../dist/core/app-studio/studio");
-const { lvglScene } = require("../dist/core/app-studio/lvgl-scene");
 const device = { camera: false, battery: false, browserAudio: false };
-const scene = { width: 480, height: 640, widgets: [
-  { id: "count", type: "label", x: 20, y: 80, w: 440, h: 60, text: "0" },
-  { id: "increment", type: "button", x: 20, y: 160, w: 440, h: 60, text: "加一", method: "increment" },
-] };
-test("legacy web and native apps remain isolated across restarts and direct IDs", async t => {
-  const root = mkdtempSync(path.join(tmpdir(), "whisplay-mode-"));
-  t.after(() => rmSync(root, { recursive: true, force: true }));
-  const webId = randomUUID(), nativeId = randomUUID();
-  const web = new AppStudio("mock", root, () => async () => ({
-    action: "publishApp", html: "<!doctype html><title>Web</title>", reply: "Built", title: "Web",
-  }), "web");
-  await web.generate(webId, "build", device, new AbortController().signal, () => {}, {});
-  const record = JSON.parse(readFileSync(path.join(root, webId + ".json")));
-  delete record.mode; // Records saved before interface selection must still load as web.
-  writeFileSync(path.join(root, webId + ".json"), JSON.stringify(record));
-  const native = new AppStudio("mock", root, () => async (prompt, messages, signal, tool, mode) => {
-    assert.equal(mode, "lvgl");
-    assert.match(prompt, /native LVGL/);
-    return { action: "publishLvglApp", scene: JSON.stringify(scene), reply: "Built", title: "计数器",
-      files: { "backend.js": "globalThis.appBackend={handleRequest(){return {updates:{count:{text:'1'}}}}}" } };
-  }, "lvgl");
-  assert.deepEqual(native.list(), []);
-  assert.equal(native.package(webId), undefined);
-  assert.throws(() => native.session(webId));
-  assert.throws(() => native.delete(webId), /another interface/);
-  await assert.rejects(native.generate(webId, "overwrite", device, new AbortController().signal, () => {}, {}), /another interface/);
-  await native.generate(nativeId, "build a counter", device, new AbortController().signal, () => {}, {});
-  assert.equal(native.package(nativeId).scene.widgets[1].text, "加一");
-  const reopenedWeb = new AppStudio("mock", root, undefined, "web");
-  assert.deepEqual(reopenedWeb.list().map(a => a.id), [webId]);
-  assert.equal(reopenedWeb.package(nativeId), undefined);
-  assert.throws(() => reopenedWeb.saveSettings(nativeId, {}));
-  assert.throws(() => reopenedWeb.delete(nativeId));
-  const reopenedNative = new AppStudio("mock", root, undefined, "lvgl");
-  assert.deepEqual(reopenedNative.list().map(a => a.id), [nativeId]);
-  assert.equal(reopenedNative.package(nativeId).mode, "lvgl");
-});
-test("native scene validation protects host navigation and limits widget packages", () => {
-  assert.equal(lvglScene.safeParse(scene).success, true);
-  for (const widget of [
-    { ...scene.widgets[0], id: "host_back" },
-    { ...scene.widgets[0], y: 620 },
-    { ...scene.widgets[0], x: 400 },
-    { ...scene.widgets[0], type: "html" },
-  ]) assert.equal(lvglScene.safeParse({ ...scene, widgets: [widget] }).success, false);
+
+test("LVGL and Web editors use the same HTML library and leave legacy native files alone", async t => {
+  const root = mkdtempSync(path.join(tmpdir(), "whisplay-html-studio-"));
+  const previous = process.env.WHISPLAY_HAT_PLUS_UI;
+  t.after(() => {
+    rmSync(root, { recursive: true, force: true });
+    if (previous === undefined) delete process.env.WHISPLAY_HAT_PLUS_UI;
+    else process.env.WHISPLAY_HAT_PLUS_UI = previous;
+  });
+  const legacyId = randomUUID();
+  const legacyPath = path.join(root, legacyId + ".json");
+  const legacy = JSON.stringify({ id: legacyId, mode: "lvgl", scene: {} });
+  writeFileSync(legacyPath, legacy);
+  process.env.WHISPLAY_HAT_PLUS_UI = "lvgl";
+  const { toolDefinition } = require("../dist/core/app-studio/coding-model");
+  const properties = toolDefinition("action").parameters.properties;
+  assert.deepEqual(properties.action.enum, ["editApp", "publishApp", "reply", "inspectHardware"]);
+  assert.equal(properties.scene, undefined);
+  const studio = new AppStudio("mock", root, () => async prompt => {
+    assert.match(prompt, /responsive index\.html/);
+    return { action: "publishApp", html: "<!doctype html><title>Counter</title>" };
+  });
+  const id = randomUUID();
+  assert.equal(await studio.generate(id, "Make a counter", device, new AbortController().signal,
+    () => {}, { title: "Counter" }), "published");
+  assert.equal(studio.session(id).messages.at(-1).content, "App created.");
+  assert.equal(studio.package(legacyId), undefined);
+  assert.throws(() => studio.delete(legacyId), /legacy native/);
+  assert.equal(readFileSync(legacyPath, "utf8"), legacy);
+
+  process.env.WHISPLAY_HAT_PLUS_UI = "web";
+  const reopened = new AppStudio("mock", root);
+  assert.deepEqual(reopened.list().map(app => app.id), [id]);
+  assert.equal(reopened.package(id).mode, "web");
 });
 
-test("coding tools expose only the current interface output format", () => {
-  const { toolDefinition } = require("../dist/core/app-studio/coding-model");
-  const native = toolDefinition("action", "lvgl").parameters.properties;
-  assert.deepEqual(native.action.enum, ["publishLvglApp", "reply", "inspectHardware"]);
-  assert.ok(native.scene); assert.equal(native.html, undefined); assert.equal(native.edits, undefined);
-  const web = toolDefinition("action", "web").parameters.properties;
-  assert.deepEqual(web.action.enum, ["publishApp", "editApp", "reply", "inspectHardware"]);
-  assert.ok(web.html); assert.ok(web.edits); assert.equal(web.scene, undefined);
+test("the Chromium kiosk handles cancellation and opens the next app on the same connection", async t => {
+  const { EventEmitter } = require("node:events");
+  const { AppStudioWeb } = require("../dist/device/app-studio-web");
+  const previous = process.env.WHISPLAY_HAT_PLUS_UI;
+  t.after(() => {
+    if (previous === undefined) delete process.env.WHISPLAY_HAT_PLUS_UI;
+    else process.env.WHISPLAY_HAT_PLUS_UI = previous;
+  });
+  process.env.WHISPLAY_HAT_PLUS_UI = "lvgl";
+  const studio = new AppStudioWeb({ get() {} }, { device: () => device });
+  studio.studio.package = id => ({ id, mode: "web", revision: 1, files: {} });
+  const request = { socket: { remoteAddress: "127.0.0.1" },
+    headers: { host: "127.0.0.1:17881", origin: "http://127.0.0.1:17881" } };
+  function client() {
+    const socket = new EventEmitter();
+    const messages = [];
+    socket.readyState = 1;
+    socket.send = raw => messages.push(JSON.parse(raw));
+    studio.addClient(socket, request);
+    return { messages, send: (type, id, rotation) => studio.handle(socket, { type, id, rotation }) };
+  }
+  const native = client();
+  const browser = client();
+  native.send("studio_browser_prepare", "first", 90);
+  native.send("studio_browser_cancel", "first");
+  browser.send("studio_browser_register");
+  assert.deepEqual(browser.messages, [{ type: "studio_browser_status", ready: true }]);
+  assert.deepEqual(native.messages.slice(-2), [
+    { type: "studio_browser_exited", id: "first" },
+    { type: "studio_browser_status", ready: true },
+  ]);
+
+  for (const id of ["first", "second"]) {
+    native.send("studio_browser_prepare", id, 90);
+    assert.deepEqual(browser.messages.at(-1), { type: "studio_browser_open", id, rotation: 90 });
+    browser.send("studio_runtime_open", id);
+    assert.equal(browser.messages.at(-1).type, "studio_runtime_opened");
+    browser.send("studio_browser_ready", id);
+    assert.deepEqual(native.messages.at(-1), { type: "studio_browser_ready", id });
+    browser.send("studio_browser_exit", id);
+    assert.deepEqual(browser.messages.at(-1), { type: "studio_browser_reset", id });
+    assert.deepEqual(native.messages.at(-1), { type: "studio_browser_exited", id });
+  }
 });

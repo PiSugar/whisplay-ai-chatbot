@@ -1158,6 +1158,8 @@ body:is([data-rotation="90"], [data-rotation="180"], [data-rotation="270"])
 
 .studio-runtime[hidden] { display: none; }
 
+.studio-kiosk-app #hatPlusShell { display: none; }
+
 .studio-header {
   display: flex;
   align-items: center;
@@ -1261,6 +1263,7 @@ body:is([data-rotation="90"], [data-rotation="180"], [data-rotation="270"])
   --studio-angle: 0deg;
   --studio-width: var(--panel-width);
   --studio-height: var(--panel-height);
+  container-type: size;
   position: fixed;
   inset: 50% auto auto 50%;
   width: var(--studio-width);
@@ -1297,6 +1300,11 @@ body:is([data-rotation="90"], [data-rotation="270"]) .studio-dialog {
   opacity: 1;
   touch-action: auto;
   animation: studio-panel-in .2s ease-out;
+}
+
+.studio-panel:has(.studio-keyboard:not([hidden])) {
+  height: 100%;
+  grid-template-rows: auto minmax(0, 1fr) auto;
 }
 
 @keyframes studio-panel-in {
@@ -1428,7 +1436,14 @@ body:is([data-rotation="90"], [data-rotation="270"]) .studio-dialog {
 .studio-picker .studio-color-swatch {
   border: 1px solid currentColor;
 }
+.studio-name-field {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+}
+
 #studioName {
+  min-width: 0;
   appearance: none;
   user-select: text;
 }
@@ -1549,7 +1564,7 @@ body:is([data-rotation="90"], [data-rotation="180"], [data-rotation="270"])
 
 .studio-composer {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
   align-items: center;
   gap: 6px;
 }
@@ -1566,6 +1581,49 @@ body:is([data-rotation="90"], [data-rotation="180"], [data-rotation="270"])
   padding: 10px 7px;
   user-select: text;
 }
+
+.studio-keyboard-toggle {
+  min-width: 44px;
+}
+
+.studio-keyboard-toggle[aria-expanded="true"] {
+  border-color: #92ead5;
+  color: #92ead5;
+}
+
+.studio-keyboard:not([hidden]) {
+  display: grid;
+  gap: 4px;
+  padding: 5px;
+  border: 1px solid #354866;
+  border-radius: 12px;
+  background: #0d1624;
+}
+
+.studio-keyboard-row {
+  display: flex;
+  justify-content: center;
+  gap: 4px;
+}
+
+.studio-keyboard button {
+  flex: 1;
+  min-width: 0;
+  height: clamp(26px, 7.5cqh, 44px);
+  padding: 0;
+  border: 1px solid #405573;
+  border-radius: 7px;
+  background: #202d42;
+  color: inherit;
+  font: 600 clamp(13px, 3.4cqw, 18px)/1 system-ui, sans-serif;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.studio-keyboard button[data-key="space"] { flex: 3; }
+.studio-keyboard button:active,
+.studio-keyboard button[aria-pressed="true"] { background: #295450; color: #d4fff4; }
+.studio-keyboard button[data-key="done"] { background: #92ead5; color: #112735; }
 
 #studioVoice { display: grid; place-items: center; }
 .studio-mic { width: 22px; height: 22px; }

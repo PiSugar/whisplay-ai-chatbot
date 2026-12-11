@@ -1,5 +1,4 @@
-import { lvglScene } from "../core/app-studio/lvgl-scene";
-import { z } from "zod";
+import { hatPlusUiMode } from "../config/hat-plus-ui";
 import type Router from "@koa/router";
 import type { IncomingMessage } from "node:http";
 import { randomUUID } from "node:crypto";
@@ -50,6 +49,8 @@ export class AppStudioWeb {
   private voice?: { owner: WebSocket; id: string; capture: AppVoiceCapture };
   private generation?: { id: string; controller: AbortController; progress: AppStudioProgress };
   private stopPublishTone?: () => void;
+  private browserClient?: WebSocket;
+  private browserRequest?: { owner: WebSocket; id: string; rotation: number };
   private runtime?: {
     owner: WebSocket;
     id: string;
@@ -129,6 +130,13 @@ export class AppStudioWeb {
     this.clients.add(socket);
     const disconnect = () => {
       this.clients.delete(socket);
+      if (this.browserClient === socket) {
+        this.browserClient = undefined;
+        this.broadcast({ type: "studio_browser_status", ready: false });
+        this.finishBrowserRequest();
+      } else if (this.browserRequest?.owner === socket) {
+        this.finishBrowserRequest();
+      }
       if (this.voice?.owner === socket) this.voice.capture.cancel();
       if (this.runtime?.owner === socket) this.releaseRuntime();
     };
@@ -162,15 +170,37 @@ export class AppStudioWeb {
     const id = typeof data.id === "string" ? data.id : "";
     const draft = data.create === true ? { title: data.title, icon: data.icon } : undefined;
     void this.request(socket, type, id, data, draft)
-      .catch(error => this.send(socket, {
-        type: "studio_error", id, operation: type,
-        error: error instanceof AppStudioError ? error.message : "Unable to complete the app request. Check the selected provider and try again.",
-      }));
+      .catch(error => {
+        const message = error instanceof AppStudioError ? error.message : "Unable to complete the app request. Check the selected provider and try again.";
+        if (type === "studio_runtime_open" && socket === this.browserClient && this.browserRequest?.id === id) {
+          this.finishBrowserRequest(message);
+        } else {
+          this.send(socket, { type: "studio_error", id, operation: type, error: message });
+        }
+      });
     return true;
   }
 
+  private deliverBrowserRequest(): void {
+    if (this.browserClient && this.browserRequest) {
+      const { id, rotation } = this.browserRequest;
+      this.send(this.browserClient, { type: "studio_browser_open", id, rotation });
+    }
+  }
+
+  private finishBrowserRequest(error?: string): void {
+    const request = this.browserRequest;
+    if (!request) return;
+    this.browserRequest = undefined;
+    if (this.browserClient && this.runtime?.owner === this.browserClient && this.runtime.id === request.id) {
+      this.releaseRuntime();
+    }
+    if (this.browserClient) this.send(this.browserClient, { type: "studio_browser_reset", id: request.id });
+    this.send(request.owner, { type: "studio_browser_exited", id: request.id, error });
+  }
+
   private async request(socket: WebSocket, type: string, id: string,
-    data: HardwareRequest & BackendRequest & { settings?: unknown; text?: unknown; generationId?: unknown }, draft?: AppStudioDraft) {
+    data: HardwareRequest & BackendRequest & { settings?: unknown; text?: unknown; generationId?: unknown; rotation?: unknown }, draft?: AppStudioDraft) {
     switch (type) {
       case "studio_list":
         this.send(socket, this.listMessage());
@@ -200,11 +230,39 @@ export class AppStudioWeb {
           }
         }
         this.options.hardware?.setLed("#000000");
-        this.send(socket, { type: "studio_runtime_opened", id, revision: app.revision, mode: app.mode, scene: app.scene });
+        this.send(socket, { type: "studio_runtime_opened", id, revision: app.revision, mode: app.mode });
         return;
       }
       case "studio_runtime_close":
         if (this.runtime?.owner === socket && this.runtime.id === id) this.releaseRuntime();
+        return;
+      case "studio_browser_register":
+        if (hatPlusUiMode() === "lvgl" && !this.browserClient) {
+          this.browserClient = socket;
+          this.broadcast({ type: "studio_browser_status", ready: true });
+          this.deliverBrowserRequest();
+        }
+        return;
+      case "studio_browser_prepare":
+        if (hatPlusUiMode() !== "lvgl" || socket === this.browserClient) return;
+        if (this.browserRequest || !this.studio.package(id)) {
+          this.send(socket, { type: "studio_browser_exited", id, error: "The app is unavailable or the browser is busy." });
+          return;
+        }
+        this.browserRequest = { owner: socket, id,
+          rotation: typeof data.rotation === "number" && [0, 90, 180, 270].includes(data.rotation) ? data.rotation : 0 };
+        this.deliverBrowserRequest();
+        return;
+      case "studio_browser_ready":
+        if (socket === this.browserClient && this.browserRequest?.id === id && this.runtime?.owner === socket) {
+          this.send(this.browserRequest.owner, { type: "studio_browser_ready", id });
+        }
+        return;
+      case "studio_browser_cancel":
+        if (this.browserRequest?.owner === socket && this.browserRequest.id === id) this.finishBrowserRequest();
+        return;
+      case "studio_browser_exit":
+        if (socket === this.browserClient && this.browserRequest?.id === id) this.finishBrowserRequest();
         return;
       case "studio_hardware":
         if (this.runtime?.owner === socket && this.runtime.id === id) this.hardwareCommand(this.runtime, data);
@@ -224,7 +282,7 @@ export class AppStudioWeb {
           !/^[\w-]{1,64}$/.test(requestId) || typeof method !== "string" || !/^[\w.-]{1,64}$/.test(method)) return;
         const reply = { type: "studio_backend", id, requestId };
         const now = Date.now();
-        if (now - (runtime.lastBackendAt ?? 0) < (runtime.package.mode === "lvgl" ? 16 : 100)) {
+        if (now - (runtime.lastBackendAt ?? 0) < 100) {
           this.send(socket, { ...reply, error: "App backend request rate exceeded." });
           return;
         }
@@ -232,18 +290,6 @@ export class AppStudioWeb {
         try {
           if (!runtime.backend) throw new Error("This app has no backend.");
           const result = runtime.backend.request(method, params);
-          if (runtime.package.mode === "lvgl" && result && typeof result === "object") {
-            const response = result as { scene?: unknown; updates?: unknown };
-            if (response.scene !== undefined) lvglScene.parse(response.scene);
-            if (response.updates !== undefined) z.record(z.object({
-              text: z.string().max(8000).optional(),
-              value: z.number().min(-100000).max(100000).optional(),
-              points: z.array(z.number().min(-100000).max(100000)).max(200).optional(),
-              color: z.string().regex(/^#[a-fA-F0-9]{6}$/).optional(),
-              background: z.string().regex(/^#[a-fA-F0-9]{6}$/).optional(),
-            }).strict()).refine(updates => Object.keys(updates).every(id =>
-              runtime.package.scene?.widgets.some(widget => widget.id === id))).parse(response.updates);
-          }
           this.send(socket, { ...reply, result });
         } catch (error) {
           this.send(socket, { ...reply, error: (error as Error).message });
@@ -414,6 +460,7 @@ export class AppStudioWeb {
   private listMessage() {
     return {
       type: "studio_list",
+      browserReady: this.browserClient !== undefined,
       available: !!this.studio.provider,
       coding: this.studio.codingInfo(),
       icons: appIconChoices,

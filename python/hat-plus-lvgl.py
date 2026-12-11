@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Native HAT+ UI controller. JSON lines on stdin/stdout connect to the Node host."""
 import json
+import fcntl
 import os
 from pathlib import Path
 import queue
@@ -13,13 +14,30 @@ import uuid
 import io
 import urllib.request
 from lvgl_text import InlineTextRenderer
-import math
 import html
 
 ROOT = Path(__file__).resolve().parents[1]
 BG = "#0b1016"
 FG = "#e1e8ef"
 ACCENT = "#44f28a"
+
+STUDIO_STEP_LABELS = {
+    "transcribing": "Transcribing voice request",
+    "preparing": "Preparing request",
+    "reviewing": "Reading the existing app",
+    "generating": "Thinking through the request",
+    "diagnostics": "Checking device information",
+    "refining": "Continuing with device information",
+    "recovering": "Retrying with a complete app package",
+    "reading_response": "Reading the model response",
+    "creating_file": "Creating app files",
+    "editing_file": "Editing app files",
+    "naming": "Naming the app",
+    "validating": "Validating the app",
+    "publishing": "Publishing the app",
+    "saving_reply": "Saving the reply",
+}
+STUDIO_PROGRESS_TITLES = {"failed": "Generation failed", "canceled": "Generation canceled"}
 
 
 class Interface:
@@ -32,8 +50,20 @@ class Interface:
                     env["WHISPLAY_LVGL_TOUCH"] = "/dev/input/" + name.parents[1].name
                     break
         binary = env.get("WHISPLAY_LVGL_BINARY", str(ROOT / "native/whisplay-plus-lvgl/build/whisplay-plus-lvgl"))
-        self.native = subprocess.Popen([binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                       text=True, bufsize=1, env=env)
+        self.native_binary = binary
+        self.native_env = env
+        self.native = None
+        self.browser = None
+        self.browser_prewarm = (
+            env.get("WHISPLAY_HAT_PLUS_CHROMIUM_PREWARM", "true").strip().lower() != "false"
+        )
+        self.browser_request = None
+        self.browser_foreground = False
+        self.browser_warm = False
+        self.browser_deadline = 0
+        self.browser_start_at = None
+        self.browser_started_at = None
+        self.chromium_footer_text = None
         self.events = queue.Queue()
         self.handlers = {}
         self.values = {}
@@ -42,13 +72,10 @@ class Interface:
         self.apps = []
         self.session = {}
         self.progress = None
+        self.canceling_generation = None
         self.app_id = ""
         self.draft = False
         self.recording = False
-        self.runtime = None
-        self.next_tick = 0
-        self.backend_next = 0
-        self.pending_backend = {}
         self.conversations = None
         self.messages = []
         self.text_renderer = InlineTextRenderer(ROOT)
@@ -69,8 +96,6 @@ class Interface:
         self.display_mode = "bubbles"
         self.exit_confirm = False
         self.delete_confirm = False
-        self.exit_mask = False
-        self.return_page = "apps"
         self.configured_mode = "lvgl"
         self.rotation = 0
         self.preferences = ROOT / "data/lvgl-ui.json"
@@ -80,15 +105,86 @@ class Interface:
             self.display_mode = "classic" if preferences.get("display_mode")=="classic" else "bubbles"
         except (OSError, ValueError):
             pass
-        self.output({"cmd": "rotation", "angle": self.rotation})
         threading.Thread(target=self.read_lines, args=(sys.stdin, "host"), daemon=True).start()
-        threading.Thread(target=self.read_lines, args=(self.native.stdout, "touch"), daemon=True).start()
-        self.render()
+        self.start_native()
         self.send("studio_chat_active", active=True)
         self.send("get_volume")
         self.send("get_auto_listening")
         self.send("get_conversations")
         self.send("studio_list")
+
+    def start_native(self):
+        self.native = subprocess.Popen([self.native_binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                       text=True, bufsize=1, env=self.native_env)
+        threading.Thread(target=self.read_lines, args=(self.native.stdout, "touch"), daemon=True).start()
+        self.output({"cmd": "rotation", "angle": self.rotation})
+        self.render()
+
+    def stop_native(self):
+        if self.native is None:
+            return
+        native, self.native = self.native, None
+        native.terminate()
+        try:
+            native.wait(timeout=4)
+        except subprocess.TimeoutExpired:
+            native.kill()
+            native.wait()
+        native.stdin.close()
+        native.stdout.close()
+
+    def stop_browser(self):
+        if self.browser is None:
+            return
+        browser, self.browser = self.browser, None
+        self.browser_warm = False
+        self.browser_started_at = None
+        browser.terminate()
+        try:
+            browser.wait(timeout=8)
+        except subprocess.TimeoutExpired:
+            os.killpg(browser.pid, signal.SIGKILL)
+            browser.wait()
+        browser.stdout.close()
+
+    def switch_vt(self, number):
+        with open("/dev/tty0", "rb") as console:
+            fcntl.ioctl(console.fileno(), 0x5606, number)  # VT_ACTIVATE
+        active = Path("/sys/class/tty/tty0/active")
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            if active.read_text().strip() == f"tty{number}":
+                return
+            time.sleep(.05)
+        raise OSError(f"Could not activate tty{number}")
+
+    def resume_native(self, notice=""):
+        self.notice = notice
+        self.browser_request = None
+        if self.native is None:
+            self.switch_vt(1)
+            self.start_native()
+        else:
+            self.render()
+        self.browser_foreground = False
+
+    def cancel_browser_launch(self):
+        if self.browser_request:
+            self.send("studio_browser_cancel", id=self.browser_request)
+            self.resume_native()
+
+    def browser_loading_page(self):
+        width, height = self.viewport()
+        card = min(380, width - 36)
+        x, y = (width - card) // 2, height // 2 - 108
+        self.widget("browser_loading", "box", x, y, card, 216, background="#131c2a", radius=16)
+        self.label("browser_loading_title", "Opening app…", x + 16, y + 28, card - 32, 38,
+                   font=26, weight=700, align="center")
+        self.label("browser_loading_help", "Chromium may take a few minutes on the first launch.",
+                   x + 24, y + 78, card - 48, 46, font=16, color="#a9b7ca", align="center")
+        self.button("browser_loading_cancel", "‹ Back", x + (card - 140) // 2, y + 146, 140,
+                    self.click(self.cancel_browser_launch), h=48, align="center",
+                    color="#e4ecf4", background="#24364b", radius=11)
 
     def read_lines(self, stream, kind):
         try:
@@ -98,9 +194,12 @@ class Interface:
                 except ValueError:
                     print("[LVGL] Invalid transport message", file=sys.stderr, flush=True)
         finally:
-            self.events.put(("closed", kind))
+            if kind == "host":
+                self.events.put(("closed", kind))
 
     def output(self, message):
+        if self.native is None:
+            return
         self.native.stdin.write(json.dumps(message, ensure_ascii=False) + "\n")
         self.native.stdin.flush()
 
@@ -133,9 +232,6 @@ class Interface:
     def navigate(self, page):
         if self.recording:
             self.voice(False, cancel=True)
-        if self.runtime:
-            self.send("studio_runtime_close", id=self.app_id)
-            self.runtime = None
         self.page = page
         self.notice = ""
         self.send("studio_chat_active", active=page == "chat")
@@ -148,8 +244,14 @@ class Interface:
         self.render()
 
     def render(self):
+        if self.native is None:
+            return
         self.handlers = {}
         self.widgets = []
+        if self.browser_request:
+            self.browser_loading_page()
+            self.output({"cmd": "scene", "background": BG, "widgets": self.widgets})
+            return
         self.web_header()
         if self.page in ("settings", "conversations", "exit_confirm"):
             self.chat_page()
@@ -166,15 +268,10 @@ class Interface:
                 self.content_parent="page_"+page
                 (self.chat_page if page=="chat" else self.apps_page)()
             self.content_parent=None
-        elif self.page == "runtime":
-            self.widgets = []
-            self.runtime_page()
-        if self.notice:
+        if self.notice and self.page != "session":
             width,height=self.viewport()
-            y=round(self.rect("studioForm","session")["y"])-34 if self.page=="session" else height-48
-            self.label("notice", self.notice, 19,y,width-38,36,font=14,color="#fda58e")
-        background = self.runtime.get("background", BG) if self.runtime and self.page == "runtime" else BG
-        self.output({"cmd": "scene", "background": background, "widgets": self.widgets,
+            self.label("notice", self.notice, 19,height-48,width-38,36,font=14,color="#fda58e")
+        self.output({"cmd": "scene", "background": BG, "widgets": self.widgets,
                      "pager": int(self.page=="apps") if self.page in ("chat","apps") else -1,
                      "chatReset": self.chat_reset})
         self.chat_reset=False
@@ -348,7 +445,7 @@ class Interface:
         bolt = ROOT / "native/whisplay-plus-lvgl/assets/battery-charging.png"
         self.widget("battery_bolt", "image", y=round(shell["y"]+(shell["h"]-20)/2),
                     w=17, h=20, path="A:"+str(bolt), **battery["battery_bolt"])
-        self.web("battery_text", "label", "batteryText", "chat", font=14, color="#7f8a99",
+        self.web("battery_text", "label", "batteryText", "chat", w=44, font=14, color="#7f8a99",
                  **battery["battery_text"])
 
     def panel_rect(self, page):
@@ -488,7 +585,7 @@ class Interface:
                     self.long_press.add(event["id"]);self.open_session(app["id"])
                 elif event["event"]=="click":
                     if event["id"] in self.long_press:self.long_press.discard(event["id"]);return
-                    if app.get("revision"):self.open_runtime(app["id"])
+                    if app.get("revision"):self.open_browser(app["id"])
                     else:self.open_session(app["id"])
             self.button("tile_"+app["id"],"",x,y,round(tile_width),tile,h=104,parent="app_grid",background="#18253a",border="#354866",radius=14)
             self.draw_app_icon("icon_"+app["id"],app["title"],app.get("icon"),x+11,y+14,34,parent="app_grid")
@@ -496,8 +593,15 @@ class Interface:
         i=len(self.apps);x=round((i%columns)*(tile_width+10));y=round((i//columns)*114)
         self.button("new_app","+",x,y,round(tile_width),self.click(self.new_app),h=104,font=30,parent="app_grid",
                     color="#92ead5",background="#18253a",border="#40516d",radius=14)
-        self.web("coding","label","studioModel","apps",text="Coding model  "+(getattr(self,"coding_model","") or "unavailable"),
-                 color="#a9b7ca",font=14)
+        footer_width = round(footer["w"])
+        status_width = 208
+        self.web("coding", "label", "studioModel", "apps",
+                 text="Coding model  " + (getattr(self, "coding_model", "") or "unavailable"),
+                 color="#a9b7ca", font=14, w=footer_width - status_width)
+        status = self.chromium_status()
+        self.chromium_footer_text = status["text"]
+        self.widget("chromium_status", "label", round(footer["x"]) + footer_width - status_width,
+                    round(footer["y"]), status_width, round(footer["h"]), font=14, align="right", **status)
 
 
     def new_app(self):
@@ -506,6 +610,8 @@ class Interface:
         self.values = {}
         self.session = {"id": self.app_id, "title": "New app", "messages": []}
         self.progress = None
+        self.canceling_generation = None
+        self.notice = ""
         self.page = "session"
         self.render()
 
@@ -515,6 +621,8 @@ class Interface:
         self.values = {}
         self.page = "session"
         self.progress = None
+        self.canceling_generation = None
+        self.notice = ""
         self.send("studio_session", id=ident)
 
     def page_origin(self):
@@ -572,38 +680,110 @@ class Interface:
         for ident,key,shape,action in controls:
             self.web(ident,"imagebutton",key,page,self.click(action),icon=self.icon_path(shape,control=True),background="#222e3f",border="#354866",radius=12)
 
+    def studio_progress_card(self, width, y):
+        progress = self.progress or {}
+        steps = progress.get("steps", [])
+        outcome = progress.get("outcome")
+        if not steps or outcome in ("published", "reply"):
+            return
+
+        card_width = round(width * .9)
+        self.widget("build_progress", "box", 3, y, card_width, 42 + len(steps) * 22,
+                    parent="app_messages", background="#1c3041", radius=14)
+        title = STUDIO_PROGRESS_TITLES.get(outcome, "App generation")
+        self.label("build_title", title, 12, 9, card_width - 24, 22,
+                   parent="build_progress", font=16, color="#f5f7ff", weight=700)
+
+        for i, step in enumerate(steps):
+            row_y = 34 + i * 22
+            last = i == len(steps) - 1
+            failed = last and outcome in STUDIO_PROGRESS_TITLES
+            active = last and not failed
+            marker = f"build_marker_{i}"
+            if active:
+                self.widget(marker, "box", 14, row_y + 4, 11, 11, parent="build_progress",
+                            opacity=0, border="#92ead5", borderWidth=2, radius=6)
+            else:
+                self.label(marker, "×" if failed else "✓", 12, row_y, 15, 20,
+                           parent="build_progress", align="center", font=14,
+                           color="#ffb1ad" if failed else "#92ead5")
+            label = STUDIO_STEP_LABELS.get(step, step)
+            if failed:
+                label += " (canceled)" if outcome == "canceled" else " (failed)"
+            self.label(f"build_step_{i}", label, 34, row_y,
+                       card_width - 46, 20, parent="build_progress", font=14,
+                       color="#ffb1ad" if failed else "#f5f7ff" if active else "#c5d2e4")
+
+    def stop_generation(self):
+        generation = (self.progress or {}).get("generationId")
+        if not generation or self.canceling_generation == generation:
+            return
+        self.canceling_generation = generation
+        self.send("studio_cancel", id=self.app_id, generationId=generation)
+        self.render()
+
     def session_page(self):
         self.studio_header("session")
-        # Bubbles and actions share a scroll region; no fixed portrait positions.
-        self.web("app_messages","container","studioMessages","session",background="#131c2a",borderWidth=0)
-        region=self.rect("studioMessages","session")
-        width=round(region["w"])-6;y=3
-        for i,message in enumerate(self.session.get("messages",[])):
-            text=message.get("content","")
-            user=message.get("role")=="user"
-            bubble_width=max(100,min(round(width*.9),len(text)*9+70))
-            import unicodedata
-            units=sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in text)
-            lines=sum(max(1,math.ceil(sum(2 if unicodedata.east_asian_width(c) in "WF" else 1 for c in line)*8/max(1,bubble_width-60))) for line in text.split("\n"))
-            message_path,message_width,message_height=self.text_renderer.render(text,bubble_width-54,size=16,color="#f5f7ff",line_height=23)
-            height=message_height+14
-            x=width-bubble_width if user else 3
-            self.widget(f"bubble_{i}","box",x,y,bubble_width,height,parent="app_messages",background="#214c50" if user else "#25354d",radius=14)
-            self.label(f"speaker_{i}","You" if user else "AI",x+9,y+9,30,20,parent="app_messages",font=12,color="#c4efe9",weight=700)
-            self.widget(f"message_{i}","image",x+45,y+7,message_width,message_height,parent="app_messages",path=message_path)
-            y+=height+10
-        if self.progress:
-            steps=self.progress.get("steps",[])
-            self.label("build_progress","\n".join(steps[-8:]),3,y,width-6,max(26,len(steps[-8:])*22),parent="app_messages",font=14,color="#c5d2e4")
-            y+=max(26,len(steps[-8:])*22)+10
-            if self.progress.get("outcome") is None:
-                self.button("cancel","Stop generation",3,y,170,self.click(lambda:self.send("studio_cancel",id=self.app_id,generationId=self.progress.get("generationId"))),h=40,parent="app_messages",font=14)
-                y+=50
-            elif self.progress.get("outcome")=="failed":
-                self.button("retry","Retry",3,y,100,self.click(lambda:self.send("studio_retry",id=self.app_id)),h=40,parent="app_messages",font=14)
-                y+=50
-        if self.session.get("revision"):
-            self.button("run","Run App",3,y,130,self.click(lambda:self.open_runtime(self.app_id)),h=42,parent="app_messages",font=16,background="#92ead5",color="#112735",border="#92ead5",radius=10)
+        region = self.rect("studioMessages", "session")
+        messages = self.session.get("messages", [])
+        progress = self.progress or {}
+        busy = bool(self.session.get("busy"))
+        can_cancel = busy and progress.get("generationId") and not progress.get("outcome")
+        can_retry = not busy and bool(messages) and messages[-1]["role"] == "user"
+        controls_height = 50 if can_cancel or can_retry or self.notice else 0
+        self.web("app_messages", "container", "studioMessages", "session",
+                 h=round(region["h"]) - controls_height, background="#131c2a", borderWidth=0)
+        width = round(region["w"]) - 6
+        y = 3
+        latest_build = next((i for i in range(len(messages) - 1, -1, -1) if messages[i].get("build")), None)
+
+        def add_run_button(top):
+            self.button("run", "Run App", 3, top, 130, self.click(lambda: self.open_browser(self.app_id)),
+                        h=42, parent="app_messages", font=16, background="#92ead5",
+                        color="#112735", border="#92ead5", radius=10)
+            return top + 52
+
+        for i, message in enumerate(messages):
+            text = message.get("content", "")
+            user = message.get("role") == "user"
+            bubble_width = max(100, min(round(width * .9), len(text) * 9 + 70))
+            path, message_width, message_height = self.text_renderer.render(
+                text, bubble_width - 54, size=16, color="#f5f7ff", line_height=23)
+            height = message_height + 14
+            x = width - bubble_width if user else 3
+            self.widget(f"bubble_{i}", "box", x, y, bubble_width, height, parent="app_messages",
+                        background="#214c50" if user else "#25354d", radius=14)
+            self.label(f"speaker_{i}", "You" if user else "AI", x + 9, y + 9, 30, 20,
+                       parent="app_messages", font=12, color="#c4efe9", weight=700)
+            self.widget(f"message_{i}", "image", x + 45, y + 7, message_width, message_height,
+                        parent="app_messages", path=path)
+            y += height + 10
+            if self.session.get("revision") and i == latest_build:
+                y = add_run_button(y)
+        if self.session.get("revision") and latest_build is None:
+            y = add_run_button(y)
+        if not messages and not progress.get("steps"):
+            self.label("empty_session", "What should your app do?", 3, y, width, 25,
+                       parent="app_messages", font=16, color="#b8c5da")
+        self.studio_progress_card(width, y)
+
+        form = self.rect("studioForm", "session")
+        action_width = 158 if can_cancel else 94 if can_retry else 0
+        action_y = round(form["y"]) - self.parent_panel[1] - controls_height
+        if self.notice:
+            self.label("notice", self.notice, round(form["x"]) - self.parent_panel[0], action_y,
+                       round(form["w"]) - action_width - 8, 42, parent="panel",
+                       font=14, color="#ffb1ad")
+        if action_width:
+            x = round(form["x"] + form["w"]) - self.parent_panel[0] - action_width
+            stopping = can_cancel and self.canceling_generation == progress["generationId"]
+            self.button("cancel" if can_cancel else "retry",
+                        ("Stopping…" if stopping else "Stop generation") if can_cancel else "Retry",
+                        x, action_y, action_width,
+                        None if stopping else self.click(self.stop_generation if can_cancel else self.retry_generation),
+                        h=42, parent="panel", font=15, background="#18253a", radius=10,
+                        border="#9a5a59" if can_cancel else "#405573",
+                        color="#ffb1ad" if can_cancel else FG)
         self.web("prompt","textarea","studioInput","session",text=self.values.get("prompt",""),placeholder="Describe your app…",font=16,background="#0d1624",border="#465875",radius=10,padding=10)
         self.skin_button("voice","studioVoice",self.app_voice,"session")
         self.web("send","button","studioSend","session",self.click(self.generate),text="Send",background="#92ead5",color="#112735",radius=12,align="center")
@@ -622,10 +802,16 @@ class Interface:
             result["icon"]=self.session["icon"]
         return result
 
+    def retry_generation(self):
+        self.notice = ""
+        self.send("studio_retry", id=self.app_id)
+        self.render()
+
     def generate(self):
         text = self.values.get("prompt", "").strip()
-        if not text:
+        if not text or self.session.get("busy"):
             return
+        self.notice = ""
         self.send("studio_send", id=self.app_id, text=text, **self.draft_payload())
         self.values["prompt"] = ""
         self.patch(prompt={"text": ""})
@@ -638,7 +824,7 @@ class Interface:
             self.send("studio_voice_cancel" if cancel else "studio_voice_stop", id=self.app_id)
 
     def app_voice(self, event):
-        if event["event"] in ("press", "release"):
+        if event["event"] in ("press", "release") and not self.session.get("busy"):
             self.voice(event["event"] == "press")
 
     def app_settings_page(self):
@@ -687,39 +873,69 @@ class Interface:
         else:
             self.send("studio_settings",id=self.app_id,settings=settings)
 
-    def open_runtime(self, ident):
-        print(f"[LVGL] Opening app {ident}", file=sys.stderr, flush=True)
-        self.return_page="session" if self.page=="session" else "apps"
-        self.exit_mask=False
-        self.app_id = ident
-        self.send("studio_runtime_open", id=ident)
+    def chromium_status(self):
+        if self.browser_warm:
+            return {"text": "Chromium · Ready", "color": "#92ead5"}
+        if not self.browser_prewarm and self.browser_started_at is None:
+            return {"text": "Chromium · Idle", "color": "#a9b7ca"}
+        elapsed = int(time.monotonic() - self.browser_started_at) if self.browser_started_at is not None else 0
+        minutes, seconds = divmod(elapsed, 60)
+        return {"text": f"Chromium · Loading {minutes:02d}:{seconds:02d}", "color": "#a9b7ca"}
 
-    def runtime_page(self):
-        if not self.runtime:
+    def refresh_chromium_footer(self):
+        if self.native is None or self.browser_request or self.page not in ("chat", "apps"):
             return
-        # Same hidden left-edge exit interaction as the web application surface.
-        for spec in self.runtime["widgets"]:
-            self.widgets.append(dict(spec))
-            if spec.get("method"):
-                self.handlers[spec["id"]] = lambda e, method=spec["method"]: self.backend(
-                    method, {"id": e["id"], "value": e.get("value"), "text": e.get("text")}) if e["event"] in ("click", "change") else None
-        if self.exit_mask:
-            width,height=self.viewport()
-            self.widget("exit_shade","gradient",0,0,width,height,background="#000000",callback=self.click(self.dismiss_exit))
-            self.button("host_back","‹  Exit",8,height-63,100,self.click(lambda:self.navigate(self.return_page)),h=55,font=20,radius=15,background="#111826",border="#354052")
+        status = self.chromium_status()
+        if status["text"] != self.chromium_footer_text:
+            self.chromium_footer_text = status["text"]
+            self.patch(chromium_status=status)
 
-    def dismiss_exit(self):
-        self.exit_mask=False
+    def browser_root(self):
+        root = os.getenv("WHISPLAY_HAT_PLUS_APP_BROWSER_ROOT")
+        if root and Path(root, "usr/local/sbin/whisplay-kiosk-session").is_file():
+            return root
+        return None
+
+    def schedule_browser_start(self, delay):
+        if self.browser_prewarm and self.browser is None and self.browser_start_at is None and self.browser_root():
+            self.browser_start_at = time.monotonic() + delay
+
+    def start_browser(self, root):
+        self.browser_start_at = None
+        self.browser_started_at = time.monotonic()
+        port = int(os.getenv("WHISPLAY_HAT_PLUS_PORT", "17881"))
+        self.stop_native()
+        try:
+            self.browser = subprocess.Popen(
+                ["/usr/sbin/chroot", root, "/usr/local/sbin/whisplay-kiosk-session",
+                 f"http://127.0.0.1:{port}/?appKiosk=1", "background"],
+                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=sys.stderr,
+                start_new_session=True, text=True,
+            )
+            threading.Thread(target=self.read_lines, args=(self.browser.stdout, "browser"), daemon=True).start()
+        except OSError as error:
+            self.browser_started_at = None
+            print(f"[LVGL] Chromium startup failed: {error}", file=sys.stderr, flush=True)
+            if self.browser_request:
+                self.send("studio_browser_cancel", id=self.browser_request)
+            self.resume_native("Chromium could not be started.")
+            self.schedule_browser_start(15)
+
+    def open_browser(self, ident):
+        root = self.browser_root()
+        if not root:
+            self.notice = "Install the Chromium kiosk runtime before opening HTML apps."
+            self.render()
+            return
+        if self.browser_request:
+            return
+        self.browser_request = ident
+        self.browser_deadline = time.monotonic() + (90 if self.browser_warm else 480)
+        self.send("studio_chat_active", active=False)
         self.render()
-
-    def backend(self, method, params=None):
-        now = time.monotonic()
-        if now < self.backend_next or not self.runtime:
-            return
-        self.backend_next = now + .016
-        request_id = uuid.uuid4().hex
-        self.pending_backend[request_id] = now
-        self.send("studio_backend", id=self.app_id, requestId=request_id, method=method, params=params or {})
+        self.send("studio_browser_prepare", id=ident, rotation=self.rotation)
+        if self.browser is None:
+            self.start_browser(root)
 
     def host(self, message):
         kind = message.get("type")
@@ -778,6 +994,8 @@ class Interface:
             if self.page == "settings":
                 self.render()
         elif kind == "studio_list":
+            self.browser_warm = message.get("browserReady", False)
+            self.schedule_browser_start(1)
             self.apps = message.get("apps", [])
             self.coding_model = message.get("coding", {}).get("model", "")
             if self.page in ("chat","apps"):
@@ -785,6 +1003,8 @@ class Interface:
         elif kind == "studio_session" and message.get("session", {}).get("id") == self.app_id:
             self.session = message["session"]
             self.progress = message.get("progress")
+            if not self.session.get("busy"):
+                self.canceling_generation = None
             self.draft = False
             if self.page in ("session", "app_settings"):
                 self.render()
@@ -800,42 +1020,20 @@ class Interface:
             self.notice = "Saved"
             self.page = "session"
             self.render()
-        elif kind == "studio_runtime_opened":
-            print(f"[LVGL] App opened: {message.get('id')}", file=sys.stderr, flush=True)
-            if message.get("mode") != "lvgl" or not message.get("scene"):
-                self.notice = "This app belongs to another interface."
-                self.send("studio_runtime_close", id=self.app_id)
-                self.render()
-                return
-            self.runtime = message["scene"]
-            self.page = "runtime"
-            self.send("studio_chat_active", active=False)
-            self.render()
-            self.backend("init")
-            self.next_tick = time.monotonic() + self.runtime.get("tickMs", 1000) / 1000
-        elif kind == "studio_backend":
-            self.pending_backend.pop(message.get("requestId"), None)
-            result = message.get("result")
-            if not self.runtime or not isinstance(result, dict):
-                return
-            if "scene" in result:
-                self.runtime = result["scene"]
-                self.render()
-            if "updates" in result:
-                for widget in self.runtime["widgets"]:
-                    if widget["id"] in result["updates"]:
-                        widget.update(result["updates"][widget["id"]])
-                self.output({"cmd": "patch", "updates": result["updates"]})
-            if "led" in result:
-                self.send("studio_hardware", id=self.app_id, action="led", color=result["led"])
-            if "tone" in result:
-                self.send("studio_hardware", id=self.app_id, action="tone", **result["tone"])
-            if result.get("sensors"):
-                self.send("studio_hardware", id=self.app_id, action="start_sensors")
-        elif kind == "studio_hardware" and self.runtime:
-            payload = message.get("payload", {})
-            if payload.get("event") in ("button", "sensors"):
-                self.backend(payload["event"], payload)
+        elif kind == "studio_browser_status":
+            ready = message.get("ready", False)
+            if self.browser_warm and not ready and self.browser is not None:
+                self.browser_started_at = time.monotonic()
+            self.browser_warm = ready
+            self.refresh_chromium_footer()
+        elif kind == "studio_browser_ready" and self.browser_request and message.get("id") == self.browser_request:
+            if not self.browser_foreground:
+                self.browser_warm = True
+                self.stop_native()
+                self.switch_vt(7)
+                self.browser_foreground = True
+        elif kind == "studio_browser_exited" and self.browser_request and message.get("id") == self.browser_request:
+            self.resume_native(message.get("error") or "")
         elif kind == "transport":
             self.notice = message.get("message", "")
             self.render()
@@ -864,7 +1062,21 @@ class Interface:
 
     def run(self):
         try:
-            while self.native.poll() is None:
+            while self.browser is not None or (self.native is not None and self.native.poll() is None):
+                if self.browser is not None and self.browser.poll() is not None:
+                    self.stop_browser()
+                    if self.browser_request:
+                        self.send("studio_browser_cancel", id=self.browser_request)
+                    self.resume_native("Chromium closed.")
+                    self.schedule_browser_start(15)
+                if self.browser_start_at is not None and time.monotonic() >= self.browser_start_at:
+                    self.browser_start_at = None
+                    root = self.browser_root()
+                    if self.browser is None and root:
+                        self.start_browser(root)
+                if self.browser_request and not self.browser_foreground and time.monotonic() >= self.browser_deadline:
+                    self.send("studio_browser_cancel", id=self.browser_request)
+                    self.resume_native("Chromium did not finish loading.")
                 try:
                     kind, event = self.events.get(timeout=.05)
                 except queue.Empty:
@@ -873,36 +1085,28 @@ class Interface:
                     break
                 if kind == "host":
                     self.host(event)
-                elif kind == "touch":
+                elif kind == "browser" and event.get("event") == "display_ready" and self.native is None:
+                    self.switch_vt(1)
+                    self.start_native()
+                elif kind == "touch" and self.native is not None:
                     if event["event"] == "page":
                         self.navigate("apps" if event.get("index")==1 else "chat")
-                    if event["event"] == "swipe":
-                        if self.page=="runtime" and event.get("direction")=="right" and event.get("startX",999)<=28:
-                            self.exit_mask=True;self.render()
                     if event["event"] == "change":
                         self.values[event["id"]] = event.get("text", event.get("value"))
                     callback = self.handlers.get(event.get("id"))
                     if callback:
                         callback(event)
+                if self.page == "apps" and not self.browser_warm:
+                    self.refresh_chromium_footer()
                 if self.page == "chat":
                     self.media()
-                    if self.chat_dirty and time.monotonic()>=self.chat_next:
+                    if not self.browser_request and self.chat_dirty and time.monotonic()>=self.chat_next:
                         self.chat_dirty=False
                         self.chat_next=time.monotonic()+.08
                         self.refresh_chat()
-                if self.runtime and time.monotonic() >= self.next_tick:
-                    self.next_tick = time.monotonic() + self.runtime.get("tickMs", 1000) / 1000
-                    self.backend("tick")
-                if len(self.pending_backend) > 16:
-                    self.pending_backend.clear()
         finally:
-            print(f"[LVGL] Renderer exited: {self.native.poll()}", file=sys.stderr, flush=True)
-            self.native.terminate()
-            try:
-                self.native.wait(timeout=4)
-            except subprocess.TimeoutExpired:
-                self.native.kill()
-                self.native.wait()
+            self.stop_browser()
+            self.stop_native()
 
 
 if __name__ == "__main__":

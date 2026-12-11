@@ -164,12 +164,30 @@ To disable automatic startup, stop the service and remove
 In LVGL mode the HTTP root does not serve the Web interface. An HTTP 404 at
 `http://127.0.0.1:17881/` is not a frontend startup failure.
 
-## Optional: use the Web interface
+## Run generated HTML apps
 
-To use Web instead, install the browser packages below, then change
-`WHISPLAY_HAT_PLUS_UI=web` in `.env` and restart the service using the
-stop/start commands above. Web and LVGL generated apps are separate:
-each interface lists and runs only its own apps.
+App Studio generates HTML apps in both interfaces. In LVGL mode, install the
+Chromium and Xorg runtime below and restart the chatbot. By default, Chromium
+starts in the background after LVGL starts. The Apps footer shows Loading with
+an elapsed timer until Chromium connects, then Ready. If Chromium is still
+starting when you open an app, the LVGL loading page offers Back.
+
+To start Chromium only when you first open an HTML app, run
+`whisplay configure` and choose **Coding → LVGL Chromium prewarm → Set false**.
+You can also set the value directly in `.env`.
+Restart the chatbot to apply it. The Apps footer shows Idle before that launch.
+
+```dotenv
+WHISPLAY_HAT_PLUS_CHROMIUM_PREWARM=false
+```
+
+Inside a running app, swipe inward from the screen's left edge to show the
+mask and the Exit button at the lower left. Exit returns to LVGL and leaves
+Chromium running for the next app. Existing native app records remain on
+disk. Generate a new HTML version to use one in App Studio.
+
+To use the full Web interface, set `WHISPLAY_HAT_PLUS_UI=web` in `.env` and
+restart the chatbot. The two interfaces use the same HTML app library.
 
 The browser runs in a separate Debian root at `/opt/whisplay-debian`.
 This keeps the graphical packages independent of the chatbot release runtime.

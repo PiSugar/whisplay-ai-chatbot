@@ -1,6 +1,8 @@
 #!/bin/sh
 set -eu
 name=whisplay-kiosk
+url=${1:-http://127.0.0.1:17881/}
+keep_browser=${2:-}
 id "$name" >/dev/null 2>&1 || useradd --create-home --shell /bin/sh "$name"
 export HOME=/home/$name DISPLAY=:0 XDG_RUNTIME_DIR=/run/$name
 install -d -m 700 -o "$name" -g "$name" "$XDG_RUNTIME_DIR"
@@ -25,7 +27,12 @@ test -c "$touch_device"
 sed "s|/dev/input/by-path/platform-ff050000.i2c-event|$touch_device|" /etc/X11/whisplay-plus.conf > /etc/X11/whisplay-plus-active.conf
 /usr/lib/xorg/Xorg :0 vt7 -nocursor -noreset -nolisten tcp -auth "$XAUTHORITY" -config /etc/X11/whisplay-plus-active.conf >/tmp/whisplay-xorg.log 2>&1 &
 xp=$!
-trap 'kill "$xp" 2>/dev/null || true' EXIT
+cleanup() {
+    if [ -n "${browser:-}" ]; then kill "$browser" 2>/dev/null || true; fi
+    kill "$xp" 2>/dev/null || true
+    wait "$xp" 2>/dev/null || true
+}
+trap cleanup EXIT
 trap 'exit 0' TERM INT
 for i in $(seq 1 30); do
     xdpyinfo >/dev/null 2>&1 && break
@@ -33,4 +40,9 @@ for i in $(seq 1 30); do
     sleep 1
 done
 xdpyinfo >/dev/null
-setpriv --reuid="$name" --regid="$name" --init-groups env USER="$name" LOGNAME="$name" dbus-run-session -- chromium --renderer-process-limit=2 --ozone-platform=x11 --disable-gpu --disable-dev-shm-usage --disable-background-networking --disable-component-update --no-first-run --no-default-browser-check --disable-translate --password-store=basic --kiosk --window-position=0,0 --window-size=480,640 --app=http://127.0.0.1:17881/
+if [ "$keep_browser" = background ]; then
+    printf '%s\n' '{"event":"display_ready"}'
+fi
+setpriv --reuid="$name" --regid="$name" --init-groups env USER="$name" LOGNAME="$name" dbus-run-session -- chromium --renderer-process-limit=2 --ozone-platform=x11 --disable-gpu --disable-dev-shm-usage --disable-background-networking --disable-component-update --no-first-run --no-default-browser-check --disable-translate --password-store=basic --kiosk --window-position=0,0 --window-size=480,640 --app="$url" >&2 &
+browser=$!
+wait "$browser"

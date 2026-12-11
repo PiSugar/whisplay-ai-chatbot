@@ -6,6 +6,9 @@ const appDefaults = `<style>
 <script>
 (() => {
   let gesture, suppressClick = false;
+  addEventListener('DOMContentLoaded', () => {
+    parent.postMessage({ type: 'whisplay_app_document_ready', path: location.pathname }, '*');
+  }, { once: true });
   const ignored = 'input, textarea, select, canvas, [contenteditable], [role="slider"], [data-whisplay-no-drag]';
   addEventListener('pointerdown', event => {
     suppressClick = false;

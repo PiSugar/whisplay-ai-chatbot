@@ -74,8 +74,10 @@ parent.postMessage({ type: "whisplay_app_system" }, "*");
 The status message returns `{ type, batteryLevel, battery, networkConnected }`. The
 system message returns `{ type, system }`, which includes `board`, `platform`,
 `kernel`, `architecture`, `cpuCount`, `cpuModel` (string or null), `loadavg`,
-`uptimeSeconds`, and `memory`. The three `loadavg` values are system load averages
-over 1, 5, and 15 minutes. The `memory` object reports `total`, `free`,
+`uptimeSeconds`, and `memory`. `cpuPercent` reports total CPU utilization from
+sampled CPU time, and `cpuCorePercents` reports percentages per logical CPU.
+A value can be null until two samples are available. The three `loadavg` values
+are system load averages over 1, 5, and 15 minutes. The `memory` object reports `total`, `free`,
 `available`, and `used` in bytes. The flat byte counters are available for
 compatibility. System information is available once per second while the app owns
 the runtime. Verify `event.source === parent` on replies.

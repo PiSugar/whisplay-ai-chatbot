@@ -58,6 +58,8 @@ const volumeSlider = document.getElementById("volumeSlider");
 const volumeValue = document.getElementById("volumeValue");
 const autoListeningToggle = document.getElementById("autoListeningToggle");
 const autoListeningError = document.getElementById("autoListeningError");
+const kioskAppParams = new URLSearchParams(window.location.search);
+const isAppKiosk = kioskAppParams.get("appKiosk") === "1";
 const rotationSetting = document.getElementById("rotationSetting");
 const rotationOptions = [...rotationSetting.querySelectorAll("input")];
 const rotationError = document.getElementById("rotationError");
@@ -592,7 +594,7 @@ function sendButton(action) {
 }
 
 function isChatActive() {
-  return hatPlusShell.dataset.tab !== "apps" && !cameraModeActive &&
+  return !isAppKiosk && hatPlusShell.dataset.tab !== "apps" && !cameraModeActive &&
     !menuOverlay.classList.contains("open") && !conversationOverlay.classList.contains("open");
 }
 
@@ -941,7 +943,7 @@ function applyScreenRotation(value) {
 }
 
 try {
-  applyScreenRotation(localStorage.getItem(rotationStorageKey));
+  applyScreenRotation(isAppKiosk ? "0" : localStorage.getItem(rotationStorageKey));
 } catch (error) {
   console.warn("[HatPlusDisplay] Failed to load screen rotation:", error);
   applyScreenRotation("0");

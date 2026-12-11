@@ -23,7 +23,7 @@ import {
 import type { Status } from "./display";
 import type { ConversationRequest, ConversationResponse } from "../type/conversation";
 
-import { AppStudioWeb, isMatchingBrowserOrigin } from "./app-studio-web";
+import { AppStudioWeb, isLocalAppRequest, isMatchingBrowserOrigin } from "./app-studio-web";
 import { noAppHardware, type AppHardware } from "./hat-plus-app-hardware";
 import { getPiSugarBattery } from "./battery";
 import type { AppVoiceCapture } from "../core/app-studio/studio";
@@ -110,10 +110,13 @@ export class HatPlusDisplayServer implements WebAudioBridgeServer {
     });
     this.app.use(this.router.routes());
     this.app.use(this.router.allowedMethods());
-    if (hatPlusUiMode() === "web") {
-      this.app.use(serve(staticRoot));
-      this.app.use(serve(path.resolve(staticRoot, "../shared")));
+    if (hatPlusUiMode() === "lvgl") {
+      this.app.use(async (ctx, next) => {
+        if (isLocalAppRequest(ctx.req)) await next();
+      });
     }
+    this.app.use(serve(staticRoot, { index: false }));
+    this.app.use(serve(path.resolve(staticRoot, "../shared"), { index: false }));
 
     this.server = http.createServer(this.app.callback());
     this.wsServer = new WebSocketServer({
@@ -210,7 +213,12 @@ export class HatPlusDisplayServer implements WebAudioBridgeServer {
 
   private registerRoutes(staticRoot: string): void {
     this.router.get("/", (ctx) => {
-      if (hatPlusUiMode() === "lvgl") { ctx.status = 404; return; }
+      if (hatPlusUiMode() === "lvgl" &&
+        (!isLocalAppRequest(ctx.req) ||
+          ctx.query.appKiosk !== "1")) {
+        ctx.status = 404;
+        return;
+      }
       ctx.set("Cache-Control", "no-store");
       ctx.type = "text/html";
       ctx.body = fs.createReadStream(path.join(staticRoot, "index.html"));

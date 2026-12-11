@@ -246,13 +246,17 @@
             <span class="studio-stop" aria-hidden="true"></span>
           </button>
           <textarea id="studioInput" aria-label="App request" placeholder="Describe your app…" rows="1" maxlength="4000"></textarea>
+          <button id="studioInputKeyboard" type="button" class="studio-keyboard-toggle" aria-label="App request keyboard" aria-expanded="false" aria-controls="studioKeyboard">⌨</button>
           <button id="studioSend" type="submit">Send</button>
         </form>
       </div>
       <div id="studioAppSettings" class="studio-app-settings" hidden>
         <form id="studioSettingsForm">
           <label for="studioName">Name</label>
-          <input id="studioName" type="text" maxlength="60" required />
+          <div class="studio-name-field">
+            <input id="studioName" type="text" maxlength="60" required />
+            <button id="studioNameKeyboard" type="button" class="studio-keyboard-toggle" aria-label="App name keyboard" aria-expanded="false" aria-controls="studioKeyboard">⌨</button>
+          </div>
           <div class="studio-appearance">
             <span class="studio-card-icon" id="studioIconPreview" aria-hidden="true"></span>
             <div>
@@ -288,6 +292,7 @@
         </div>
         <p id="studioSettingsError" class="studio-status studio-error" role="status" hidden></p>
       </div>
+      <div id="studioKeyboard" class="studio-keyboard" role="group" aria-label="On-screen keyboard" hidden></div>
     </div>
   </dialog>
 

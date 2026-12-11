@@ -673,9 +673,11 @@ ZWJ, skin-tone, flag and keycap sequences. It draws Web-colored user/assistant
 bubbles into temporary PNGs; native image patches update streamed messages
 without rebuilding the page and preserve scroll position away from the bottom.
 Settings and conversation-list vertical scrolling never dismisses their panel.
-A left-edge right swipe reveals the native gradient exit mask and bottom Exit.
-App Studio selects its prompt and model output tool from the active UI mode:
-LVGL accepts scenes, Web accepts HTML, and records remain isolated by mode.
+App Studio generates HTML in both interfaces. With the Chromium runtime
+installed, LVGL starts Chromium in the background by default. Set
+`WHISPLAY_HAT_PLUS_CHROMIUM_PREWARM=false` in `.env` to start it on the first
+HTML app open. A left-edge swipe reveals the running app’s exit mask and
+bottom-left Exit button, and Chromium stays available for later apps.
 Settings displays the interface mode read-only; change `.env` and restart to switch.
 
 The Buildroot clock service example `docs/luckfox-kiosk/S98whisplay-time` uses rdate with NIST fallback, retries until networking is available, and synchronizes hourly to keep TLS certificates and cloud request signatures valid.
