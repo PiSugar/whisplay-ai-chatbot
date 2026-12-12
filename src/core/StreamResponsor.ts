@@ -21,6 +21,7 @@ export class StreamResponser {
   private textCallback?: TextCallback;
   private sentencePlayCallback?: SentencePlayCallback;
   private partialContent: string = "";
+  private partialEnded = false;
   private playEndResolve: () => void = () => {};
   private speakQueue: {
     sentenceIndex: number;
@@ -156,7 +157,7 @@ export class StreamResponser {
         this.playEndResolve();
         this.speakQueue.length = 0;
         this.speakQueue = [];
-        this.displaySentences.length = 0;
+        if (this.partialEnded) this.displaySentences.length = 0;
         this.hasStartedTTS = false;
         this.firstTTSPromise = null;
         this.pendingTTSQueue.length = 0;
@@ -213,6 +214,7 @@ export class StreamResponser {
   };
 
   partial = (text: string): void => {
+    this.partialEnded = false;
     this.partialContent += text;
     // replace newlines with spaces
     this.partialContent = this.partialContent.replace(/\n/g, " ");
@@ -251,7 +253,7 @@ export class StreamResponser {
     this.partialContent = remaining;
   };
 
-  endPartial = (): void => {
+  flushPartial = (): void => {
     if (this.partialContent) {
       this.parsedSentences.push(this.partialContent);
       this.displaySentences.push(this.partialContent);
@@ -270,8 +272,14 @@ export class StreamResponser {
       }
       this.partialContent = "";
     }
+  };
+
+  endPartial = (): void => {
+    this.flushPartial();
+    this.partialEnded = true;
     this.textCallback?.(this.displaySentences.join(" "));
     this.parsedSentences.length = 0;
+    if (!this.isPlaying) this.displaySentences.length = 0;
   };
 
   getPlayEndPromise = (): Promise<void> => {
@@ -289,6 +297,7 @@ export class StreamResponser {
     this.speakQueue = [];
     this.speakQueue.length = 0;
     this.partialContent = "";
+    this.partialEnded = false;
     this.parsedSentences.length = 0;
     this.displaySentences.length = 0;
     this.isPlaying = false;

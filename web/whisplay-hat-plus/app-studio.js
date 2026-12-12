@@ -37,6 +37,15 @@
   const voice = byId("studioVoice");
   const input = byId("studioInput");
   const send = byId("studioSend");
+  const keyboard = byId("studioKeyboard");
+  const keyboardToggles = new Map([
+    [input, byId("studioInputKeyboard")],
+    [nameField, byId("studioNameKeyboard")],
+  ]);
+  const letterRows = ["qwertyuiop", "asdfghjkl", "zxcvbnm"];
+  const symbolRows = ["1234567890", "@#$%&-+()", ".,!?:;/"];
+  let keyboardField;
+  let keyboardMode = "letters";
   const runtime = byId("studioRuntime");
   const frame = byId("studioFrame");
   const exitEdge = byId("studioExitEdge");
@@ -89,6 +98,102 @@
   const defaultIcon = { symbol: "initial", color: "teal" };
   const pickers = [iconSymbol, iconColor];
   let cancelTilePress;
+
+  function closeKeyboard() {
+    if (!keyboardField) return;
+    keyboardField.removeAttribute("inputmode");
+    keyboardToggles.get(keyboardField).setAttribute("aria-expanded", "false");
+    keyboardField = undefined;
+    keyboard.hidden = true;
+  }
+
+  function renderKeyboard() {
+    const symbols = keyboardMode === "symbols";
+    const shifted = keyboardMode === "shift";
+    const rows = (symbols ? symbolRows : letterRows).map(row =>
+      [...(shifted ? row.toUpperCase() : row)].map(key => [key, key]));
+    if (!symbols) rows[2].unshift(["shift", "⇧", "Shift"]);
+    rows[2].push(["backspace", "⌫", "Backspace"]);
+    rows.push([["mode", symbols ? "ABC" : "123", symbols ? "Letters" : "Numbers and symbols"],
+      ["space", "Space"], ...(keyboardField === input ? [["newline", "↵", "New line"]] : []), ["done", "Done"]]);
+    keyboard.replaceChildren(...rows.map(keys => {
+      const row = document.createElement("div");
+      row.className = "studio-keyboard-row";
+      for (const [key, label, description] of keys) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.dataset.key = key;
+        button.textContent = label;
+        if (description) button.setAttribute("aria-label", description);
+        if (key === "shift") button.setAttribute("aria-pressed", String(shifted));
+        row.append(button);
+      }
+      return row;
+    }));
+  }
+
+  function openKeyboard(field) {
+    if (field.disabled || keyboardField === field) return;
+    closeKeyboard();
+    keyboardField = field;
+    keyboardMode = "letters";
+    field.inputMode = "none";
+    keyboardToggles.get(field).setAttribute("aria-expanded", "true");
+    renderKeyboard();
+    keyboard.hidden = false;
+    if (field === nameField) settings.scrollTop = 0;
+    field.focus({ preventScroll: true });
+  }
+
+  for (const [field, toggle] of keyboardToggles) {
+    field.addEventListener("pointerdown", event => {
+      if (event.pointerType === "touch" && !field.disabled) field.inputMode = "none";
+    });
+    field.addEventListener("click", event => {
+      if (event.pointerType === "touch" || field.inputMode === "none") openKeyboard(field);
+    });
+    field.addEventListener("pointercancel", () => {
+      if (keyboardField !== field) field.removeAttribute("inputmode");
+    });
+    toggle.addEventListener("click", () => {
+      if (keyboardField === field) closeKeyboard();
+      else openKeyboard(field);
+    });
+  }
+
+  keyboard.addEventListener("pointerdown", event => event.preventDefault());
+  keyboard.addEventListener("click", event => {
+    const key = event.target.closest("button")?.dataset.key;
+    const field = keyboardField;
+    if (!key || !field || field.disabled) return;
+    field.focus({ preventScroll: true });
+    if (key === "done") {
+      keyboardToggles.get(field).focus({ preventScroll: true });
+      closeKeyboard();
+      return;
+    }
+    if (key === "shift" || key === "mode") {
+      keyboardMode = key === "shift" && keyboardMode === "letters" ? "shift" :
+        key === "mode" && keyboardMode !== "symbols" ? "symbols" : "letters";
+      renderKeyboard();
+      return;
+    }
+    let start = field.selectionStart;
+    const end = field.selectionEnd;
+    const deleting = key === "backspace";
+    if (deleting && start === end && start > 0) {
+      start -= ([...field.value.slice(0, start)].at(-1) || "").length;
+    }
+    const text = deleting ? "" : key === "space" ? " " : key === "newline" ? "\n" : key;
+    if ((start === end && !text) || field.value.length - (end - start) + text.length > field.maxLength) return;
+    field.setRangeText(text, start, end, "end");
+    field.dispatchEvent(new InputEvent("input", { bubbles: true, data: deleting ? null : text,
+      inputType: deleting ? "deleteContentBackward" : key === "newline" ? "insertLineBreak" : "insertText" }));
+    if (!deleting && keyboardMode === "shift") {
+      keyboardMode = "letters";
+      renderKeyboard();
+    }
+  });
 
   function selectTab(tab, focus = false) {
     const appsSelected = tab === "apps";
@@ -143,6 +248,7 @@
     if (runtimeSession && runtime.hidden) exitApp(false);
     if (voiceState !== "idle") sendJson({ type: "studio_voice_cancel", id: sessionId });
     clearTitlePress();
+    closeKeyboard();
     dialog.close();
     stopTypingReply();
     settingsPending = false;
@@ -224,6 +330,7 @@
 
   function showSettings(focusName = false) {
     if (settingsButton.disabled || !settings.hidden) return;
+    closeKeyboard();
     const info = creating ? draftSettings : session;
     nameField.value = info?.title || titleText.textContent;
     iconSymbol.dataset.value = (info?.icon || defaultIcon).symbol;
@@ -241,6 +348,7 @@
   }
 
   function closeSettings(focus = true) {
+    if (keyboardField === nameField) closeKeyboard();
     for (const picker of pickers) picker.open = false;
     settings.hidden = true;
     settingsBack.hidden = true;
@@ -255,6 +363,8 @@
     if (settings.hidden) return;
     const locked = !connected || settingsPending;
     nameField.disabled = locked;
+    keyboardToggles.get(nameField).disabled = locked;
+    if (locked && keyboardField === nameField) closeKeyboard();
     saveSettings.disabled = locked || !nameField.value.trim() || !deleteConfirm.hidden;
     deleteArea.hidden = !session;
     deleteButton.disabled = deleteAccept.disabled = locked;
@@ -296,13 +406,22 @@
   }
 
   function showRunningApp() {
-    if (runtimeSession) dialog.close();
+    if (runtimeSession) {
+      closeKeyboard();
+      dialog.close();
+    }
     runtime.hidden = false;
     shell.inert = true;
     frame.title = session?.id === runningAppId ? session.title :
       apps.find(app => app.id === runningAppId)?.title || "Generated app";
     frame.src = `/generated-app/${encodeURIComponent(runningAppId)}/${runningAppRevision}/index.html`;
     runtime.focus({ preventScroll: true });
+  }
+
+  if (isAppKiosk) {
+    document.body.classList.add("studio-kiosk-app");
+    shell.hidden = true;
+
   }
 
   function setExitMask(open) {
@@ -313,6 +432,10 @@
   }
 
   function exitApp(restoreSession = true) {
+    if (isAppKiosk) {
+      if (runningAppId) sendJson({ type: "studio_browser_exit", id: runningAppId });
+      return;
+    }
     const target = runtimeSession;
     const appId = runningAppId;
     runtimeSession = undefined;
@@ -339,6 +462,10 @@
 
   window.addEventListener("message", event => {
     if (runtime.hidden || event.source !== frame.contentWindow || event.origin !== "null") return;
+    if (isAppKiosk && event.data?.type === "whisplay_app_document_ready" &&
+        event.data.path === frame.getAttribute("src")) {
+      sendJson({ type: "studio_browser_ready", id: runningAppId });
+    }
     if (event.data?.type === "whisplay_app_exit") exitApp();
     if (event.data?.type === "whisplay_app_system") sendJson({ type: "studio_system", id: runningAppId });
     if (event.data?.type === "whisplay_app_backend") {
@@ -440,6 +567,8 @@
     renderSettings();
     voice.disabled = !canSend || voiceState === "starting" || voiceState === "transcribing";
     input.disabled = !canSend || voiceState !== "idle";
+    keyboardToggles.get(input).disabled = input.disabled;
+    if (input.disabled && keyboardField === input) closeKeyboard();
     send.disabled = input.disabled || !input.value.trim();
     const recording = voiceState === "recording";
     voice.classList.toggle("recording", recording);
@@ -579,6 +708,10 @@
   window.whisplayStudio = {
     connected() {
       connected = true;
+      if (isAppKiosk) {
+        sendJson({ type: "studio_browser_register" });
+        return;
+      }
       restoreDraftSession = Boolean(sessionId && creating);
       sendJson({ type: "studio_list" });
       if (sessionId && !creating) sendJson({ type: "studio_session", id: sessionId });
@@ -586,7 +719,11 @@
     },
     disconnected() {
       connected = false;
-      if (runningAppId) exitApp();
+      if (isAppKiosk) {
+        runningAppId = undefined;
+        runtime.hidden = true;
+        frame.removeAttribute("src");
+      } else if (runningAppId) exitApp();
       pending = false;
       progress = undefined;
       cancelingBuild = undefined;
@@ -598,7 +735,15 @@
       renderSession();
     },
     receive(message) {
-      if (message.type === "studio_list") {
+      if (isAppKiosk && message.type === "studio_browser_open") {
+        applyScreenRotation(String(message.rotation));
+        launch({ id: message.id });
+      } else if (isAppKiosk && message.type === "studio_browser_reset" && runningAppId === message.id) {
+        runningAppId = undefined;
+        runtime.hidden = true;
+        frame.removeAttribute("src");
+        setExitMask(false);
+      } else if (message.type === "studio_list") {
         localStudio = true;
         available = message.available;
         apps = message.apps;
@@ -700,6 +845,10 @@
   byId("studioClose").addEventListener("click", closeSession);
   dialog.addEventListener("cancel", event => {
     event.preventDefault();
+    if (keyboardField) {
+      closeKeyboard();
+      return;
+    }
     const picker = pickers.find(item => item.open);
     if (picker) {
       picker.open = false;
@@ -765,6 +914,7 @@
     renderSettings();
   });
   deleteButton.addEventListener("click", () => {
+    closeKeyboard();
     deleteButton.hidden = true;
     deleteConfirm.hidden = false;
     settingsError.hidden = true;

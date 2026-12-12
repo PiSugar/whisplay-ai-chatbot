@@ -631,6 +631,7 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
               ctx.musicDisplayText = result.replace(/^\[success\]/, "").trim();
             }
             if (!result) {
+              ctx.streamResponser.flushPartial();
               ctx.appendToolCallDisplay(functionName);
             } else if (
               functionName === "runCommand" &&
