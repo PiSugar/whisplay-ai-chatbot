@@ -1,0 +1,389 @@
+import dotenv from "dotenv";
+import * as fs from "fs";
+import * as path from "path";
+import { isEmpty } from "lodash";
+import moment from "moment";
+import { OpenAI, ClientOptions } from "openai";
+import {
+  maxToolRounds,
+  shouldResetChatHistory,
+  systemPrompt,
+  updateLastMessageTime,
+} from "../../config/llm-config";
+import { FunctionCall, Message, ToolReturnTag } from "../../type";
+import { combineFunction, formatToolResultsForLog } from "../../utils";
+import { llmFuncMap, llmTools } from "../../config/llm-tools";
+import {
+  ChatWithLLMStreamFunction,
+  SummaryTextWithLLMFunction,
+} from "../interface";
+import { chatHistoryDir } from "../../utils/dir";
+import {
+  consumePendingCapturedImgForChat,
+  hasPendingCapturedImgForChat,
+  getImageMimeType,
+} from "../../utils/image";
+import { proxyFetch } from "../proxy-fetch";
+import {
+  extractToolResponse,
+  stimulateStreamResponse,
+} from "../../config/common";
+import { compactMessagesForContextWindow } from "../context-window";
+
+dotenv.config();
+
+const atlaraApiKey = process.env.ATLARA_API_KEY || "";
+const atlaraModel =
+  process.env.ATLARA_LLM_MODEL || "DeepSeek-V4.1-Flash";
+const atlaraEnableTools =
+  (process.env.ATLARA_ENABLE_TOOLS || "true").toLowerCase() === "true";
+const useCapturedImageInChat =
+  (process.env.USE_CAPTURED_IMAGE_IN_CHAT || "false").toLowerCase() === "true";
+const atlaraUseStream =
+  (process.env.ATLARA_USE_STREAM || "true").toLowerCase() === "true";
+const atlaraMaxMessagesLength = parseInt(
+  process.env.ATLARA_MAX_MESSAGES_LENGTH || "0",
+  10,
+);
+
+const atlaraOptions: ClientOptions = {
+  apiKey: atlaraApiKey,
+  baseURL: "https://api.atlara.ai/v1",
+  fetch: proxyFetch as any,
+};
+
+const atlara = atlaraApiKey
+  ? new OpenAI(atlaraOptions)
+  : null;
+
+let atlaraModelContextCache: Record<string, number> | null = null;
+
+const resolveAtlaraContextWindow = async (): Promise<number | undefined> => {
+  if (!atlaraModelContextCache) {
+    atlaraModelContextCache = {};
+    // The public catalogue needs no key; /v1/models does.
+    const url = "https://api.atlara.ai/v1/model-catalogue";
+    try {
+      const response = await proxyFetch(url, {
+        signal: AbortSignal.timeout(10_000),
+      } as any);
+      const payload = await response.json();
+      for (const modelInfo of payload?.data || []) {
+        const contextLength = Number(modelInfo?.context_window);
+        if (modelInfo?.model_id && Number.isFinite(contextLength) && contextLength > 0) {
+          atlaraModelContextCache[modelInfo.model_id] = contextLength;
+        }
+      }
+    } catch (error: any) {
+      console.log(`[Atlara] Could not load ${url}:`, error.message);
+    }
+  }
+  return atlaraModelContextCache[atlaraModel];
+};
+
+const buildImageDataUrl = (imagePath: string): string => {
+  const mimeType = getImageMimeType(imagePath) || "image/jpeg";
+  const base64 = fs.readFileSync(imagePath).toString("base64");
+  return `data:${mimeType};base64,${base64}`;
+};
+
+const chatHistoryFileName = `atlara_chat_history_${moment().format(
+  "YYYY-MM-DD_HH-mm-ss",
+)}.json`;
+
+const messages: Message[] = [
+  {
+    role: "system",
+    content: systemPrompt,
+  },
+];
+
+const resetChatHistory = (): void => {
+  messages.length = 0;
+  messages.push({
+    role: "system",
+    content: systemPrompt,
+  });
+};
+
+const chatWithLLMStream: ChatWithLLMStreamFunction = async (
+  inputMessages: Message[] = [],
+  partialCallback: (partial: string) => void,
+  endCallback: () => void,
+  partialThinkingCallback?: (partialThinking: string) => void,
+  invokeFunctionCallback?: (functionName: string, result?: string) => void,
+  toolCallRounds = 0,
+): Promise<void> => {
+  const canCallTools = toolCallRounds < maxToolRounds;
+  if (!atlara) {
+    console.error("[Atlara] API key is not set.");
+    endCallback();
+    return;
+  }
+  if (shouldResetChatHistory()) {
+    resetChatHistory();
+  }
+  updateLastMessageTime();
+  let endResolve: () => void = () => {};
+  const promise = new Promise<void>((resolve) => {
+    endResolve = resolve;
+  }).finally(() => {
+    fs.writeFileSync(
+      path.join(chatHistoryDir, chatHistoryFileName),
+      JSON.stringify(messages, null, 2),
+    );
+  });
+  messages.push(...inputMessages);
+  // Trim messages to max length (keep first system prompt + last N messages)
+  if (
+    atlaraMaxMessagesLength > 0 &&
+    messages.length > atlaraMaxMessagesLength + 1
+  ) {
+    let start = messages.length - atlaraMaxMessagesLength;
+    // Include the initiating assistant call and all its parallel tool results.
+    while (start > 1 && messages[start].role === "tool") {
+      start--;
+    }
+    messages.splice(1, start - 1);
+  }
+  await compactMessagesForContextWindow({
+    provider: "atlara",
+    model: atlaraModel,
+    messages,
+    tools: atlaraEnableTools && canCallTools ? llmTools : undefined,
+    contextWindowResolver: resolveAtlaraContextWindow,
+    invokeFunctionCallback,
+  });
+
+  const lastUserMessage = [...inputMessages]
+    .reverse()
+    .find((msg) => msg.role === "user");
+  const capturedImagePath =
+    useCapturedImageInChat && lastUserMessage && hasPendingCapturedImgForChat()
+      ? consumePendingCapturedImgForChat()
+      : "";
+  const multimodalLastUserContent = capturedImagePath
+    ? [
+        {
+          type: "text",
+          text: lastUserMessage?.content || "",
+        },
+        {
+          type: "image_url",
+          image_url: {
+            url: buildImageDataUrl(capturedImagePath),
+          },
+        },
+      ]
+    : [
+        {
+          type: "text",
+          text: lastUserMessage?.content || "",
+        },
+      ];
+
+  const lastUserMessageIndex = messages
+    .map((msg, index) => ({ msg, index }))
+    .filter(({ msg }) => msg.role === "user")
+    .map(({ index }) => index)
+    .pop();
+
+  const requestMessages = messages.map((msg, index) => {
+    if (
+      capturedImagePath &&
+      msg.role === "user" &&
+      lastUserMessageIndex !== undefined &&
+      index === lastUserMessageIndex
+    ) {
+      return {
+        role: "user",
+        content: multimodalLastUserContent,
+      };
+    }
+    return {
+      role: msg.role,
+      content: msg.content,
+      ...(msg.tool_call_id ? { tool_call_id: msg.tool_call_id } : {}),
+      ...(msg.tool_calls ? { tool_calls: msg.tool_calls } : {}),
+    };
+  });
+
+  let answer = "";
+  let functionCalls: FunctionCall[] = [];
+  try {
+    if (atlaraUseStream) {
+      const chatCompletion = await atlara.chat.completions.create({
+        model: atlaraModel,
+        messages: requestMessages as any,
+        stream: true,
+        tools: atlaraEnableTools && canCallTools ? llmTools : undefined,
+      });
+      const functionCallsPackages: any[] = [];
+      for await (const chunk of chatCompletion) {
+        const delta = chunk.choices?.[0]?.delta;
+        if (!delta) continue;
+        if (delta.content) {
+          partialCallback(delta.content);
+          answer += delta.content;
+        }
+        if (delta.tool_calls) {
+          functionCallsPackages.push(...delta.tool_calls);
+        }
+      }
+      functionCalls = combineFunction(functionCallsPackages);
+    } else {
+      const chatCompletion = await atlara.chat.completions.create({
+        model: atlaraModel,
+        messages: requestMessages as any,
+        stream: false,
+        tools: atlaraEnableTools && canCallTools ? llmTools : undefined,
+      });
+      const msg = chatCompletion.choices?.[0]?.message;
+      if (msg) {
+        answer = msg.content || "";
+        partialCallback(answer);
+        // Complete tool calls have no streaming fragment index.
+        functionCalls = ((msg.tool_calls as any[]) || []).map(
+          (call: any, i: number) => ({ ...call, index: call.index ?? i }),
+        );
+      }
+    }
+  } catch (error: any) {
+    console.log("[Atlara] Error during chat completion:", error?.message);
+    endResolve();
+    endCallback();
+    return promise;
+  }
+  if (!atlaraEnableTools || !canCallTools) functionCalls = [];
+  messages.push({
+    role: "assistant",
+    content: answer,
+    tool_calls: isEmpty(functionCalls) ? undefined : functionCalls,
+  });
+  if (!isEmpty(functionCalls)) {
+    const results = await Promise.all(
+      functionCalls.map(async (call: FunctionCall) => {
+        const {
+          function: { arguments: argString, name },
+          id,
+        } = call;
+        let args: Record<string, any> = {};
+        try {
+          args = JSON.parse(argString || "{}");
+        } catch {
+          console.error(
+            `[Atlara] Error parsing arguments for function ${name}:`,
+            argString,
+          );
+        }
+        const func = llmFuncMap[name! as string];
+        invokeFunctionCallback?.(name! as string);
+        if (func) {
+          return [
+            id,
+            await func(args)
+              .then((res) => {
+                invokeFunctionCallback?.(name! as string, res);
+                return res;
+              })
+              .catch((err) => {
+                console.error(
+                  `[Atlara] Error executing function ${name}:`,
+                  err,
+                );
+                return `Error executing function ${name}: ${err.message}`;
+              }),
+          ];
+        } else {
+          console.error(`[Atlara] Function ${name} not found`);
+          return [id, `Function ${name} not found`];
+        }
+      }),
+    );
+
+    console.log("[Atlara] call results: ", formatToolResultsForLog(results, functionCalls));
+    const newMessages: Message[] = results.map(([id, result]: any) => ({
+      role: "tool",
+      content: result as string,
+      tool_call_id: id as string,
+    }));
+
+    const describeMessage = newMessages.find((msg) =>
+      msg.content.startsWith(ToolReturnTag.Response),
+    );
+    const responseContent = extractToolResponse(
+      describeMessage?.content || "",
+    );
+    if (responseContent) {
+      newMessages.push({ role: "assistant", content: responseContent });
+      // Keep the tool call, its results and the final reply together in history.
+      messages.push(...newMessages);
+      await stimulateStreamResponse({
+        content: responseContent,
+        partialCallback,
+        endResolve,
+        endCallback,
+      });
+      return;
+    }
+
+    await chatWithLLMStream(
+      newMessages,
+      partialCallback,
+      () => {
+        endResolve();
+        endCallback();
+      },
+      partialThinkingCallback,
+      invokeFunctionCallback,
+      toolCallRounds + 1,
+    );
+    return;
+  } else {
+    endResolve();
+    endCallback();
+  }
+  return promise;
+};
+
+const summaryTextWithLLM: SummaryTextWithLLMFunction = async (
+  text: string,
+  promptPrefix: string,
+): Promise<string> => {
+  if (!atlara) {
+    console.error("[Atlara] API key is not set. Using original text.");
+    return text;
+  }
+  const chatCompletion = await atlara.chat.completions
+    .create({
+      model: atlaraModel,
+      messages: [
+        {
+          role: "system",
+          content: promptPrefix,
+        },
+        {
+          role: "user",
+          content: text,
+        },
+      ],
+      stream: false,
+    })
+    .catch((error) => {
+      console.log("[Atlara] Error during summary request:", error.message);
+      return null;
+    });
+  if (!chatCompletion) {
+    return text;
+  }
+  if (chatCompletion.choices && chatCompletion.choices.length > 0) {
+    const summary = chatCompletion.choices[0].message?.content || "";
+    console.log("[Atlara] summary:", summary);
+    return summary;
+  } else {
+    console.log("[Atlara] No summary returned. Using original text.");
+    return text;
+  }
+};
+
+export default { chatWithLLMStream, resetChatHistory, summaryTextWithLLM };
