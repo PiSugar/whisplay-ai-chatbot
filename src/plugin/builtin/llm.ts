@@ -298,6 +298,22 @@ export function registerLLMPlugins(): void {
   } as LLMPlugin);
 
   pluginRegistry.register({
+    name: "atlara",
+    displayName: "Atlara LLM",
+    version: "1.0.0",
+    type: "llm",
+    description: "Atlara local-first AI API (OpenAI-compatible)",
+    activate: () => {
+      const mod = require("../../cloud-api/atlara/atlara-llm").default;
+      return {
+        chatWithLLMStream: mod.chatWithLLMStream,
+        resetChatHistory: mod.resetChatHistory,
+        summaryTextWithLLM: mod.summaryTextWithLLM,
+      };
+    },
+  } as LLMPlugin);
+
+  pluginRegistry.register({
     name: "image-tool-direct",
     displayName: "Image Tool Direct LLM",
     version: "1.0.0",
