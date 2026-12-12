@@ -19,10 +19,10 @@ whisplay_require_node || exit 1
 if [ ! -f "use_npm" ]; then
   if command -v yarn >/dev/null 2>&1; then
     echo "Using yarn to build the project."
-    if yarn --registry="$NPM_REGISTRY" && yarn build; then
-      exit 0
+    if yarn --registry="$NPM_REGISTRY"; then
+      exec yarn build
     fi
-    echo "WARNING: yarn failed. Falling back to npm."
+    echo "WARNING: yarn install failed. Falling back to npm."
   else
     echo "WARNING: yarn not found. Falling back to npm."
   fi

@@ -86,6 +86,8 @@ On a **Luckfox Lyra Zero W running Buildroot**, run `bash install_dependencies.s
    ```bash
    bash build.sh
    ```
+   At build time, the project checks the memory available to the Node.js process. With less than 512 MiB available, it skips TypeScript type checking. With 512 MiB or more, or when the available memory is unknown, it runs the full type check.
+
 5. Start the chatbot service:
    ```bash
    bash run_chatbot.sh

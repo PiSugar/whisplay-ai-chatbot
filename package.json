@@ -11,7 +11,7 @@
   "scripts": {
     "dev": "bash scripts/with-node.sh bash -c 'yarn build && yarn start'",
     "prebuild": "bash scripts/with-node.sh ./node_modules/.bin/patch-package --error-on-fail",
-    "build": "bash scripts/with-node.sh bash -c 'rm -rf dist && ./node_modules/.bin/tsc && node scripts/register-whisplay-daemon-app.js'",
+    "build": "bash scripts/with-node.sh bash scripts/build-typescript.sh && bash scripts/with-node.sh node scripts/register-whisplay-daemon-app.js",
     "start": "bash scripts/with-node.sh node dist/index.js",
     "index-knowledge": "bash scripts/with-node.sh node -r ts-node/register -r tsconfig-paths/register dist/index-knowledge.js",
     "configure-env": "bash scripts/with-node.sh node -r ts-node/register -r tsconfig-paths/register dist/configure-env.js",

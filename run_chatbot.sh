@@ -30,6 +30,11 @@ fi
 # Older service units can still have the previous NVM version on PATH.
 source "$(dirname "${BASH_SOURCE[0]}")/scripts/with-node.sh"
 whisplay_require_node || exit 1
+cd "$project_root" || exit 1
+if [ ! -f dist/index.js ]; then
+  echo "Missing dist/index.js. Run 'bash build.sh' in $project_root and check that it succeeds before starting the chatbot." >&2
+  exit 1
+fi
 
 # Find the unified Whisplay sound card first; keep legacy names as fallback.
 card_index=""
@@ -53,7 +58,6 @@ fi
 echo "===== Start time: $(date) =====" 
 echo "Current user: $(whoami)" 
 echo "Working directory: $(pwd)" 
-working_dir=$(pwd)
 echo "PATH: $PATH" 
 if command -v python3 >/dev/null 2>&1; then
   echo "Python version: $(python3 --version)"
@@ -68,7 +72,6 @@ fi
 
 # Start the service
 echo "Starting Node.js application..."
-cd $working_dir
 
 get_env_value() {
   if grep -Eq "^[[:space:]]*$1[[:space:]]*=" .env; then
@@ -192,35 +195,9 @@ if [ "$is_hat_plus" = true ] && [ "${WHISPLAY_HAT_PLUS_UI:-web}" = web ] &&
   hat_plus_ui_pid=$!
 fi
 
-# if file use_npm exists and is true, use npm
-if [ -f "use_npm" ]; then
-  use_npm=true
-else
-  use_npm=false
-fi
-
-if [ -f "dist/index.js" ] && command -v node >/dev/null 2>&1; then
-  echo "Starting compiled application directly..."
-  if [ -n "$card_index" ]; then
-    SOUND_CARD_INDEX=$card_index node dist/index.js
-  else
-    node dist/index.js
-  fi
-elif [ "$use_npm" = true ]; then
-  echo "Using npm to start the application..."
-  if [ -n "$card_index" ]; then
-    SOUND_CARD_INDEX=$card_index npm start
-  else
-    npm start
-  fi
-else
-  echo "Using yarn to start the application..."
-  if [ -n "$card_index" ]; then
-    SOUND_CARD_INDEX=$card_index yarn start
-  else
-    yarn start
-  fi
-fi
+echo "Starting compiled application directly..."
+node dist/index.js
+chatbot_status=$?
 
 # After the service ends, perform cleanup
 echo "Cleaning up after service..."
@@ -244,3 +221,4 @@ fi
 
 # Record end status
 echo "===== Service ended: $(date) ====="
+exit "$chatbot_status"
