@@ -1,4 +1,6 @@
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
 
@@ -40,7 +42,8 @@ llmFuncMap.atlaraTestSuccess = async (args) => {
 };
 
 const providerPath = path.join(__dirname, "../dist/cloud-api/atlara/atlara-llm.js");
-const loadProvider = (useStream, maxMessages = 0) => {
+const loadProvider = (useStream, maxMessages = 0, useImage = false) => {
+  process.env.USE_CAPTURED_IMAGE_IN_CHAT = useImage ? "true" : "false";
   process.env.ATLARA_MAX_MESSAGES_LENGTH = String(maxMessages);
   process.env.ATLARA_USE_STREAM = useStream ? "true" : "false";
   delete require.cache[providerPath];
@@ -169,4 +172,90 @@ test("a rejected streaming request finishes the turn once", async () => {
   };
   const failed = await runTurn(provider, "hello");
   assert.equal(failed.ends, 1);
+});
+
+test("a timeout during a tool call keeps the assistant call and its result", async () => {
+  const provider = loadProvider(false);
+  const realNow = Date.now;
+  llmFuncMap.atlaraTestSlow = async () => {
+    // The tool runs past CHAT_HISTORY_RESET_TIME.
+    const later = realNow() + 24 * 60 * 60 * 1000;
+    Date.now = () => later;
+    return "[success]slow ok";
+  };
+  respond = async (_params, n) =>
+    n === 1
+      ? completion({ content: "", tool_calls: [call("call_slow", "atlaraTestSlow")] })
+      : completion({ content: "Finished." });
+
+  try {
+    const result = await runTurn(provider, "run the slow tool");
+    assert.equal(result.ends, 1);
+    assert.equal(result.text, "Finished.");
+  } finally {
+    Date.now = realNow;
+    delete llmFuncMap.atlaraTestSlow;
+  }
+  const followUp = requests[1].messages;
+  assert.deepEqual(
+    followUp.map((m) => m.role),
+    ["system", "user", "assistant", "tool"],
+  );
+  assert.equal(followUp[2].tool_calls[0].id, "call_slow");
+  assert.equal(followUp[3].tool_call_id, "call_slow");
+});
+
+test("the captured photo is sent with every request of the turn", async () => {
+  const imagePath = path.join(os.tmpdir(), `atlara-test-${process.pid}.png`);
+  fs.writeFileSync(imagePath, Buffer.from("fake image bytes"));
+  const { setPendingCapturedImgForChat } = require("../dist/utils/image");
+  const provider = loadProvider(false, 0, true);
+  setPendingCapturedImgForChat(imagePath);
+  respond = async (_params, n) =>
+    n === 1
+      ? completion({ content: "", tool_calls: [call("call_img", "atlaraTestSuccess")] })
+      : completion({ content: "It is a cat." });
+
+  try {
+    await runTurn(provider, "what is in the photo");
+  } finally {
+    fs.unlinkSync(imagePath);
+  }
+  assert.equal(requests.length, 2);
+  const userContent = (request) => request.messages.find((m) => m.role === "user").content;
+  const expected = [
+    { type: "text", text: "what is in the photo" },
+    {
+      type: "image_url",
+      image_url: { url: `data:image/png;base64,${Buffer.from("fake image bytes").toString("base64")}` },
+    },
+  ];
+  assert.deepEqual(userContent(requests[0]), expected);
+  assert.deepEqual(userContent(requests[1]), expected);
+  assert.ok(requests[1].messages.some((m) => m.role === "tool" && m.tool_call_id === "call_img"));
+});
+
+test("a tool call with malformed arguments is not run and returns an error", async () => {
+  const provider = loadProvider(false);
+  respond = async (_params, n) =>
+    n === 1
+      ? completion({
+          content: "",
+          tool_calls: [
+            {
+              id: "call_bad",
+              type: "function",
+              function: { name: "atlaraTestSuccess", arguments: '{"volume": 1' },
+            },
+          ],
+        })
+      : completion({ content: "Sorry, try again." });
+
+  const result = await runTurn(provider, "turn it up");
+  assert.equal(result.ends, 1);
+  assert.deepEqual(toolCalls, []);
+  const toolResult = requests[1].messages.find((m) => m.role === "tool");
+  assert.equal(toolResult.tool_call_id, "call_bad");
+  assert.match(toolResult.content, /not valid JSON/);
+  assert.match(toolResult.content, /not run/);
 });

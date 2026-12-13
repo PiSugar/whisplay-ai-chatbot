@@ -98,7 +98,12 @@ const messages: Message[] = [
   },
 ];
 
+// The photo captured for the current turn, re-sent with every request of that
+// turn (tool follow-ups included) so the model can still see it.
+let turnImage: { message: Message; dataUrl: string } | null = null;
+
 const resetChatHistory = (): void => {
+  turnImage = null;
   messages.length = 0;
   messages.push({
     role: "system",
@@ -120,7 +125,10 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
     endCallback();
     return;
   }
-  if (shouldResetChatHistory()) {
+  const isNewTurn = toolCallRounds === 0;
+  // Only a new user turn may reset the history: a tool follow-up re-enters
+  // here, and resetting then would drop the assistant call its results answer.
+  if (isNewTurn && shouldResetChatHistory()) {
     resetChatHistory();
   }
   updateLastMessageTime();
@@ -155,49 +163,28 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
     invokeFunctionCallback,
   });
 
-  const lastUserMessage = [...inputMessages]
-    .reverse()
-    .find((msg) => msg.role === "user");
-  const capturedImagePath =
-    useCapturedImageInChat && lastUserMessage && hasPendingCapturedImgForChat()
-      ? consumePendingCapturedImgForChat()
-      : "";
-  const multimodalLastUserContent = capturedImagePath
-    ? [
-        {
-          type: "text",
-          text: lastUserMessage?.content || "",
-        },
-        {
-          type: "image_url",
-          image_url: {
-            url: buildImageDataUrl(capturedImagePath),
-          },
-        },
-      ]
-    : [
-        {
-          type: "text",
-          text: lastUserMessage?.content || "",
-        },
-      ];
+  if (isNewTurn) {
+    const lastUserMessage = [...inputMessages]
+      .reverse()
+      .find((msg) => msg.role === "user");
+    const capturedImagePath =
+      useCapturedImageInChat && lastUserMessage && hasPendingCapturedImgForChat()
+        ? consumePendingCapturedImgForChat()
+        : "";
+    turnImage =
+      capturedImagePath && lastUserMessage
+        ? { message: lastUserMessage, dataUrl: buildImageDataUrl(capturedImagePath) }
+        : null;
+  }
 
-  const lastUserMessageIndex = messages
-    .map((msg, index) => ({ msg, index }))
-    .filter(({ msg }) => msg.role === "user")
-    .map(({ index }) => index)
-    .pop();
-
-  const requestMessages = messages.map((msg, index) => {
-    if (
-      capturedImagePath &&
-      msg.role === "user" &&
-      lastUserMessageIndex !== undefined &&
-      index === lastUserMessageIndex
-    ) {
+  const requestMessages = messages.map((msg) => {
+    if (turnImage && msg === turnImage.message) {
       return {
         role: "user",
-        content: multimodalLastUserContent,
+        content: [
+          { type: "text", text: msg.content || "" },
+          { type: "image_url", image_url: { url: turnImage.dataUrl } },
+        ],
       };
     }
     return {
@@ -270,11 +257,16 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
         let args: Record<string, any> = {};
         try {
           args = JSON.parse(argString || "{}");
-        } catch {
+        } catch (err: any) {
+          // Never run a tool on malformed arguments: report it to the model.
           console.error(
             `[Atlara] Error parsing arguments for function ${name}:`,
             argString,
           );
+          return [
+            id,
+            `Error: the arguments for ${name} are not valid JSON (${err?.message}). The tool was not run.`,
+          ];
         }
         const func = llmFuncMap[name! as string];
         invokeFunctionCallback?.(name! as string);
