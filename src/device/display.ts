@@ -1,4 +1,4 @@
-import { exec, spawn } from "child_process";
+import { exec, spawn, type ChildProcess } from "child_process";
 import { existsSync, statSync } from "fs";
 import { resolve } from "path";
 import { Socket } from "net";
@@ -100,7 +100,7 @@ export class WhisplayDisplay {
   private cameraBackRequestCallback: () => void = () => {};
   private textInputCallback: (text: string) => void = () => {};
   private isReady: Promise<void>;
-  private pythonProcess: any; // Placeholder for Python process if needed
+  private pythonProcess: ChildProcess | null = null;
   private buttonPressTimeArray: number[] = [];
   private buttonReleaseTimeArray: number[] = [];
   private webDisplay: WebDisplayServer | null = null;
@@ -262,25 +262,30 @@ export class WhisplayDisplay {
     if (!this.deviceEnabled) {
       return;
     }
-    const command = `cd ${resolve(
-      __dirname,
-      "../../python",
-    )} && python3 chatbot-ui.py`;
     console.log("Starting Python process...");
-    this.pythonProcess = exec(command, (error, stdout, stderr) => {
-      if (error) {
-        console.error("Error starting Python process:", error);
-        return;
-      }
-      console.log("Python process stdout:", stdout);
-      console.error("Python process stderr:", stderr);
+    // Spawn Python directly (no shell wrapper) so kill() reaches the process
+    // that holds the GPIO lines instead of leaving it orphaned.
+    const child = spawn("python3", ["chatbot-ui.py"], {
+      cwd: resolve(__dirname, "../../python"),
+      stdio: ["ignore", "pipe", "pipe"],
     });
-    this.pythonProcess.stdout.on("data", (data: any) =>
-      console.log(data.toString()),
-    );
-    this.pythonProcess.stderr.on("data", (data: any) =>
-      console.error(data.toString()),
-    );
+    this.pythonProcess = child;
+    child.on("error", (error) => {
+      if (child.pid === undefined && this.pythonProcess === child) {
+        this.pythonProcess = null;
+      }
+      console.error("Python process error:", error);
+    });
+    child.on("exit", (code, signal) => {
+      if (code !== 0 && code !== null) {
+        console.error(`Python process exited with code ${code}`);
+      } else if (signal && this.pythonProcess === child) {
+        console.error(`Python process terminated by ${signal}`);
+      }
+      if (this.pythonProcess === child) this.pythonProcess = null;
+    });
+    child.stdout.on("data", (data: Buffer) => console.log(data.toString()));
+    child.stderr.on("data", (data: Buffer) => console.error(data.toString()));
   }
 
   killPythonProcess(): void {
@@ -295,7 +300,7 @@ export class WhisplayDisplay {
         console.warn("Failed to terminate Python process:", error);
       }
       try {
-        process.kill(this.pythonProcess.pid, "SIGKILL");
+        this.pythonProcess.kill("SIGKILL");
       } catch (error: any) {
         if (error?.code !== "ESRCH") {
           console.warn("Failed to force-kill Python process:", error);
