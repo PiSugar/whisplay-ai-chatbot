@@ -59,6 +59,7 @@ class Interface:
         )
         self.browser_request = None
         self.browser_foreground = False
+        self.checkpoint_ready = False
         self.browser_warm = False
         self.browser_deadline = 0
         self.browser_start_at = None
@@ -137,6 +138,7 @@ class Interface:
         if self.browser is None:
             return
         browser, self.browser = self.browser, None
+        self.checkpoint_ready = False
         self.browser_warm = False
         self.browser_started_at = None
         browser.terminate()
@@ -146,6 +148,11 @@ class Interface:
             os.killpg(browser.pid, signal.SIGKILL)
             browser.wait()
         browser.stdout.close()
+        if browser.stdin:
+            try:
+                browser.stdin.close()
+            except BrokenPipeError:
+                pass
 
     def switch_vt(self, number):
         with open("/dev/tty0", "rb") as console:
@@ -874,7 +881,7 @@ class Interface:
             self.send("studio_settings",id=self.app_id,settings=settings)
 
     def chromium_status(self):
-        if self.browser_warm:
+        if self.browser_warm or getattr(self, "checkpoint_ready", False):
             return {"text": "Chromium · Ready", "color": "#92ead5"}
         if not self.browser_prewarm and self.browser_started_at is None:
             return {"text": "Chromium · Idle", "color": "#a9b7ca"}
@@ -906,10 +913,15 @@ class Interface:
         port = int(os.getenv("WHISPLAY_HAT_PLUS_PORT", "17881"))
         self.stop_native()
         try:
+            checkpoint = (self.browser_prewarm and self.browser_request is None and
+                          os.getenv("WHISPLAY_HAT_PLUS_CHROMIUM_CHECKPOINT", "").strip().lower() == "true" and
+                          Path(root, "usr/local/sbin/whisplay-chromium-checkpoint").is_file())
             self.browser = subprocess.Popen(
                 ["/usr/sbin/chroot", root, "/usr/local/sbin/whisplay-kiosk-session",
-                 f"http://127.0.0.1:{port}/?appKiosk=1", "background"],
-                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=sys.stderr,
+                 f"http://127.0.0.1:{port}/?appKiosk=1", "background",
+                 *(["prewarm"] if checkpoint else [])],
+                stdin=subprocess.PIPE if checkpoint else subprocess.DEVNULL,
+                stdout=subprocess.PIPE, stderr=sys.stderr,
                 start_new_session=True, text=True,
             )
             threading.Thread(target=self.read_lines, args=(self.browser.stdout, "browser"), daemon=True).start()
@@ -920,6 +932,29 @@ class Interface:
                 self.send("studio_browser_cancel", id=self.browser_request)
             self.resume_native("Chromium could not be started.")
             self.schedule_browser_start(15)
+
+    def checkpoint_command(self, command):
+        stream = self.browser.stdin if self.browser else None
+        if stream and not stream.closed:
+            try:
+                stream.write(command + "\n")
+                stream.flush()
+            except BrokenPipeError:
+                pass
+
+    def browser_event(self, event):
+        if event.get("event") == "display_ready" and self.native is None:
+            self.switch_vt(1)
+            self.start_native()
+        elif event.get("event") == "checkpoint_ready":
+            self.checkpoint_ready = True
+            self.refresh_chromium_footer()
+        elif event.get("event") == "checkpoint_fallback":
+            self.checkpoint_ready = False
+            self.browser_started_at = time.monotonic()
+            if self.browser_request:
+                self.browser_deadline = self.browser_started_at + 480
+            self.refresh_chromium_footer()
 
     def open_browser(self, ident):
         root = self.browser_root()
@@ -936,6 +971,8 @@ class Interface:
         self.send("studio_browser_prepare", id=ident, rotation=self.rotation)
         if self.browser is None:
             self.start_browser(root)
+        elif not self.browser_warm:
+            self.checkpoint_command("open")
 
     def host(self, message):
         kind = message.get("type")
@@ -1025,6 +1062,9 @@ class Interface:
             if self.browser_warm and not ready and self.browser is not None:
                 self.browser_started_at = time.monotonic()
             self.browser_warm = ready
+            if ready:
+                self.checkpoint_ready = False
+                self.checkpoint_command("ready")
             self.refresh_chromium_footer()
         elif kind == "studio_browser_ready" and self.browser_request and message.get("id") == self.browser_request:
             if not self.browser_foreground:
@@ -1085,9 +1125,8 @@ class Interface:
                     break
                 if kind == "host":
                     self.host(event)
-                elif kind == "browser" and event.get("event") == "display_ready" and self.native is None:
-                    self.switch_vt(1)
-                    self.start_native()
+                elif kind == "browser":
+                    self.browser_event(event)
                 elif kind == "touch" and self.native is not None:
                     if event["event"] == "page":
                         self.navigate("apps" if event.get("index")==1 else "chat")

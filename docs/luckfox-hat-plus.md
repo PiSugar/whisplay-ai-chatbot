@@ -181,6 +181,44 @@ Restart the chatbot to apply it. The Apps footer shows Idle before that launch.
 WHISPLAY_HAT_PLUS_CHROMIUM_PREWARM=false
 ```
 
+### Optional Chromium checkpoint on Lyra
+
+This feature requires a compatible kernel and ARMhf CRIU. Whisplay Lyra
+images built with the checkpoint runtime include both and enable the feature.
+Older SDK images lack the required kernel support. A source install defaults
+to ordinary prewarming. To use the image settings, configure the following
+values in `.env` and restart the chatbot.
+
+```dotenv
+WHISPLAY_HAT_PLUS_UI=lvgl
+WHISPLAY_HAT_PLUS_CHROMIUM_PREWARM=true
+WHISPLAY_HAT_PLUS_CHROMIUM_CHECKPOINT=true
+```
+
+**Use only with trusted local apps.** CRIU 4.1.1 cannot restore the nested
+PID namespaces of Chromium's sandbox. The checkpoint browser runs with
+`--no-sandbox` as the kiosk user, with no new privileges and separate PID,
+IPC and network namespaces. This weakens isolation. A compromised renderer
+could access files available to that user. The network relay permits only the
+local app service. Direct external API requests are unavailable, including
+origins normally allowed by `WHISPLAY_APP_API_ORIGINS`. Set the checkpoint
+option to `false` and restart to use the standard sandbox and networking.
+
+The first run needs at least 512 MiB free on the TF card and takes longer
+than a cold start. It captures a blank renderer with a private virtual
+display. Later boots reuse that snapshot. A renderer response enables the
+Ready indicator. Chat stays in LVGL. Only opening an HTML app attaches the
+viewer and connects to the current chatbot. The snapshot excludes chatbot
+state, Wi-Fi and the physical display. Web UI mode and on-demand launches
+skip checkpointing entirely.
+
+Missing capabilities, insufficient space and restore failures fall back to
+ordinary prewarming. Check `/tmp/whisplay-kiosk.log` on the host. The private
+checkpoint directory is `/opt/whisplay-debian/var/lib/whisplay-chromium`.
+A failed generation is skipped on subsequent boots. To retry, stop the kiosk,
+move this directory aside and restart it. Keep these files private and local
+to the device. Kernel or runtime changes trigger a new capture.
+
 Inside a running app, swipe inward from the screen's left edge to show the
 mask and the Exit button at the lower left. Exit returns to LVGL and leaves
 Chromium running for the next app. Existing native app records remain on

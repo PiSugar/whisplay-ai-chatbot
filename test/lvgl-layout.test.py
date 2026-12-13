@@ -169,6 +169,55 @@ class LayoutTests(unittest.TestCase):
                             self.assertEqual(ui.browser_start_at, 101)
                             start.assert_not_called()
 
+    def test_checkpoint_requires_explicit_opt_in_and_an_installed_prewarm_runtime(self):
+        for setting, prewarm, installed, request, expected in (
+            (None, True, True, None, False),
+            ("false", True, True, None, False),
+            ("true", False, True, None, False),
+            ("true", True, False, None, False),
+            ("true", True, True, "manual", False),
+            ("true", True, True, None, True),
+        ):
+            env = {} if setting is None else {"WHISPLAY_HAT_PLUS_CHROMIUM_CHECKPOINT": setting}
+            ui = module.Interface.__new__(module.Interface)
+            ui.browser_prewarm = prewarm
+            ui.browser_request = request
+            ui.native = None
+            with self.subTest(setting=setting, prewarm=prewarm, installed=installed, request=request), \
+                 patch.dict(os.environ, env, clear=True), patch.object(Path, "is_file", return_value=installed), \
+                 patch.object(module.threading, "Thread"), patch.object(module.subprocess, "Popen") as launch:
+                ui.start_browser("/runtime")
+                self.assertEqual("prewarm" in launch.call_args.args[0], expected)
+                self.assertEqual(launch.call_args.kwargs["stdin"] == module.subprocess.PIPE, expected)
+
+    def test_checkpoint_ready_stays_in_lvgl_and_only_opens_on_request(self):
+        from unittest.mock import Mock
+        ui = module.Interface.__new__(module.Interface)
+        ui.native = native = object()
+        ui.page = "chat"
+        ui.browser_request = None
+        ui.browser = Mock()
+        ui.browser.stdin.closed = False
+        ui.browser_warm = False
+        ui.browser_prewarm = True
+        ui.chromium_footer_text = ""
+        ui.patch = Mock()
+        ui.browser_event({"event": "checkpoint_ready"})
+        self.assertIs(ui.native, native)
+        self.assertEqual(ui.chromium_status()["text"], "Chromium · Ready")
+        ui.browser.stdin.write.assert_not_called()
+        ui.rotation = 0
+        ui.render, ui.send = Mock(), Mock()
+        with patch.object(ui, "browser_root", return_value="/runtime"):
+            ui.open_browser("example")
+        ui.browser.stdin.write.assert_called_once_with("open\n")
+        ui.browser_event({"event": "checkpoint_fallback"})
+        self.assertFalse(ui.checkpoint_ready)
+        self.assertIn("Loading", ui.chromium_status()["text"])
+        ui.host({"type": "studio_browser_status", "ready": True})
+        self.assertEqual(ui.chromium_status()["text"], "Chromium · Ready")
+        self.assertIs(ui.native, native)
+
     def test_chromium_timer_updates_only_when_the_second_changes(self):
         ui = module.Interface.__new__(module.Interface)
         ui.page = "apps"

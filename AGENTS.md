@@ -678,6 +678,14 @@ installed, LVGL starts Chromium in the background by default. Set
 `WHISPLAY_HAT_PLUS_CHROMIUM_PREWARM=false` in `.env` to start it on the first
 HTML app open. A left-edge swipe reveals the running app’s exit mask and
 bottom-left Exit button, and Chromium stays available for later apps.
+On Lyra, `WHISPLAY_HAT_PLUS_CHROMIUM_CHECKPOINT=true` opts LVGL prewarm
+into the separate Debian kiosk's CRIU launcher. The source default is false.
+Checkpoint-capable Whisplay Lyra images enable it. The helper captures only a
+blank browser with a virtual display and checks renderer liveness before Ready.
+It uses weaker isolation than the standard Chromium sandbox and only relays
+the local app port on demand. Preserve the fallback and security warning in
+`docs/luckfox-hat-plus.md` when editing this path.
+
 Settings displays the interface mode read-only; change `.env` and restart to switch.
 
 The Buildroot clock service example `docs/luckfox-kiosk/S98whisplay-time` uses rdate with NIST fallback, retries until networking is available, and synchronizes hourly to keep TLS certificates and cloud request signatures valid.
