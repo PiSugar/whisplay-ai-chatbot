@@ -17,6 +17,7 @@ import time
 
 USER = "whisplay-kiosk"
 BASE = Path("/var/lib/whisplay-chromium")
+CLOCK_LIBRARY = Path("/usr/local/lib/whisplay-clock.so")
 LIVE = BASE / "live"
 CACHE = BASE / "checkpoint"
 STAGE = BASE / "building"
@@ -61,8 +62,11 @@ def start(url):
     run("install", "-d", "-o", USER, "-g", USER, "-m700", LIVE)
     # Do not checkpoint a live chatbot connection or a physical DRM device.
     page = LIVE / "ready.html"
-    page.write_text('<!doctype html><script>addEventListener("keydown",e=>{'
-                    'if(e.key==="F9")document.title="LyraResponded";'
+    page.write_text('<!doctype html><style>html{background:#112233}</style><script>addEventListener("keydown",e=>{'
+                    'if(e.key==="F9"){let n=0;function paint(){'
+                    'document.documentElement.style.background=++n===5?"#246e51":"#12345"+n;'
+                    'if(n<5)requestAnimationFrame(paint);else document.title="LyraResponded"}'
+                    'requestAnimationFrame(paint)}'
                     'if(e.key==="F8") location.replace(' + json.dumps(url) +
                     ')});requestAnimationFrame(()=>document.title="LyraWarm")</script>')
     page.chmod(0o644)
@@ -73,11 +77,11 @@ def start(url):
     set -eu
     Xtigervnc :9 -auth "$XAUTHORITY" -nolisten tcp -geometry 480x640 -depth 24 \
         -localhost -rfbport -1 -rfbunixpath "$HOME/rfb" -SecurityTypes None \
-        -noreset -extension GLX &
+        -noreset -extension GLX -extension MIT-SHM &
     server=$!
     until xdpyinfo >/dev/null 2>&1; do kill -0 "$server"; sleep .2; done
-    dbus-run-session -- chromium --no-sandbox --disable-breakpad --disable-crash-reporter --user-data-dir="$HOME/profile" --renderer-process-limit=2 \
-        --ozone-platform=x11 --disable-gpu --disable-dev-shm-usage --disable-background-networking \
+    dbus-run-session -- env LD_PRELOAD=/usr/local/lib/whisplay-clock.so chromium --no-sandbox --disable-breakpad --disable-crash-reporter --user-data-dir="$HOME/profile" --renderer-process-limit=2 \
+        --ozone-platform=x11 --disable-gpu --disable-gpu-vsync --disable-dev-shm-usage --disable-background-networking \
         --disable-component-update --no-first-run --no-default-browser-check --disable-translate \
         --password-store=basic --kiosk --window-position=0,0 --window-size=480,640 \
         --app="file://$HOME/ready.html" &
@@ -88,11 +92,47 @@ def start(url):
                  "assert not ctypes.CDLL(None).prctl(36,1,0,0,0); "
                  "os.execl('/bin/sh','sh','-c',sys.argv[1])")
     # CRIU needs the X server's shared memory inside its own IPC namespace.
-    with (BASE / "browser.log").open("wb") as err:
+    # CRIU validates open file sizes. Restore stderr from the pristine copy
+    # with the rest of the profile, even after a prior session wrote to it.
+    with (LIVE / "browser.log").open("wb") as err:
         process = sp.Popen(["unshare", "--ipc", *AS_USER, "--no-new-privs", "python3", "-c", subreaper, cmd], env=env, cwd=LIVE,
                            start_new_session=True, stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=err)
     wait_window(process, 390)
     return process
+
+
+# Run Xlib outside PID 1. An X server disconnect can terminate its client.
+PIXEL_PROBE = """
+import ctypes as c, sys, time
+lib = c.CDLL("libX11.so.6")
+def bind(name, result, *args):
+    f = getattr(lib, name)
+    f.restype, f.argtypes = result, args
+    return f
+
+ptr, word, num = c.c_void_p, c.c_ulong, c.c_int
+display = bind("XOpenDisplay", ptr, c.c_char_p)(None)
+if not display:
+    sys.exit(1)
+root = bind("XDefaultRootWindow", word, ptr)(display)
+capture = bind("XGetImage", ptr, ptr, word, num, num, num, num, word, num)
+pixel = bind("XGetPixel", word, ptr, num, num)
+destroy = bind("XDestroyImage", num, ptr)
+for _ in range(40):
+    image = capture(display, root, 240, 320, 1, 1, 0xffffffff, 2)
+    if image:
+        color = pixel(image, 0, 0) & 0xffffff
+        destroy(image)
+        if (color == int(sys.argv[1], 16)) == (sys.argv[2] == "equal"):
+            sys.exit(0)
+    time.sleep(.2)
+sys.exit("Chromium failed to paint the expected frame")
+"""
+
+
+def verify_frame(color, comparison="equal"):
+    run(*AS_USER, "python3", "-I", "-c", PIXEL_PROBE, color, comparison,
+        env=dict(os.environ, DISPLAY=":9", XAUTHORITY=str(AUTH)), timeout=12)
 
 
 def wait_window(process, seconds, title="LyraWarm"):
@@ -114,7 +154,8 @@ def wait_window(process, seconds, title="LyraWarm"):
 def generation(url):
     # Independent of chatbot releases. F8 navigates to the current local UI.
     values = [url, os.uname().release, os.uname().version,
-              hashlib.sha256(Path(__file__).read_bytes()).hexdigest()]
+              hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
+              hashlib.sha256(CLOCK_LIBRARY.read_bytes()).hexdigest()]
     for path in (Path("/var/lib/dpkg/status"), Path(shutil.which("criu")),
                  Path("/usr/lib/chromium/chromium"), Path(shutil.which("Xtigervnc"))):
         stat = path.stat()
@@ -122,15 +163,32 @@ def generation(url):
     return hashlib.sha256(json.dumps(values).encode()).hexdigest()
 
 
+def set_clock_offset(saved_ns=0):
+    # Never infer uptime from TF timestamps, which can change with NTP.
+    # Round up to seconds so time32 and time64 can share one ARM word.
+    seconds = max(0, (saved_ns - time.monotonic_ns() + 999999999) // 1000000000)
+    if seconds > 0x7fffffff - int(time.monotonic()):
+        raise ValueError("invalid checkpoint clock")
+    path = BASE / "offset"
+    with path.open("wb") as stream:
+        stream.write(struct.pack("<I", seconds))
+        stream.truncate(4096)
+        os.fchmod(stream.fileno(), 0o644)
+    log(f"browser monotonic offset +{seconds}s")
+
+
 def snapshot(url, key):
     if shutil.disk_usage(BASE).free < 512 * 1024**2:
         raise RuntimeError("not enough free space for a checkpoint")
     STAGE.mkdir()
     log("initializing isolated renderer")
+    set_clock_offset()
     process = start(url)
+    verify_frame("112233")
     log("renderer ready, dumping process tree")
     run("criu", "dump", "-D", STAGE, "-t", str(process.pid),
         "-o", BASE / "dump.log", *CRIU, timeout=90)
+    (STAGE / "monotonic-ns").write_text(str(time.monotonic_ns()))
     process.wait(timeout=5)
     LIVE.rename(STAGE / "profile")
     (STAGE / "generation").write_text(key)
@@ -148,13 +206,15 @@ def key(title, name):
 def restore(host, port):
     run("cp", "-a", CACHE / "profile", LIVE, timeout=20)
     SOCKET.unlink(missing_ok=True)
+    set_clock_offset(int((CACHE / "monotonic-ns").read_text()))
     log("restoring renderer")
     run("criu", "restore", "-D", CACHE, "-W", BASE, "-o", BASE / "restore.log",
         "--restore-detached", "--pidfile", BASE / "root.pid", *CRIU, timeout=45)
     wait_window(None, 12)
     key("LyraWarm", "F9")
     wait_window(None, 8, "LyraResponded")
-    log("renderer responded, waiting for an HTML app")
+    verify_frame("246e51")
+    log("renderer repainted, waiting for an HTML app")
     print('{"event":"checkpoint_ready"}', flush=True)
     root_pid = int((BASE / "root.pid").read_text())
     while not select.select([sys.stdin], [], [], 2)[0]:
@@ -183,6 +243,9 @@ def restore(host, port):
     while viewer.poll() is None and relay.poll() is None and time.monotonic() < deadline:
         if select.select([sys.stdin], [], [], .5)[0]:
             if sys.stdin.readline().strip() == "ready":
+                # Registration alone does not mean the compositor left the probe.
+                verify_frame("246e51", "different")
+                print('{"event":"checkpoint_painted"}', flush=True)
                 log("LVGL confirmed browser registration")
                 return viewer
             break

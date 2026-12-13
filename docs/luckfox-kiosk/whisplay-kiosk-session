@@ -7,6 +7,9 @@ id "$name" >/dev/null 2>&1 || useradd --create-home --shell /bin/sh "$name"
 export HOME=/home/$name DISPLAY=:0 XDG_RUNTIME_DIR=/run/$name
 install -d -m 700 -o "$name" -g "$name" "$XDG_RUNTIME_DIR"
 install -d -m 0755 /run/whisplay-xorg
+exec 8>/run/whisplay-xorg/session.lock
+flock -n 8 || { echo "Whisplay X session already running" >&2; exit 1; }
+echo "$$" > /run/whisplay-xorg/session.pid
 export XAUTHORITY=/run/whisplay-xorg/Xauthority
 umask 077
 python3 - <<'COOKIE'
@@ -27,10 +30,12 @@ test -c "$touch_device"
 sed "s|/dev/input/by-path/platform-ff050000.i2c-event|$touch_device|" /etc/X11/whisplay-plus.conf > /etc/X11/whisplay-plus-active.conf
 /usr/lib/xorg/Xorg :0 vt7 -nocursor -noreset -nolisten tcp -auth "$XAUTHORITY" -config /etc/X11/whisplay-plus-active.conf >/tmp/whisplay-xorg.log 2>&1 &
 xp=$!
+echo "$xp" > /run/whisplay-xorg/xorg.pid
 cleanup() {
     if [ -n "${browser:-}" ]; then kill "$browser" 2>/dev/null || true; fi
     kill "$xp" 2>/dev/null || true
     wait "$xp" 2>/dev/null || true
+    rm -f /run/whisplay-xorg/session.pid /run/whisplay-xorg/xorg.pid
 }
 trap cleanup EXIT
 trap 'exit 0' TERM INT
@@ -40,6 +45,7 @@ for i in $(seq 1 30); do
     sleep 1
 done
 xdpyinfo >/dev/null
+kill -0 "$xp"
 if [ "$keep_browser" = background ]; then
     printf '%s\n' '{"event":"display_ready"}'
     export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
@@ -47,6 +53,15 @@ if [ "$keep_browser" = background ]; then
     if [ "${3:-}" = prewarm ] && [ -x "$checkpoint" ]; then
         if [ -e /proc/self/ns/pid ] && [ -e /proc/sys/kernel/ns_last_pid ] &&
            [ -e /proc/self/ns/ipc ] && [ -e /proc/self/ns/net ] && command -v criu >/dev/null; then
+            # Scope the failure latch to one boot. This Debian /run is persistent.
+            state=/var/lib/whisplay-chromium
+            if mkdir -p -m 711 "$state" && [ -r /proc/sys/kernel/random/boot_id ]; then
+                boot=$(cat /proc/sys/kernel/random/boot_id)
+                if [ "$boot" != "$(cat "$state/last-boot" 2>/dev/null || true)" ]; then
+                    rm -f "$state/failed" || true
+                    printf '%s\n' "$boot" > "$state/last-boot" || true
+                fi
+            fi
             exec 3<&0
             for attempt in 1 2; do
                 # PID numbers and CRIU's exclusive pidfile belong to this attempt only.

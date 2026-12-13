@@ -606,8 +606,15 @@ int main(int argc,char **argv) {
         touch_fd=open(touch,O_RDONLY|O_NONBLOCK);
         if(touch_fd<0){perror("Touch input");return 1;}
         struct input_absinfo info;
-        if(ioctl(touch_fd,EVIOCGABS(ABS_X),&info)==0)touch_max_x=info.maximum;
-        if(ioctl(touch_fd,EVIOCGABS(ABS_Y),&info)==0)touch_max_y=info.maximum;
+        /* evdev suppresses unchanged axes across VT switches and reopen. */
+        if(ioctl(touch_fd,EVIOCGABS(ABS_X),&info)==0){
+            touch_max_x=info.maximum;
+            touch_x=info.value;
+        }
+        if(ioctl(touch_fd,EVIOCGABS(ABS_Y),&info)==0){
+            touch_max_y=info.maximum;
+            touch_y=info.value;
+        }
         pointer=lv_indev_create();
         lv_indev_set_type(pointer,LV_INDEV_TYPE_POINTER);
         lv_indev_set_read_cb(pointer,read_touch);

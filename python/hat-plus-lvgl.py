@@ -60,6 +60,8 @@ class Interface:
         self.browser_request = None
         self.browser_foreground = False
         self.checkpoint_ready = False
+        self.awaiting_paint = False
+        self.pending_foreground = None
         self.browser_warm = False
         self.browser_deadline = 0
         self.browser_start_at = None
@@ -139,6 +141,8 @@ class Interface:
             return
         browser, self.browser = self.browser, None
         self.checkpoint_ready = False
+        self.awaiting_paint = False
+        self.pending_foreground = None
         self.browser_warm = False
         self.browser_started_at = None
         browser.terminate()
@@ -167,6 +171,7 @@ class Interface:
 
     def resume_native(self, notice=""):
         self.notice = notice
+        self.pending_foreground = None
         self.browser_request = None
         if self.native is None:
             self.switch_vt(1)
@@ -942,14 +947,29 @@ class Interface:
             except BrokenPipeError:
                 pass
 
+    def clear_browser_error(self):
+        if self.notice in ("Chromium closed.", "Chromium could not be started.", "Chromium did not finish loading."):
+            self.notice = ""
+            self.render()
+
     def browser_event(self, event):
         if event.get("event") == "display_ready" and self.native is None:
             self.switch_vt(1)
             self.start_native()
         elif event.get("event") == "checkpoint_ready":
             self.checkpoint_ready = True
+            self.awaiting_paint = True
+            self.clear_browser_error()
             self.refresh_chromium_footer()
+        elif event.get("event") == "checkpoint_painted":
+            self.awaiting_paint = False
+            pending, self.pending_foreground = self.pending_foreground, None
+            if pending:
+                self.host(pending)
         elif event.get("event") == "checkpoint_fallback":
+            self.awaiting_paint = False
+            self.pending_foreground = None
+            self.browser_warm = False
             self.checkpoint_ready = False
             self.browser_started_at = time.monotonic()
             if self.browser_request:
@@ -1065,8 +1085,12 @@ class Interface:
             if ready:
                 self.checkpoint_ready = False
                 self.checkpoint_command("ready")
+                self.clear_browser_error()
             self.refresh_chromium_footer()
         elif kind == "studio_browser_ready" and self.browser_request and message.get("id") == self.browser_request:
+            if self.awaiting_paint:
+                self.pending_foreground = message
+                return
             if not self.browser_foreground:
                 self.browser_warm = True
                 self.stop_native()
@@ -1107,7 +1131,13 @@ class Interface:
                     self.stop_browser()
                     if self.browser_request:
                         self.send("studio_browser_cancel", id=self.browser_request)
-                    self.resume_native("Chromium closed.")
+                        self.resume_native("Chromium closed.")
+                    else:
+                        print("[LVGL] Background Chromium closed", file=sys.stderr, flush=True)
+                        if self.native is None:
+                            self.resume_native()
+                        else:
+                            self.refresh_chromium_footer()
                     self.schedule_browser_start(15)
                 if self.browser_start_at is not None and time.monotonic() >= self.browser_start_at:
                     self.browser_start_at = None

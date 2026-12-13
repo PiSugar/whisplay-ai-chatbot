@@ -3,6 +3,17 @@
 pidfile=/run/whisplay-plus-kiosk.pid
 launcher=/usr/local/bin/whisplay-plus-kiosk
 
+# LVGL launches the browser in its own session. Xorg can also detach.
+runtime=/opt/whisplay-debian/run/whisplay-xorg
+owned_pid() {
+    [ -s "$runtime/$1.pid" ] || return 1
+    target=$(cat "$runtime/$1.pid")
+    case "$target" in *[!0-9]*|""|0|1) return 1;; esac
+    [ -r "/proc/$target/cmdline" ] &&
+        tr '\000' '\n' < "/proc/$target/cmdline" | grep -Fxq "$2" || return 1
+    echo "$target"
+}
+
 case "$1" in
     start)
         if [ -s "$pidfile" ] && kill -0 "$(cat "$pidfile")" 2>/dev/null; then
@@ -16,6 +27,20 @@ case "$1" in
             pid=$(cat "$pidfile")
             kill -TERM -- "-$pid" 2>/dev/null || true
             rm -f "$pidfile"
+            # The launcher lock can outlive its leader while children unwind.
+            exec 9>>/run/whisplay-plus-kiosk.lock
+            for i in $(seq 1 20); do
+                if session=$(owned_pid session /usr/local/sbin/whisplay-kiosk-session); then
+                    kill -TERM -- "-$session" 2>/dev/null || true
+                elif xp=$(owned_pid xorg /etc/X11/whisplay-plus-active.conf); then
+                    kill -TERM "$xp" 2>/dev/null || true
+                elif ! kill -0 "$pid" 2>/dev/null && flock -n 9; then
+                    exit 0
+                fi
+                sleep 1
+            done
+            echo "Timed out stopping Whisplay kiosk" >&2
+            exit 1
         fi
         ;;
     *)

@@ -681,7 +681,14 @@ bottom-left Exit button, and Chromium stays available for later apps.
 On Lyra, `WHISPLAY_HAT_PLUS_CHROMIUM_CHECKPOINT=true` opts LVGL prewarm
 into the separate Debian kiosk's CRIU launcher. The source default is false.
 Checkpoint-capable Whisplay Lyra images enable it. The helper captures only a
-blank browser with a virtual display and checks renderer liveness before Ready.
+blank browser with a virtual display and checks for an actual repaint before Ready.
+The Lyra image builder compiles `lyra/chromium/clock.c` against ARMhf
+glibc for both time ABIs. The helper records monotonic time at dump completion
+and sets the read-only offset mapping before restore. Only the checkpoint
+Chromium tree receives LD_PRELOAD. Keep ordinary prewarming independent.
+The kiosk session tracks its own Xorg and session IDs for service shutdown.
+On reopening the touch device, seed both axes from evdev because unchanged
+coordinates may be omitted from the first gesture after a VT switch.
 It uses weaker isolation than the standard Chromium sandbox and only relays
 the local app port on demand. Preserve the fallback and security warning in
 `docs/luckfox-hat-plus.md` when editing this path.
