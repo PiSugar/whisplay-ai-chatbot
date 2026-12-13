@@ -12,17 +12,14 @@ IMAGES = (
     ("whisplay-pi5-offline", "Pi 5 Offline (HAT)"),
     ("whisplay-pi5-offline-plus", "Pi 5 Offline Plus (HAT+)"),
 )
+LYRA = "lyra-whisplay-plus"
+LYRA_GUIDE = "https://github.com/PiSugar/whisplay-ai-chatbot/wiki/Prebuilt-Image-Lyra-Whisplay-Plus"
 START = "<!-- whisplay-images:start -->"
 END = "<!-- whisplay-images:end -->"
 SPLIT_IMAGE_GUIDE = "https://github.com/PiSugar/whisplay-ai-chatbot/blob/master/docs/split-image-downloads.md"
 
 
-def read_image(directory, uploaded, name):
-    image = json.loads((directory / f"{name}.os.json").read_text())
-    versions = dict(
-        line.split("=", 1)
-        for line in (directory / f"{name}.software.env").read_text().splitlines()
-    )
+def validate_upload(directory, uploaded, name, archive, download_size, required):
     expected = {
         asset: int(size)
         for asset, size in (
@@ -34,10 +31,7 @@ def read_image(directory, uploaded, name):
         if uploaded.get(asset) != size or not 0 < size < 2**31:
             raise ValueError(f"Missing or invalid upload: {asset}")
 
-    archive = image["image_filename"]
-    if archive not in (f"{name}.img.xz", f"{name}.img.gz"):
-        raise ValueError(f"Unexpected archive for {name}: {archive}")
-    required = {f"{name}.info", f"{name}.os.json", f"{name}.software.env", f"{archive}.sha256"}
+    required = {f"{name}.info", f"{archive}.sha256", *required}
     if not required <= expected.keys():
         raise ValueError(f"Missing checksums or software metadata for {name}")
     parts = sorted(asset for asset in expected if asset.startswith(f"{archive}.part-"))
@@ -49,8 +43,36 @@ def read_image(directory, uploaded, name):
         size = sum(expected[part] for part in parts)
     else:
         size = expected.get(archive)
-    if size != image["image_download_size"]:
+    if size != download_size:
         raise ValueError(f"Uploaded image size mismatch for {name}")
+
+    return len(parts)
+
+
+def lyra_note(directory, uploaded):
+    archive = f"{LYRA}.img.xz"
+    size = int((directory / f"{LYRA}.size").read_text())
+    parts = validate_upload(directory, uploaded, LYRA, archive, size, ())
+    for asset in ("whisplay-ai-chatbot-luckfox.tar.gz", "whisplay-ai-chatbot-luckfox.tar.gz.sha256"):
+        if uploaded.get(asset, 0) <= 0:
+            raise ValueError(f"Missing Luckfox bundle asset: {asset}")
+    suffix = f" ({parts} parts)" if parts else ""
+    return (f"Flash `{archive}`{suffix} for Whisplay HAT+ with LVGL and experimental Chromium quick restore for trusted local apps. "
+            f"[Setup and security notes]({LYRA_GUIDE})")
+
+
+def read_image(directory, uploaded, name):
+    image = json.loads((directory / f"{name}.os.json").read_text())
+    versions = dict(
+        line.split("=", 1)
+        for line in (directory / f"{name}.software.env").read_text().splitlines()
+    )
+    archive = image["image_filename"]
+    if archive not in (f"{name}.img.xz", f"{name}.img.gz"):
+        raise ValueError(f"Unexpected archive for {name}: {archive}")
+    size = image["image_download_size"]
+    parts = validate_upload(directory, uploaded, name, archive, size,
+                            (f"{name}.os.json", f"{name}.software.env"))
 
     driver = versions["WHISPLAY_DRIVER_VERSION"]
     if not driver:
@@ -85,7 +107,7 @@ def read_image(directory, uploaded, name):
 
     download = f"`{archive}`"
     if parts:
-        download += f" ({len(parts)} parts)"
+        download += f" ({parts} parts)"
     return {
         "Download": download,
         "Compressed size": f"{size / 2**30:.2f} GiB",
@@ -121,6 +143,7 @@ def main():
         "The Pi 5 Offline images require a Raspberry Pi 5 and include chatbot-managed speech services. "
         "Each image includes a separate `.info` package list.",
         "## Luckfox Lyra Zero W",
+        lyra_note(directory, uploaded),
         "Download `whisplay-ai-chatbot-luckfox.tar.gz` and its `.sha256` file for the stock Buildroot image.",
         END,
     ]

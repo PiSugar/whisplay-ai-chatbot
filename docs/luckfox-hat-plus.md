@@ -1,9 +1,17 @@
 # Run the Whisplay HAT+ chatbot on Luckfox Lyra Zero W
 
+For a ready-to-flash card, follow the
+[Lyra Whisplay Plus Wiki](https://github.com/PiSugar/whisplay-ai-chatbot/wiki/Prebuilt-Image-Lyra-Whisplay-Plus).
+The image includes the drivers and kiosk, so skip the manual installation
+below. Read [Chromium quick restore](#optional-chromium-checkpoint-on-lyra)
+before running HTML apps.
+
+## Manual setup
+
 This setup uses the **261020 microSD Buildroot image (Linux 6.1.99, ARMv7)**.
 This guide uses the native **LVGL** interface on the 480×640 touchscreen.
 It runs directly through DRM/KMS with GT911 touch input. Xorg and Chromium
-are only needed for the optional Web interface. The application-wide default
+are needed for HTML apps and the optional Web interface. The application-wide default
 remains `web`; this Luckfox setup explicitly selects `lvgl`.
 
 If the card previously ran the original Whisplay SPI HAT, complete the
@@ -212,8 +220,19 @@ shorter than the saved uptime, the launcher offsets the browser's monotonic
 clock and converts its absolute waits back to kernel time. This leaves
 the system clock, LVGL, Wi-Fi and ordinary Chromium launches unchanged.
 Changing the library or launcher rebuilds the snapshot on the next start.
-The helper verifies a color change on the virtual
-display before reporting Ready. If the renderer responds without painting,
+### Browser time compensation
+
+Linux uptime resets on reboot. A saved browser can still be waiting for frame
+deadlines from the previous boot even while JavaScript callbacks run. The
+helper records `time.monotonic_ns()` after CRIU finishes the dump. Before
+each restore it writes the positive difference between saved and current
+uptime, rounded up to seconds, to a read-only mapping for the browser. If
+uptime has caught up, the offset is zero. The ARMhf library handles time32
+and time64 calls and subtracts the offset from absolute monotonic condition
+waits and sleeps. Relative waits and wall-clock time stay unchanged.
+The host [time service](luckfox.md) is still needed for TLS.
+
+The helper verifies a color change on the virtual display before reporting Ready. If the renderer responds without painting,
 the launcher falls back to ordinary prewarming. Chat stays in LVGL. Only opening an HTML app attaches the
 viewer and connects to the current chatbot. The snapshot excludes chatbot
 state, Wi-Fi and the physical display. Web UI mode and on-demand launches

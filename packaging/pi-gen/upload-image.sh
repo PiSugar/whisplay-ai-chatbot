@@ -4,18 +4,24 @@ set -euo pipefail
 cd "$1"
 name="$2"
 metadata="$name.os.json"
-archive="$(jq -er .image_filename "$metadata")"
+if [[ "$name" == lyra-whisplay-plus ]]; then
+  archive="$name.img.xz"
+  stat -c %s "$archive" > "$name.size"
+  sidecars=("$archive.sha256" "$name.info")
+else
+  archive="$(jq -er .image_filename "$metadata")"
+  test "$(stat -c %s "$archive")" -eq "$(jq -er .image_download_size "$metadata")"
+  sidecars=("$archive.sha256" "$name.os.json" "$name.info" "$name.software.env")
+fi
 case "$archive" in
   "$name.img.xz"|"$name.img.gz") ;;
   *) echo "Unexpected archive: $archive" >&2; exit 1 ;;
 esac
 tag="${RELEASE_TAG:?}"
 size="$(stat -c %s "$archive")"
-test "$size" -eq "$(jq -er .image_download_size "$metadata")"
 manifest="$name.assets.tsv"
 : > "$manifest"
 
-sidecars=("$archive.sha256" "$name.os.json" "$name.info" "$name.software.env")
 if [ -f "$name.img.bmap" ]; then sidecars+=("$name.img.bmap"); fi
 
 if [ "$size" -ge 2147483648 ]; then

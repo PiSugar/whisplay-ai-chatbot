@@ -141,7 +141,7 @@ bash build.sh
 # See packaging/pi-gen/ for the Raspberry Pi OS release pipeline
 ```
 
-Version tags trigger four parallel builds on native ARM64 GitHub-hosted runners.
+Version tags on commits reachable from master trigger four parallel Raspberry Pi builds on native ARM64 GitHub-hosted runners.
 Both hardware variants share the base pi-gen stage.
 `WHISPLAY_IMAGE_MODEL` selects the hardware, and `WHISPLAY_IMAGE_PROFILE`
 selects Basic or Pi 5 Offline. The Basic HAT
@@ -163,8 +163,12 @@ Offline images add bundled models and chatbot-managed
 Faster Whisper and Piper HTTP. Gemma thinking defaults to off. The HAT daemon
 autostarts the offline chatbot, and the HAT+ starts it at desktop login.
 
-The Luckfox release job builds the application bundle in a linux/arm/v7 container on an ARM64 runner with QEMU and uploads the archive and checksum. The release job waits for that upload and publishes after all four images pass inspection and their uploads
-are verified. Asset names stay fixed within a tag. Reruns replace matching assets
+The Luckfox release job builds the application bundle in a linux/arm/v7 container on an ARM64 runner with QEMU and uploads the archive and checksum. The `build-lyra-image` job uses that exact bundle, the verified R2 Buildroot
+base and a separately cached kernel and CRIU from `packaging/lyra/`.
+The tag already contains the LVGL and kiosk fixes. Do not reapply the
+image-builder patches for v2.9.5. Publication requires all five images.
+Keep the Raspberry Pi table at four columns of images and the Lyra guide
+link below it. Asset names stay fixed within a tag. Reruns replace matching assets
 and remove obsolete parts for the same image. Images at or above the GitHub
 per-file limit are split into 1900 MiB parts. Release notes use software versions
 from the finished images and keep the existing changelog.
@@ -682,7 +686,7 @@ On Lyra, `WHISPLAY_HAT_PLUS_CHROMIUM_CHECKPOINT=true` opts LVGL prewarm
 into the separate Debian kiosk's CRIU launcher. The source default is false.
 Checkpoint-capable Whisplay Lyra images enable it. The helper captures only a
 blank browser with a virtual display and checks for an actual repaint before Ready.
-The Lyra image builder compiles `lyra/chromium/clock.c` against ARMhf
+The Luckfox bundle compiles `packaging/lyra/chromium/clock.c` against ARMhf
 glibc for both time ABIs. The helper records monotonic time at dump completion
 and sets the read-only offset mapping before restore. Only the checkpoint
 Chromium tree receives LD_PRELOAD. Keep ordinary prewarming independent.

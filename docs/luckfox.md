@@ -1,5 +1,20 @@
 # Luckfox Lyra Zero W
 
+## Prebuilt Whisplay HAT+ image
+
+Download `lyra-whisplay-plus.img.xz` and its checksum from the
+[release assets](https://github.com/PiSugar/whisplay-ai-chatbot/releases).
+See the [Lyra image Wiki](https://github.com/PiSugar/whisplay-ai-chatbot/wiki/Prebuilt-Image-Lyra-Whisplay-Plus)
+for flashing, Wi-Fi and provider setup. The image starts chat in LVGL and
+enables experimental Chromium quick restore for **trusted local HTML apps only**.
+CRIU saves a blank browser on the card. On later boots a browser-only clock
+offset compensates for uptime rollback so rendering can resume immediately.
+The checkpoint browser disables Chromium's internal sandbox. See
+[quick restore, time compensation and fallback](luckfox-hat-plus.md#optional-chromium-checkpoint-on-lyra)
+before using apps. Set `WHISPLAY_HAT_PLUS_CHROMIUM_CHECKPOINT=false` for ordinary sandboxed prewarming.
+
+## Stock Buildroot installation
+
 For the 480×640 DSI touchscreen, follow [Whisplay HAT+ with LVGL on Lyra Zero W](luckfox-hat-plus.md). That guide uses the native LVGL interface and includes boot startup; Web is optional. The instructions below cover the SPI HAT and its daemon menu.
 
 Use the stock Lyra Zero W Buildroot image with the Whisplay driver and daemon installed and running. The board needs Bash, root access and space under `/opt` for the application and Debian runtime.

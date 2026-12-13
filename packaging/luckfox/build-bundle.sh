@@ -43,6 +43,7 @@ docker exec -e "NPM_REGISTRY=${NPM_REGISTRY:-https://registry.npmjs.org}" "$cont
     mkdir -p native/whisplay-plus-lvgl/build
     tar xzf /tmp/lvgl.tar.gz -C native/whisplay-plus-lvgl/build
     LVGL_BUILD_JOBS=2 bash native/whisplay-plus-lvgl/build.sh
+    (cd packaging/lyra/chromium && sh build-clock.sh && rm clock.o time64.o)
     rm -rf native/whisplay-plus-lvgl/build/cmake native/whisplay-plus-lvgl/build/lvgl-9.2.2
     rm .env
     cp /tmp/font.ttf python/NotoSansSC-Bold.ttf
