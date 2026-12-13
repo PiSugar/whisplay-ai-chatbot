@@ -1,4 +1,4 @@
-import { exec, spawn } from "child_process";
+import { exec, spawn, type ChildProcess } from "child_process";
 import { existsSync, statSync } from "fs";
 import { resolve } from "path";
 import { Socket } from "net";
@@ -100,7 +100,7 @@ export class WhisplayDisplay {
   private cameraBackRequestCallback: () => void = () => {};
   private textInputCallback: (text: string) => void = () => {};
   private isReady: Promise<void>;
-  private pythonProcess: any; // Placeholder for Python process if needed
+  private pythonProcess: ChildProcess | null = null;
   private buttonPressTimeArray: number[] = [];
   private buttonReleaseTimeArray: number[] = [];
   private webDisplay: WebDisplayServer | null = null;
@@ -271,7 +271,10 @@ export class WhisplayDisplay {
     });
     this.pythonProcess = child;
     child.on("error", (error) => {
-      console.error("Error starting Python process:", error);
+      if (child.pid === undefined && this.pythonProcess === child) {
+        this.pythonProcess = null;
+      }
+      console.error("Python process error:", error);
     });
     child.on("exit", (code, signal) => {
       if (code !== 0 && code !== null) {
@@ -279,6 +282,7 @@ export class WhisplayDisplay {
       } else if (signal && this.pythonProcess === child) {
         console.error(`Python process terminated by ${signal}`);
       }
+      if (this.pythonProcess === child) this.pythonProcess = null;
     });
     child.stdout.on("data", (data: Buffer) => console.log(data.toString()));
     child.stderr.on("data", (data: Buffer) => console.error(data.toString()));
@@ -296,7 +300,7 @@ export class WhisplayDisplay {
         console.warn("Failed to terminate Python process:", error);
       }
       try {
-        process.kill(this.pythonProcess.pid, "SIGKILL");
+        this.pythonProcess.kill("SIGKILL");
       } catch (error: any) {
         if (error?.code !== "ESRCH") {
           console.warn("Failed to force-kill Python process:", error);
