@@ -10,6 +10,7 @@ process.env.CONTEXT_AUTO_COMPACT_ENABLED = "false";
 
 // Replace the OpenAI client with a scripted one before the provider loads.
 const requests = [];
+const requestOptions = [];
 let respond = async () => {
   throw new Error("no response scripted");
 };
@@ -20,8 +21,9 @@ require.cache[require.resolve("openai")].exports = {
     constructor() {
       this.chat = {
         completions: {
-          create: async (params) => {
+          create: async (params, options) => {
             requests.push(JSON.parse(JSON.stringify(params)));
+            requestOptions.push(options);
             return respond(params, requests.length);
           },
         },
@@ -50,14 +52,17 @@ const loadProvider = (useStream, maxMessages = 0, useImage = false) => {
   const provider = require(providerPath).default;
   provider.resetChatHistory();
   requests.length = 0;
+  requestOptions.length = 0;
   toolCalls.length = 0;
   return provider;
 };
 
-const runTurn = async (provider, content) => {
+const { chatTurn } = require("../dist/cloud-api/chat-turn");
+
+const runTurn = async (provider, content, signal) => {
   let ends = 0;
   let text = "";
-  await provider.chatWithLLMStream(
+  const run = () => provider.chatWithLLMStream(
     [{ role: "user", content }],
     (partial) => {
       text += partial;
@@ -66,6 +71,7 @@ const runTurn = async (provider, content) => {
       ends += 1;
     },
   );
+  await (signal ? chatTurn.run(signal, run) : run());
   await new Promise((resolve) => setImmediate(resolve));
   return { ends, text };
 };
@@ -118,7 +124,12 @@ for (const ids of [["call_a"], ["call_a", "call_b"]]) {
       toolCalls,
       ids.map((_, i) => ["atlaraTestSuccess", { i }]),
     );
-    const assistant = requests[1].messages[1];
+    // The message limit of 1 never trims the current turn's question.
+    assert.deepEqual(
+      requests[1].messages.map((m) => m.role),
+      ["system", "user", "assistant", ...ids.map(() => "tool")],
+    );
+    const assistant = requests[1].messages[2];
     assert.equal(assistant.role, "assistant");
     assert.deepEqual(assistant.tool_calls.map((call) => call.id), ids);
     const toolMessages = requests[1].messages.filter((m) => m.role === "tool");
@@ -205,34 +216,48 @@ test("a timeout during a tool call keeps the assistant call and its result", asy
   assert.equal(followUp[3].tool_call_id, "call_slow");
 });
 
-test("the captured photo is sent with every request of the turn", async () => {
-  const imagePath = path.join(os.tmpdir(), `atlara-test-${process.pid}.png`);
-  fs.writeFileSync(imagePath, Buffer.from("fake image bytes"));
-  const { setPendingCapturedImgForChat } = require("../dist/utils/image");
-  const provider = loadProvider(false, 0, true);
-  setPendingCapturedImgForChat(imagePath);
-  respond = async (_params, n) =>
-    n === 1
-      ? completion({ content: "", tool_calls: [call("call_img", "atlaraTestSuccess")] })
-      : completion({ content: "It is a cat." });
+for (const maxMessages of [0, 1]) {
+  test(`the captured photo is sent with every request of the turn (message limit ${maxMessages})`, async () => {
+    const imagePath = path.join(os.tmpdir(), `atlara-test-${process.pid}.png`);
+    fs.writeFileSync(imagePath, Buffer.from("fake image bytes"));
+    const { setPendingCapturedImgForChat } = require("../dist/utils/image");
+    const provider = loadProvider(false, maxMessages, true);
+    setPendingCapturedImgForChat(imagePath);
+    respond = async (_params, n) =>
+      n === 1
+        ? completion({ content: "", tool_calls: [call("call_img", "atlaraTestSuccess")] })
+        : completion({ content: "It is a cat." });
 
-  try {
-    await runTurn(provider, "what is in the photo");
-  } finally {
-    fs.unlinkSync(imagePath);
-  }
-  assert.equal(requests.length, 2);
-  const userContent = (request) => request.messages.find((m) => m.role === "user").content;
-  const expected = [
-    { type: "text", text: "what is in the photo" },
-    {
-      type: "image_url",
-      image_url: { url: `data:image/png;base64,${Buffer.from("fake image bytes").toString("base64")}` },
-    },
-  ];
-  assert.deepEqual(userContent(requests[0]), expected);
-  assert.deepEqual(userContent(requests[1]), expected);
-  assert.ok(requests[1].messages.some((m) => m.role === "tool" && m.tool_call_id === "call_img"));
+    try {
+      await runTurn(provider, "what is in the photo");
+    } finally {
+      fs.unlinkSync(imagePath);
+    }
+    assert.equal(requests.length, 2);
+    // The trim limit must not drop the active turn's question and photo.
+    const userContent = (request) => request.messages.find((m) => m.role === "user")?.content;
+    const expected = [
+      { type: "text", text: "what is in the photo" },
+      {
+        type: "image_url",
+        image_url: { url: `data:image/png;base64,${Buffer.from("fake image bytes").toString("base64")}` },
+      },
+    ];
+    assert.deepEqual(userContent(requests[0]), expected);
+    assert.deepEqual(userContent(requests[1]), expected);
+    assert.ok(requests[1].messages.some((m) => m.role === "tool" && m.tool_call_id === "call_img"));
+  });
+}
+
+test("an earlier turn is still trimmed to the message limit", async () => {
+  const provider = loadProvider(false, 1);
+  respond = async (_params, n) => completion({ content: `Answer ${n}.` });
+  await runTurn(provider, "first question");
+  await runTurn(provider, "second question");
+  assert.deepEqual(requests[1].messages, [
+    requests[0].messages[0],
+    { role: "user", content: "second question" },
+  ]);
 });
 
 test("a tool call with malformed arguments is not run and returns an error", async () => {
@@ -259,3 +284,33 @@ test("a tool call with malformed arguments is not run and returns an error", asy
   assert.match(toolResult.content, /not valid JSON/);
   assert.match(toolResult.content, /not run/);
 });
+
+for (const useStream of [false, true]) {
+  test(`a tool call that arrives after the turn is cancelled is not run (${useStream ? "streaming" : "non-streaming"})`, async () => {
+    const provider = loadProvider(useStream);
+    const controller = new AbortController();
+    const toolCall = call("call_late", "atlaraTestSuccess", { volume: 9 });
+    respond = async (_params, n) => {
+      if (n === 1) {
+        // The user interrupts while the completion is still pending.
+        controller.abort();
+        if (!useStream) return completion({ content: "", tool_calls: [toolCall] });
+        return (async function* () {
+          yield { choices: [{ delta: { tool_calls: [{ index: 0, ...toolCall }] } }] };
+        })();
+      }
+      return completion({ content: "Hello." });
+    };
+
+    const cancelled = await runTurn(provider, "turn it up", controller.signal);
+    assert.equal(cancelled.ends, 1);
+    assert.deepEqual(toolCalls, []);
+    assert.equal(requests.length, 1);
+    assert.equal(requestOptions[0]?.signal, controller.signal);
+
+    // The cancelled call is not left in history without a result.
+    await runTurn(provider, "hello");
+    assert.equal(requests.length, 2);
+    assert.ok(!requests[1].messages.some((m) => m.tool_calls || m.role === "tool"));
+  });
+}

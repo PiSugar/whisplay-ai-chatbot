@@ -29,6 +29,7 @@ import {
   stimulateStreamResponse,
 } from "../../config/common";
 import { compactMessagesForContextWindow } from "../context-window";
+import { chatTurn } from "../chat-turn";
 
 dotenv.config();
 
@@ -101,9 +102,13 @@ const messages: Message[] = [
 // The photo captured for the current turn, re-sent with every request of that
 // turn (tool follow-ups included) so the model can still see it.
 let turnImage: { message: Message; dataUrl: string } | null = null;
+// The first message of the current turn. Trimming to ATLARA_MAX_MESSAGES_LENGTH
+// only removes history before it, so a tool follow-up keeps the user's question.
+let turnStart: Message | null = null;
 
 const resetChatHistory = (): void => {
   turnImage = null;
+  turnStart = null;
   messages.length = 0;
   messages.push({
     role: "system",
@@ -132,6 +137,8 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
     resetChatHistory();
   }
   updateLastMessageTime();
+  // Set while a voice turn is active; aborted when the user interrupts it.
+  const signal = chatTurn.getStore();
   let endResolve: () => void = () => {};
   const promise = new Promise<void>((resolve) => {
     endResolve = resolve;
@@ -141,13 +148,21 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
       JSON.stringify(messages, null, 2),
     );
   });
+  if (isNewTurn) {
+    turnStart = inputMessages[0] ?? null;
+  }
   messages.push(...inputMessages);
-  // Trim messages to max length (keep first system prompt + last N messages)
+  // Trim messages to max length (keep first system prompt + last N messages),
+  // never dropping any part of the current turn.
   if (
     atlaraMaxMessagesLength > 0 &&
     messages.length > atlaraMaxMessagesLength + 1
   ) {
     let start = messages.length - atlaraMaxMessagesLength;
+    const turnStartIndex = turnStart ? messages.indexOf(turnStart) : -1;
+    if (turnStartIndex > 0) {
+      start = Math.min(start, turnStartIndex);
+    }
     // Include the initiating assistant call and all its parallel tool results.
     while (start > 1 && messages[start].role === "tool") {
       start--;
@@ -195,6 +210,17 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
     };
   });
 
+  // A cancelled turn ends here: nothing more is recorded, run or requested.
+  const endIfCancelled = (): boolean => {
+    if (!signal?.aborted) return false;
+    console.log("[Atlara] Turn cancelled; skipping the rest of it.");
+    endResolve();
+    endCallback();
+    return true;
+  };
+  if (endIfCancelled()) return promise;
+
+  const requestOptions = signal ? { signal } : undefined;
   let answer = "";
   let functionCalls: FunctionCall[] = [];
   try {
@@ -204,9 +230,10 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
         messages: requestMessages as any,
         stream: true,
         tools: atlaraEnableTools && canCallTools ? llmTools : undefined,
-      });
+      }, requestOptions);
       const functionCallsPackages: any[] = [];
       for await (const chunk of chatCompletion) {
+        if (signal?.aborted) break;
         const delta = chunk.choices?.[0]?.delta;
         if (!delta) continue;
         if (delta.content) {
@@ -224,7 +251,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
         messages: requestMessages as any,
         stream: false,
         tools: atlaraEnableTools && canCallTools ? llmTools : undefined,
-      });
+      }, requestOptions);
       const msg = chatCompletion.choices?.[0]?.message;
       if (msg) {
         answer = msg.content || "";
@@ -236,11 +263,13 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
       }
     }
   } catch (error: any) {
+    if (endIfCancelled()) return promise;
     console.log("[Atlara] Error during chat completion:", error?.message);
     endResolve();
     endCallback();
     return promise;
   }
+  if (endIfCancelled()) return promise;
   if (!atlaraEnableTools || !canCallTools) functionCalls = [];
   messages.push({
     role: "assistant",
@@ -254,6 +283,9 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
           function: { arguments: argString, name },
           id,
         } = call;
+        if (signal?.aborted) {
+          return [id, `The turn was cancelled; ${name} was not run.`];
+        }
         let args: Record<string, any> = {};
         try {
           args = JSON.parse(argString || "{}");
@@ -306,6 +338,11 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
     const responseContent = extractToolResponse(
       describeMessage?.content || "",
     );
+    if (endIfCancelled()) {
+      // Keep the call answered in history so the next request stays valid.
+      messages.push(...newMessages);
+      return promise;
+    }
     if (responseContent) {
       newMessages.push({ role: "assistant", content: responseContent });
       // Keep the tool call, its results and the final reply together in history.
