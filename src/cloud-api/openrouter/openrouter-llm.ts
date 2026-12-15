@@ -14,6 +14,7 @@ import { FunctionCall, Message, ToolReturnTag } from "../../type";
 import { combineFunction, formatToolResultsForLog } from "../../utils";
 import { llmFuncMap, llmTools } from "../../config/llm-tools";
 import {
+  ChatWithLLMStreamFunction,
   SummaryTextWithLLMFunction,
 } from "../interface";
 import { chatHistoryDir } from "../../utils/dir";
@@ -91,7 +92,7 @@ const resetChatHistory = (): void => {
   });
 };
 
-const chatWithLLMStream = async (
+const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
   inputMessages: Message[] = [],
   partialCallback: (partial: string) => void,
   endCallback: () => void,
@@ -126,11 +127,12 @@ const chatWithLLMStream = async (
     openrouterMaxMessagesLength > 0 &&
     messages.length > openrouterMaxMessagesLength + 1
   ) {
-    const firstSystemMessage = messages[0];
-    const restMessages = messages.slice(1);
-    const trimmed = restMessages.slice(-openrouterMaxMessagesLength);
-    messages.length = 0;
-    messages.push(firstSystemMessage, ...trimmed);
+    let start = messages.length - openrouterMaxMessagesLength;
+    // Keep the assistant call and all of its parallel results together.
+    while (start > 1 && messages[start].role === "tool") {
+      start--;
+    }
+    messages.splice(1, start - 1);
   }
   await compactMessagesForContextWindow({
     provider: "openrouter",
@@ -271,6 +273,7 @@ const chatWithLLMStream = async (
     );
     if (responseContent) {
       newMessages.push({ role: "assistant", content: responseContent });
+      messages.push(...newMessages);
       await stimulateStreamResponse({
         content: responseContent,
         partialCallback,

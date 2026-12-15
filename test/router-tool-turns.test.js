@@ -84,3 +84,37 @@ for (const provider of ["requesty", "openrouter"]) {
     });
   }
 }
+
+for (const directReply of [true, false]) {
+  const scenario = directReply ? "direct reply" : "trimmed parallel tool results";
+  test(`openrouter: next turn preserves ${scenario}`, async t => {
+    process.env.OPENROUTER_MAX_MESSAGES_LENGTH = directReply ? "0" : "3";
+    const modulePath = require.resolve("../dist/cloud-api/openrouter/openrouter-llm");
+    delete require.cache[modulePath];
+    const client = require(modulePath).default;
+    const requests = [];
+    const toolIds = ["call_a", "call_b"];
+    llmFuncMap.routerTestTool = async () => directReply ? "[response]Done." : "[success]ok";
+    t.after(() => { delete llmFuncMap.routerTestTool; });
+    respond = async ({ messages }) => {
+      requests.push(messages);
+      const message = requests.length === 1 ? {
+        content: null,
+        tool_calls: toolIds.map(id => ({
+          id, type: "function", function: { name: "routerTestTool", arguments: "{}" },
+        })),
+      } : { content: "Done." };
+      return { choices: [{ message }] };
+    };
+    for (const content of ["first question", "next question"]) {
+      await client.chatWithLLMStream([{ role: "user", content }], () => {}, () => {});
+    }
+    assert.equal(requests.length, directReply ? 2 : 3);
+    const history = requests.at(-1);
+    const roles = directReply ? ["system", "user"] : ["system"];
+    assert.deepEqual(history.map(m => m.role), [...roles, "assistant", "tool", "tool", "assistant", "user"]);
+    assert.deepEqual(history[roles.length].tool_calls.map(call => call.id), toolIds);
+    assert.deepEqual(history.filter(m => m.role === "tool").map(m => m.tool_call_id), toolIds);
+    assert.equal(history.at(-2).content, "Done.");
+  });
+}
