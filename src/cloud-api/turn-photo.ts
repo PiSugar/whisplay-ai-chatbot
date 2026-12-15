@@ -30,6 +30,7 @@ export function messagesWithTurnPhoto(history: Message[], photo?: TurnPhoto) {
       { type: "image_url", image_url: { url: photo.url } },
     ] : msg.content,
     ...(msg.tool_call_id ? { tool_call_id: msg.tool_call_id } : {}),
+    ...(msg.reasoning_details ? { reasoning_details: msg.reasoning_details } : {}),
     ...(msg.tool_calls ? { tool_calls: msg.tool_calls } : {}),
   }));
 }

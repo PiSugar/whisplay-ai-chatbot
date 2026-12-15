@@ -118,3 +118,42 @@ for (const directReply of [true, false]) {
     assert.equal(history.at(-2).content, "Done.");
   });
 }
+
+for (const streaming of [false, true]) {
+  test(`openrouter: replay signed reasoning on tool follow-up (stream=${streaming})`, async t => {
+    process.env.OPENROUTER_USE_STREAM = String(streaming);
+    const modulePath = require.resolve("../dist/cloud-api/openrouter/openrouter-llm");
+    delete require.cache[modulePath];
+    const client = require(modulePath).default;
+    const details = [
+      { type: "reasoning.summary", summary: "Inspect input", index: 0 },
+      { type: "reasoning.text", text: "Check result", signature: "mock-signature", index: 1 },
+      { type: "reasoning.encrypted", data: "opaque", id: "r2", format: "mock", index: 2 },
+    ];
+    const tool = { id: "c1", type: "function", function: { name: "routerTestTool", arguments: "{}" } };
+    llmFuncMap.routerTestTool = async () => "[success]ok";
+    t.after(() => { delete llmFuncMap.routerTestTool; });
+    const requests = [];
+    respond = async ({ messages }) => {
+      requests.push(messages);
+      const first = requests.length === 1;
+      if (streaming) {
+        const deltas = first ? [
+          { reasoning_details: details.slice(0, 2) },
+          { reasoning_details: details.slice(2), tool_calls: [{ ...tool, index: 0 }] },
+        ] : [{ content: "Done." }];
+        return deltas.map(delta => ({ choices: [{ delta }] }));
+      }
+      const message = first ? { reasoning_details: details, tool_calls: [tool] } : { content: "Done." };
+      return { choices: [{ message }] };
+    };
+    const output = [];
+    await client.chatWithLLMStream([{ role: "user", content: "check" }], part => output.push(part), () => {});
+    assert.equal(requests.length, 2);
+    const assistant = requests[1].find(m => m.role === "assistant");
+    assert.deepEqual(assistant.reasoning_details, details);
+    assert.equal(assistant.tool_calls[0].id, requests[1].at(-1).tool_call_id);
+    assert.ok(requests[1].filter(m => m.role !== "assistant").every(m => !("reasoning_details" in m)));
+    assert.equal(output.join(""), "Done.");
+  });
+}

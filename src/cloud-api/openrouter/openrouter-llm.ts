@@ -148,6 +148,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
   }
   const requestMessages = messagesWithTurnPhoto(messages, turnPhoto);
 
+  const reasoningDetails: NonNullable<Message["reasoning_details"]> = [];
   let answer = "";
   let functionCalls: FunctionCall[] = [];
   if (openrouterUseStream) {
@@ -170,12 +171,16 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
     let partialAnswer = "";
     const functionCallsPackages: any[] = [];
     for await (const chunk of chatCompletion) {
-      if (chunk.choices[0].delta.content) {
-        partialCallback(chunk.choices[0].delta.content);
-        partialAnswer += chunk.choices[0].delta.content;
+      const delta = chunk.choices[0]?.delta;
+      if (!delta) continue;
+      const { reasoning_details } = delta as typeof delta & Pick<Message, "reasoning_details">;
+      if (Array.isArray(reasoning_details)) reasoningDetails.push(...reasoning_details);
+      if (delta.content) {
+        partialCallback(delta.content);
+        partialAnswer += delta.content;
       }
-      if (chunk.choices[0].delta.tool_calls) {
-        functionCallsPackages.push(...chunk.choices[0].delta.tool_calls);
+      if (delta.tool_calls) {
+        functionCallsPackages.push(...delta.tool_calls);
       }
     }
     answer = partialAnswer;
@@ -203,6 +208,8 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
       chatCompletion.choices.length > 0
     ) {
       const msg = chatCompletion.choices[0].message;
+      const { reasoning_details } = msg as typeof msg & Pick<Message, "reasoning_details">;
+      if (Array.isArray(reasoning_details)) reasoningDetails.push(...reasoning_details);
       answer = msg?.content || "";
       partialCallback(answer);
       functionCalls = ((msg?.tool_calls as FunctionCall[]) || []).map(
@@ -214,6 +221,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
   messages.push({
     role: "assistant",
     content: answer,
+    ...(reasoningDetails.length ? { reasoning_details: reasoningDetails } : {}),
     tool_calls: isEmpty(functionCalls) ? undefined : functionCalls,
   });
   if (!isEmpty(functionCalls)) {
