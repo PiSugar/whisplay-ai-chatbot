@@ -13,6 +13,7 @@ export interface ConversationMessage {
   key: string;
   role: "user" | "assistant";
   text: string;
+  tool_display?: { text: string; placeholders: Record<string, string> };
 }
 
 export interface ConversationResponse {

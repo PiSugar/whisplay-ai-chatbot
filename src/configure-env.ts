@@ -187,6 +187,8 @@ const topLevelGroups: TopLevelGroup[] = [
 
 const entryDisplayNameMap: Record<string, string> = {
   SYSTEM_PROMPT: "Prompt",
+  WHISPLAY_HAT_PLUS_CHROMIUM_PREWARM: "LVGL Chromium prewarm",
+  WHISPLAY_HAT_PLUS_CHROMIUM_CHECKPOINT: "LVGL Chromium checkpoint (weaker sandbox)",
 };
 
 function getEntryDisplayName(key: string): string {

@@ -1,0 +1,12 @@
+#!/bin/sh
+pid=/run/pisugar-server.pid
+case "$1" in
+    start)
+        start-stop-daemon -S -b -m -p "$pid" -x /usr/bin/pisugar-server -- \
+            --model 'PiSugar 3' --syslog --config /etc/pisugar-server/config.json \
+            --uds /tmp/pisugar-server.sock --tcp 127.0.0.1:8423
+        ;;
+    stop) start-stop-daemon -K -p "$pid" -x /usr/bin/pisugar-server ;;
+    restart) "$0" stop && "$0" start ;;
+    *) exit 1 ;;
+esac

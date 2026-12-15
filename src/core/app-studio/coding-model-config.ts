@@ -34,3 +34,9 @@ export function codingModelName(provider: string): string | undefined {
   const [envKey, fallback] = settings;
   return process.env.CODING_LLM_MODEL?.trim() || process.env[envKey] || fallback;
 }
+
+export type CodingMode = "skill" | "prompt";
+
+export function codingMode(): CodingMode {
+  return process.env.CODING_LLM_MODE?.trim().toLowerCase() === "prompt" ? "prompt" : "skill";
+}

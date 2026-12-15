@@ -473,7 +473,7 @@ test("app packages persist and accept atomic file edits", async t => {
   const first = studio.package(id);
   await studio.generate(id, "Update the count", device, signal, () => {});
   assert.equal(first.files["src/main.js"], "export const count = 1;");
-  assert.deepEqual(new AppStudio("mock", root).package(id), { id, mode: "web", scene: undefined, revision: 2, html, files: {
+  assert.deepEqual(new AppStudio("mock", root).package(id), { id, mode: "web", revision: 2, html, files: {
     "src/main.js": "export const count = 2;", "styles.css": "body { color: red; }",
   } });
   assert.equal(studio.session(id).files, undefined);
@@ -517,6 +517,32 @@ test("app backend keeps per-launch state, receives CPU and memory data, and inte
   }
 });
 
+test("system telemetry calculates total and per-core CPU utilization from counter deltas", t => {
+  const os = require("node:os");
+  const { performance } = require("node:perf_hooks");
+  const { appSystemInfo } = require("../dist/device/app-system-info");
+  let now = performance.now() + 1000;
+  let processors = [];
+  const cpu = (user, idle) => ({ model: "test", times: { user, idle, nice: 0, sys: 0, irq: 0 } });
+  t.mock.method(os, "cpus", () => processors);
+  t.mock.method(performance, "now", () => now);
+
+  appSystemInfo();
+  processors = [cpu(100, 900), cpu(100, 900)];
+  assert.deepEqual(appSystemInfo().cpuCorePercents, [null, null]);
+  processors = [cpu(120, 980), cpu(250, 950)];
+  now += 100;
+  assert.equal(appSystemInfo().cpuPercent, null);
+  now += 900;
+  const system = appSystemInfo();
+  assert.deepEqual(system.cpuCorePercents, [20, 75]);
+  assert.ok(Math.abs(system.cpuPercent - 100 * 170 / 300) < 1e-9);
+
+  processors = [cpu(0, 0), cpu(250, 950)];
+  now += 1000;
+  assert.deepEqual(appSystemInfo().cpuCorePercents, [null, null]);
+});
+
 test("PiSugar battery telemetry recognizes installed models and reaches the coding prompt", async t => {
   const { readPiSugarPowerSupply } = require("../dist/device/battery");
   const root = tempApps(t);
@@ -546,4 +572,57 @@ test("PiSugar battery telemetry recognizes installed models and reaches the codi
   assert.equal(readPiSugarPowerSupply(root).charging, null);
   set("present", "0");
   assert.equal(readPiSugarPowerSupply(root), null);
+});
+
+test("skill builds can load the device API before publishing", async t => {
+  const id = randomUUID();
+  const html = "<!doctype html><title>Battery</title>";
+  const studio = new AppStudio("mock", tempApps(t), () => async (system, messages, _, kind, mode) => {
+    assert.equal(mode, "skill");
+    assert.equal(kind, "action");
+    assert.doesNotMatch(system, /system\.cpuCorePercents/);
+    if (messages.length === 1) return { action: "readDeviceApi" };
+    assert.match(messages.at(-1).content, /system\.cpuCorePercents/);
+    return publish("Battery", html);
+  });
+  await studio.generate(id, "Show battery status", device, new AbortController().signal, () => {}, {});
+  assert.equal(studio.html(id), html);
+  assert.deepEqual(studio.session(id).messages.map(msg => msg.role), ["user", "assistant"]);
+});
+
+test("Ollama long-prompt builds require tool calls for recovery and naming", async t => {
+  const id = randomUUID();
+  const html = "<!doctype html><title>Clock</title>";
+  const saved = { CODING_LLM_MODE: process.env.CODING_LLM_MODE, OLLAMA_ENDPOINT: process.env.OLLAMA_ENDPOINT };
+  t.after(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  process.env.CODING_LLM_MODE = "prompt";
+  process.env.OLLAMA_ENDPOINT = "http://localhost:11434";
+  const calls = [];
+  t.mock.method(global, "fetch", async (_, options) => {
+    const request = JSON.parse(options.body);
+    const tool = request.tools[0].function;
+    calls.push(request.messages[0].content);
+    if (calls.length === 3) {
+      assert.equal(tool.name, "submit_app_title");
+      return Response.json({ message: { tool_calls: [{ function: { name: tool.name, arguments: { title: "Clock" } } }] } });
+    }
+    assert.equal(tool.name, "submit_app_action");
+    assert.ok(!tool.parameters.properties.action.enum.includes("readDeviceApi"));
+    const action = { action: "publishApp", html };
+    if (calls.length === 1) return Response.json({ message: { content: JSON.stringify(action) } });
+    return Response.json({ message: { tool_calls: [{ function: { name: tool.name, arguments: action } }] } });
+  });
+  const studio = new AppStudio("ollama", tempApps(t));
+  await studio.generate(id, "Show the current time", device, new AbortController().signal, () => {}, {});
+  assert.equal(studio.html(id), html);
+  assert.equal(studio.session(id).title, "Clock");
+  assert.equal(calls.length, 3);
+  assert.match(calls[0], /system\.cpuCorePercents/);
+  assert.doesNotMatch(calls[0], /readDeviceApi/);
+  assert.match(calls[1], /complete publishApp action/);
 });

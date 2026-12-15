@@ -1,4 +1,4 @@
-import { exec, spawn } from "child_process";
+import { exec, spawn, type ChildProcess } from "child_process";
 import { existsSync, statSync } from "fs";
 import { resolve } from "path";
 import { Socket } from "net";
@@ -43,6 +43,7 @@ export interface Status {
   image: string;
   camera_mode: boolean;
   camera_capture?: boolean;
+  camera_shot: "live" | "pending" | "saved";
   capture_image_path: string;
   wifi_signal_level: number;
   vpn_connected: boolean;
@@ -70,6 +71,7 @@ export class WhisplayDisplay {
     battery_charging: false,
     image: "",
     camera_mode: false,
+    camera_shot: "live",
     capture_image_path: "",
     wifi_signal_level: 0,
     vpn_connected: false,
@@ -100,7 +102,7 @@ export class WhisplayDisplay {
   private cameraBackRequestCallback: () => void = () => {};
   private textInputCallback: (text: string) => void = () => {};
   private isReady: Promise<void>;
-  private pythonProcess: any; // Placeholder for Python process if needed
+  private pythonProcess: ChildProcess | null = null;
   private buttonPressTimeArray: number[] = [];
   private buttonReleaseTimeArray: number[] = [];
   private webDisplay: WebDisplayServer | null = null;
@@ -191,6 +193,9 @@ export class WhisplayDisplay {
         } : undefined,
         onAutoListeningChange: enabled => this.autoListeningChangeCallback(enabled),
         onConversationRequest: request => this.conversationRequestCallback(request),
+        setUsbCameraRotation: this.usbCameraDevice
+          ? angle => this.sendCameraDaemonCommand("set_usb_rotation", { rotation: String(angle) })
+          : undefined,
         onCameraModeRequest: () => this.cameraModeRequestCallback(),
         onCameraShutterRequest: () => this.cameraShutterRequestCallback(),
         onCameraBackRequest: () => this.cameraBackRequestCallback(),
@@ -262,25 +267,30 @@ export class WhisplayDisplay {
     if (!this.deviceEnabled) {
       return;
     }
-    const command = `cd ${resolve(
-      __dirname,
-      "../../python",
-    )} && python3 chatbot-ui.py`;
     console.log("Starting Python process...");
-    this.pythonProcess = exec(command, (error, stdout, stderr) => {
-      if (error) {
-        console.error("Error starting Python process:", error);
-        return;
-      }
-      console.log("Python process stdout:", stdout);
-      console.error("Python process stderr:", stderr);
+    // Spawn Python directly (no shell wrapper) so kill() reaches the process
+    // that holds the GPIO lines instead of leaving it orphaned.
+    const child = spawn("python3", ["chatbot-ui.py"], {
+      cwd: resolve(__dirname, "../../python"),
+      stdio: ["ignore", "pipe", "pipe"],
     });
-    this.pythonProcess.stdout.on("data", (data: any) =>
-      console.log(data.toString()),
-    );
-    this.pythonProcess.stderr.on("data", (data: any) =>
-      console.error(data.toString()),
-    );
+    this.pythonProcess = child;
+    child.on("error", (error) => {
+      if (child.pid === undefined && this.pythonProcess === child) {
+        this.pythonProcess = null;
+      }
+      console.error("Python process error:", error);
+    });
+    child.on("exit", (code, signal) => {
+      if (code !== 0 && code !== null) {
+        console.error(`Python process exited with code ${code}`);
+      } else if (signal && this.pythonProcess === child) {
+        console.error(`Python process terminated by ${signal}`);
+      }
+      if (this.pythonProcess === child) this.pythonProcess = null;
+    });
+    child.stdout.on("data", (data: Buffer) => console.log(data.toString()));
+    child.stderr.on("data", (data: Buffer) => console.error(data.toString()));
   }
 
   killPythonProcess(): void {
@@ -295,7 +305,7 @@ export class WhisplayDisplay {
         console.warn("Failed to terminate Python process:", error);
       }
       try {
-        process.kill(this.pythonProcess.pid, "SIGKILL");
+        this.pythonProcess.kill("SIGKILL");
       } catch (error: any) {
         if (error?.code !== "ESRCH") {
           console.warn("Failed to force-kill Python process:", error);
@@ -639,6 +649,7 @@ export class WhisplayDisplay {
     this.currentStatus.battery_color = battery_color;
     this.currentStatus.image = image;
     this.currentStatus.camera_mode = camera_mode;
+    if (normalizedStatus.camera_shot) this.currentStatus.camera_shot = normalizedStatus.camera_shot;
     this.currentStatus.capture_image_path = capture_image_path;
     this.currentStatus.wifi_signal_level = wifi_signal_level;
     this.currentStatus.vpn_connected = vpn_connected;
@@ -670,17 +681,13 @@ export class WhisplayDisplay {
           // Request capture from browser camera regardless of physical device state.
           webAudioBridge
             .requestCameraCapture(capturePath)
-            .then(() => this.handleCameraCaptureEvent())
-            .catch((e) =>
-              console.error("[WebCamera] Capture failed:", e),
-            );
+            .then(() => this.handleCameraCaptureEvent(capturePath))
+            .catch((error) => this.handleCameraCaptureFailure(capturePath, error));
         } else if (!this.deviceEnabled) {
           // No physical hardware and no web camera: use the Pi camera daemon.
           this.sendCameraDaemonCommand("capture", { path: capturePath })
-            .then(() => this.handleCameraCaptureEvent())
-            .catch((error) =>
-              console.error("[CameraDaemon] Capture failed:", error),
-            );
+            .then(() => this.handleCameraCaptureEvent(capturePath))
+            .catch((error) => this.handleCameraCaptureFailure(capturePath, error));
         }
         // When deviceEnabled=true and no web camera: chatbot-ui.py handles the capture.
       }
@@ -725,8 +732,15 @@ export class WhisplayDisplay {
     return this.buttonDown;
   }
 
-  private handleCameraCaptureEvent(): void {
-    this.onCameraCaptureCallback();
+  private handleCameraCaptureFailure(path: string, error: unknown): void {
+    console.error("[Camera] Capture failed:", error);
+    if (this.currentStatus.capture_image_path === path && this.currentStatus.camera_shot === "pending") {
+      void this.display({ camera_shot: "live" });
+    }
+  }
+
+  private handleCameraCaptureEvent(path = this.currentStatus.capture_image_path): void {
+    if (path === this.currentStatus.capture_image_path) this.onCameraCaptureCallback();
   }
 
   private handleTextInputEvent(text: string): void {
@@ -792,7 +806,8 @@ export class WhisplayDisplay {
     return new Promise((resolvePromise, rejectPromise) => {
       const socket = new Socket();
       let responseBuffer = "";
-      socket.setTimeout(2000);
+      socket.once("close", () => rejectPromise(new Error(`${cmd}: camera daemon closed the connection`)));
+      socket.setTimeout(cmd === "capture" ? 12000 : 2000);
       socket.connect(port, "127.0.0.1", () => {
         socket.write(`${JSON.stringify({ cmd, ...payload })}\n`);
       });

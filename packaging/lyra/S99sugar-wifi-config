@@ -1,0 +1,26 @@
+#!/bin/sh
+dir=/opt/sugar-wifi-config
+bin=$dir/sugar-wifi-conf
+pid=/run/sugar-wifi-config.pid
+case "$1" in
+    start)
+        case "$(readlink /sys/class/bluetooth/hci0/device/driver)" in
+            */aic_btusb) ;;
+            *) echo "AIC Bluetooth driver is not active. Reboot to load it before btusb." >&2
+               exit 1 ;;
+        esac
+        cd "$dir" || exit 1
+        start-stop-daemon -S -o -b -m -p "$pid" -x "$bin" -- \
+            --name luckfox --key pisugar --config "$dir/custom_config.json" ;;
+    stop)
+        start-stop-daemon -K -o -s INT -p "$pid" -x "$bin" || exit 1
+        remaining=10
+        while start-stop-daemon -K -t -p "$pid" -x "$bin" >/dev/null 2>&1; do
+            [ "$remaining" -gt 0 ] || exit 1
+            remaining=$((remaining - 1))
+            sleep 1
+        done
+        rm -f "$pid" ;;
+    restart) "$0" stop && "$0" start ;;
+    *) echo "Usage: $0 {start|stop|restart}" >&2; exit 2 ;;
+esac

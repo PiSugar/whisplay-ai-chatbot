@@ -1,4 +1,3 @@
-import { hatPlusUiMode, type HatPlusUiMode } from "../../config/hat-plus-ui";
 import Anthropic from "@anthropic-ai/sdk";
 import { FunctionCallingConfigMode } from "@google/genai";
 import OpenAI from "openai";
@@ -8,7 +7,7 @@ import { openai } from "../../cloud-api/openai/openai";
 import { deepseek, deepseekBaseUrl } from "../../cloud-api/deepseek/deepseek";
 
 import { AppOutputError, AppStudioError } from "./studio";
-import { codingModelName, compatibleProviders } from "./coding-model-config";
+import { CodingMode, codingMode, codingModelName, compatibleProviders } from "./coding-model-config";
 
 export type CodingMessage = { role: "user" | "assistant"; content: string };
 export type CodingTool = "action" | "full" | "title";
@@ -17,7 +16,7 @@ export type CodingModel = (
   messages: CodingMessage[],
   signal: AbortSignal,
   tool: CodingTool,
-  mode?: HatPlusUiMode,
+  mode?: CodingMode,
 ) => Promise<unknown>;
 
 const env = process.env;
@@ -27,11 +26,10 @@ const submitAppAction = {
   parameters: {
     type: "object" as const,
     properties: {
-      action: { type: "string", enum: ["editApp", "publishApp", "publishLvglApp", "reply", "inspectHardware"] },
+      action: { type: "string", enum: ["editApp", "publishApp", "reply", "inspectHardware"] },
       reply: { type: "string", description: "Brief user-facing summary or clarification. Required except for inspectHardware." },
       title: { type: "string", description: "Suggested name only for a new app." },
       html: { type: "string", description: "Complete standalone HTML document. Required for publishApp." },
-      scene: { type: "string", description: "Serialized native LVGL scene JSON. Required for publishLvglApp." },
       files: { type: "object", additionalProperties: { type: "string" }, description: "Optional full map of relative asset file paths to their text contents." },
       edits: {
         type: "array",
@@ -65,7 +63,7 @@ function deepSeekRequestError(error: unknown): AppStudioError {
   return new AppStudioError("Unable to reach DeepSeek or receive its response. Tap Retry to try again.");
 }
 
-export function toolDefinition(tool: CodingTool, mode: HatPlusUiMode = hatPlusUiMode()) {
+export function toolDefinition(tool: CodingTool, mode: CodingMode = codingMode()) {
   if (tool === "title") return {
     name: "submit_app_title",
     description: "Submit a short title in the user's language.",
@@ -75,16 +73,12 @@ export function toolDefinition(tool: CodingTool, mode: HatPlusUiMode = hatPlusUi
       required: ["title"],
     },
   };
-  const { html, scene, edits, ...shared } = submitAppAction.parameters.properties;
-  return {
-    ...submitAppAction,
-    parameters: {
-      ...submitAppAction.parameters,
-      properties: mode === "lvgl"
-        ? { ...shared, action: { type: "string", enum: ["publishLvglApp", "reply", "inspectHardware"] }, scene }
-        : { ...shared, action: { type: "string", enum: ["publishApp", "editApp", "reply", "inspectHardware"] }, html, edits },
-    },
-  };
+  if (mode === "prompt") return submitAppAction;
+  const { parameters } = submitAppAction;
+  const { action } = parameters.properties;
+  return { ...submitAppAction, parameters: { ...parameters, properties: {
+    ...parameters.properties, action: { ...action, enum: [...action.enum, "readDeviceApi"] },
+  } } };
 }
 
 function toolInput(
@@ -113,8 +107,8 @@ function checkFinish(reason: string | null | undefined): void {
 }
 
 function compatible(client: OpenAI, model: string, nativeDeepSeek = false): CodingModel {
-  return async (system, messages, signal, kind, uiMode) => {
-    const tool = toolDefinition(kind, uiMode);
+  return async (system, messages, signal, kind, workflowMode) => {
+    const tool = toolDefinition(kind, workflowMode);
     const response = await client.chat.completions.create({
       model, messages: [{ role: "system", content: system }, ...messages],
       tools: [{ type: "function", function: tool }],
@@ -160,8 +154,8 @@ export function createCodingModel(provider: string): CodingModel | undefined {
     const official = !env.OPENAI_API_BASE_URL || new URL(env.OPENAI_API_BASE_URL).hostname === "api.openai.com";
     if (mode === "responses" || (mode !== "chat-completions" && official)) {
       const client = openai;
-      return async (system, input, signal, kind, uiMode) => {
-        const tool = toolDefinition(kind, uiMode);
+      return async (system, input, signal, kind, workflowMode) => {
+        const tool = toolDefinition(kind, workflowMode);
         const response = await client.responses.create({
           model, instructions: system, input, store: false,
           tools: [{ type: "function", ...tool, strict: false }],
@@ -179,8 +173,8 @@ export function createCodingModel(provider: string): CodingModel | undefined {
   }
   if (provider === "anthropic" && env.ANTHROPIC_API_KEY) {
     const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, fetch: proxyFetch as typeof fetch });
-    return async (system, messages, signal, kind, uiMode) => {
-      const tool = toolDefinition(kind, uiMode);
+    return async (system, messages, signal, kind, workflowMode) => {
+      const tool = toolDefinition(kind, workflowMode);
       const response = await client.messages.create({
         model, system, messages, max_tokens: kind === "title" ? 512 : 16384,
         tools: [{ name: tool.name, description: tool.description, input_schema: tool.parameters }],
@@ -193,8 +187,8 @@ export function createCodingModel(provider: string): CodingModel | undefined {
   }
   if (provider === "gemini" && gemini) {
     const client = gemini;
-    return async (system, messages, signal, kind, uiMode) => {
-      const tool = toolDefinition(kind, uiMode);
+    return async (system, messages, signal, kind, workflowMode) => {
+      const tool = toolDefinition(kind, workflowMode);
       const response = await client.models.generateContent({
         model,
         contents: messages.map(message => ({
@@ -216,8 +210,8 @@ export function createCodingModel(provider: string): CodingModel | undefined {
   if (provider === "ollama") {
     const endpoint = (env.OLLAMA_ENDPOINT || "http://localhost:11434").replace(/\/+$/, "");
     const request = localModelFetch(endpoint);
-    return async (system, messages, signal, kind, uiMode) => {
-      const tool = toolDefinition(kind, uiMode);
+    return async (system, messages, signal, kind, workflowMode) => {
+      const tool = toolDefinition(kind, workflowMode);
       const response = await request(`${endpoint}/api/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },

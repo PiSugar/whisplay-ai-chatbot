@@ -1,8 +1,43 @@
 import { readFileSync } from "node:fs";
 import { arch, availableParallelism, cpus, freemem, loadavg, platform, release, totalmem, uptime } from "node:os";
+import { performance } from "node:perf_hooks";
 import { getPiSugarBattery } from "./battery";
 
+type CpuCounters = { total: number; idle: number };
+type CpuUtilization = { cpuPercent: number | null; cpuCorePercents: (number | null)[] };
+let previousCpuSample: { at: number; counters: CpuCounters[]; utilization: CpuUtilization } | undefined;
+
+function sampleCpuUtilization(processors: ReturnType<typeof cpus>): CpuUtilization {
+  const at = performance.now();
+  const previous = previousCpuSample;
+  const comparable = previous?.counters.length === processors.length ? previous : undefined;
+  if (comparable && at - comparable.at < 500) return comparable.utilization;
+
+  const counters = processors.map(({ times }) => ({
+    total: times.user + times.nice + times.sys + times.idle + times.irq,
+    idle: times.idle,
+  }));
+  let totalTime = 0;
+  let busyTime = 0;
+  const cpuCorePercents = counters.map((counter, index) => {
+    if (!comparable) return null;
+    const before = comparable.counters[index];
+    const total = counter.total - before.total;
+    const idle = counter.idle - before.idle;
+    if (total <= 0 || idle < 0 || idle > total) return null;
+    const busy = total - idle;
+    totalTime += total;
+    busyTime += busy;
+    return 100 * busy / total;
+  });
+  const utilization = { cpuPercent: totalTime ? 100 * busyTime / totalTime : null, cpuCorePercents };
+  previousCpuSample = { at, counters, utilization };
+  return utilization;
+}
+
 export function appSystemInfo() {
+  const processors = cpus();
+  const utilization = sampleCpuUtilization(processors);
   const total = totalmem();
   const free = Math.min(total, freemem());
   let available = free;
@@ -21,7 +56,8 @@ export function appSystemInfo() {
   } catch { /* Fall back to the portable free-memory counter. */ }
   return {
     board, platform: platform(), kernel: release(), architecture: arch(), cpuCount: availableParallelism(),
-    cpuModel: cpus()[0]?.model?.trim() || null,
+    cpuModel: processors[0]?.model?.trim() || null,
+    ...utilization,
     loadavg: loadavg(),
     uptimeSeconds,
     battery: getPiSugarBattery(),

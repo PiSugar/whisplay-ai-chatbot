@@ -35,6 +35,22 @@ class InlineTextTests(unittest.TestCase):
             colors = {pixel[:3] for pixel in image.getdata() if pixel[3] and max(pixel[:3]) - min(pixel[:3]) > 80}
             self.assertGreater(len(colors), 40)
 
+    def test_tool_tags_wrap_and_update_without_showing_placeholders(self):
+        text = '正在处理 {tool:t1} {tool:unknown} 请稍候'
+        placeholders = {'t1': '% runCommand...'}
+        tokens = list(self.renderer.display_tokens(text, placeholders))
+        self.assertIn(('tool', 'runCommand'), tokens)
+        self.assertNotIn('tool:', ''.join(value for _, value in tokens))
+        first = self.renderer.render(text, 140, tool_placeholders=placeholders)
+        placeholders['t1'] = '% runCommand 12s...'
+        second = self.renderer.render(text, 140, tool_placeholders=placeholders)
+        self.assertNotEqual(first[0], second[0])
+        self.assertLessEqual(second[1], 140)
+        with Image.open(second[0][2:]) as image:
+            self.assertIn((8, 42, 112, 255), image.getdata())
+        self.assertEqual(list(self.renderer.display_tokens('{tool:t1}', None)),
+                         [('text', '{tool:t1}')])
+
     def test_explicit_newlines_and_long_words_fit(self):
         path, width, height = self.renderer.render('hello\n' + '长文本' * 20, 100)
         self.assertLessEqual(width, 100)

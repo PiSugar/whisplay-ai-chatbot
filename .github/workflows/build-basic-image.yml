@@ -1,4 +1,4 @@
-name: Build and Release Raspberry Pi Images and Luckfox Bundle
+name: Build and Release Raspberry Pi and Luckfox Lyra Images
 
 on:
   push:
@@ -28,6 +28,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
+
+      - name: Verify release ancestry and image publication checks
+        run: |
+          git merge-base --is-ancestor HEAD origin/master || {
+            echo "::error::Release tags must point to commits on master"
+            exit 1
+          }
+          python3 test/lyra-release.test.py
+          python3 test/lyra-clock.test.py
 
       - name: Resolve the image software versions
         id: versions
@@ -122,6 +132,8 @@ jobs:
     needs: prepare
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 120
+    outputs:
+      sha256: ${{ steps.bundle.outputs.sha256 }}
     permissions:
       contents: write
     steps:
@@ -135,10 +147,12 @@ jobs:
           platforms: arm
 
       - name: Build the bundle and checksum
+        id: bundle
         working-directory: ${{ runner.temp }}
         run: |
           bash "$GITHUB_WORKSPACE/packaging/luckfox/build-bundle.sh"
           sha256sum whisplay-ai-chatbot-luckfox.tar.gz > whisplay-ai-chatbot-luckfox.tar.gz.sha256
+          echo "sha256=$(cut -d' ' -f1 whisplay-ai-chatbot-luckfox.tar.gz.sha256)" >> "$GITHUB_OUTPUT"
 
       - name: Upload the Luckfox release assets
         working-directory: ${{ runner.temp }}
@@ -150,9 +164,101 @@ jobs:
           gh release upload "$RELEASE_TAG" --clobber \
             whisplay-ai-chatbot-luckfox.tar.gz whisplay-ai-chatbot-luckfox.tar.gz.sha256
 
+  build-lyra-image:
+    name: Build lyra-whisplay-plus
+    needs: [prepare, build-luckfox]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: packaging/lyra
+    env:
+      RELEASE_TAG: ${{ github.ref_name }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: PiSugar/whisplay-plus
+          ref: cfa806e0f0577ef037287c50e731f28bd0d0d766
+          path: packaging/lyra/driver
+          persist-credentials: false
+      - uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm
+      - uses: actions/cache@v4
+        id: checkpoint
+        with:
+          path: packaging/lyra/checkpoint-runtime
+          key: lyra-checkpoint-${{ hashFiles('packaging/lyra/chromium/build-criu.sh', 'packaging/lyra/chromium/build-runtime.sh', 'packaging/lyra/chromium/kernel.sh', 'packaging/lyra/driver/luckfox/sound/**') }}
+      - name: Build the checkpoint kernel, modules and ARMhf CRIU
+        if: steps.checkpoint.outputs.cache-hit != 'true'
+        run: bash chromium/build-runtime.sh
+      - name: Verify the runtime and pinned Buildroot base
+        run: |
+          (cd checkpoint-runtime && sha256sum -c SHA256SUMS && test -x criu)
+          grep -Fx CONFIG_CHECKPOINT_RESTORE=y checkpoint-runtime/.config
+          archive="$RUNNER_TEMP/lyra-zero-w-sdk-base.zip"
+          curl -fsSL --retry 3 https://img-storage.pisugar.uk/lyra-zero-w-sdk-base.zip -o "$archive"
+          echo "469fd1b610ada9067304f9b879b03b092121089ff9a15840d4e2df8c357db456  $archive" | sha256sum -c -
+          unzip -q "$archive" -d inputs
+          (cd inputs && sha256sum -c lyra-zero-w-base.img.xz.sha256 && sha256sum -c hat-plus.sha256)
+          xz -dc inputs/lyra-zero-w-base.img.xz > lyra-whisplay-plus.img
+      - name: Verify the same tag's ARMv7 bundle and PiSugar Power Manager
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE_SHA256: ${{ needs.build-luckfox.outputs.sha256 }}
+        run: |
+          cd inputs
+          bundle=whisplay-ai-chatbot-luckfox.tar.gz
+          gh release download "$RELEASE_TAG" --pattern "$bundle" --pattern "$bundle.sha256"
+          echo "$BUNDLE_SHA256  $bundle" | sha256sum -c -
+          sha256sum -c "$bundle.sha256"
+          curl -fsSL --retry 3 -o sugar.tgz https://github.com/PiSugar/pisugar-power-manager-rs/releases/download/v2.4.1/pisugar_arm-unknown-linux-musleabihf.tar.gz
+          sha256sum -c ../inputs.sha256
+      - name: Download the Lyra Sugar Wi-Fi Config binary
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WIFI_VERSION: ${{ needs.prepare.outputs.wifi_config }}
+        run: |
+          cd inputs
+          gh release download "$WIFI_VERSION" --repo PiSugar/sugar-wifi-conf --pattern sugar-wifi-conf-lyra-zero-w
+          digest=$(gh api "repos/PiSugar/sugar-wifi-conf/releases/tags/$WIFI_VERSION" \
+            --jq '.assets[] | select(.name == "sugar-wifi-conf-lyra-zero-w") | .digest')
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "${digest#sha256:}  sugar-wifi-conf-lyra-zero-w" | sha256sum -c -
+      - name: Provision the microSD image and verify filesystems
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y device-tree-compiler gdisk parted e2fsprogs qemu-user-static binfmt-support kmod
+          sudo unshare --mount --propagation private --pid --fork --mount-proc bash build.sh "$RELEASE_TAG" "${{ needs.prepare.outputs.wifi_config }}"
+          loop=$(sudo losetup --find --show --read-only --partscan lyra-whisplay-plus.img)
+          trap 'sudo losetup -d "$loop"' EXIT
+          sudo udevadm settle
+          sudo e2fsck -fn "${loop}p3"
+          sudo sgdisk -v lyra-whisplay-plus.img
+          xz -T2 -2 lyra-whisplay-plus.img
+          sha256sum lyra-whisplay-plus.img.xz > lyra-whisplay-plus.img.xz.sha256
+      - name: Upload or replace Lyra release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ../pi-gen/upload-image.sh . lyra-whisplay-plus
+      - uses: actions/upload-artifact@v4
+        with:
+          name: image-metadata-lyra-whisplay-plus
+          path: |
+            packaging/lyra/lyra-whisplay-plus.assets.tsv
+            packaging/lyra/lyra-whisplay-plus.size
+          if-no-files-found: error
+          overwrite: true
+
   publish-release:
     name: Publish images and Luckfox bundle
-    needs: [build-image, build-luckfox]
+    needs: [build-image, build-luckfox, build-lyra-image]
     runs-on: ubuntu-24.04
     permissions:
       contents: write

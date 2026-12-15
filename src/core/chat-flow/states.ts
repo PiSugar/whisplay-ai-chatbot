@@ -42,6 +42,7 @@ import { ChatFlowContext, FlowName, FlowStateHandler } from "./types";
 import {
   enterCameraMode,
   captureCameraImage,
+  showCapturedPhoto,
   exitCameraMode,
   handleCameraModePress,
   handleCameraModeRelease,
@@ -102,7 +103,7 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
           return;
         }
         const captureImgPath = `${cameraDir}/capture-${moment().format(
-          "YYYYMMDD-HHmmss",
+          "YYYYMMDD-HHmmss-SSS",
         )}.jpg`;
         enterCameraMode(captureImgPath);
         ctx.transitionTo("camera");
@@ -158,13 +159,13 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
       exitCameraMode();
     });
     onCameraCapture(() => {
-      const captureImagePath = getCurrentStatus().capture_image_path;
-      if (!captureImagePath) {
+      const { camera_mode, camera_shot, capture_image_path: captureImagePath } = getCurrentStatus();
+      if (!camera_mode || camera_shot !== "pending" || !captureImagePath) {
         return;
       }
       setLatestCapturedImg(captureImagePath);
       setPendingCapturedImgForChat(captureImagePath);
-      display({ image_icon_visible: true });
+      showCapturedPhoto();
     });
     onCameraModeExit(() => {
       if (ctx.currentFlowName === "camera") {
@@ -631,6 +632,7 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
               ctx.musicDisplayText = result.replace(/^\[success\]/, "").trim();
             }
             if (!result) {
+              ctx.streamResponser.flushPartial();
               ctx.appendToolCallDisplay(functionName);
             } else if (
               functionName === "runCommand" &&

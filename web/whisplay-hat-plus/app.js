@@ -30,6 +30,7 @@ const textViewport = document.querySelector(".text-viewport");
 let conversationDragging = false;
 const chatMessages = document.getElementById("chatMessages");
 const chatStatus = document.getElementById("chatStatus");
+const commandTerminal = document.getElementById("commandTerminal");
 const displayModeSetting = document.getElementById("displayModeSetting");
 const batteryFill = document.getElementById("batteryFill");
 const batteryShell = document.getElementById("batteryShell");
@@ -48,6 +49,7 @@ const hatPlusShell = document.getElementById("hatPlusShell");
 const menuBtn = document.getElementById("menuBtn");
 const cameraEntryBtn = document.getElementById("cameraEntryBtn");
 const cameraUi = document.getElementById("cameraUi");
+const cameraRotateBtn = document.getElementById("cameraRotateBtn");
 const cameraBackBtn = document.getElementById("cameraBackBtn");
 const cameraShutterBtn = document.getElementById("cameraShutterBtn");
 const focusRing = document.getElementById("focusRing");
@@ -57,6 +59,8 @@ const volumeSlider = document.getElementById("volumeSlider");
 const volumeValue = document.getElementById("volumeValue");
 const autoListeningToggle = document.getElementById("autoListeningToggle");
 const autoListeningError = document.getElementById("autoListeningError");
+const kioskAppParams = new URLSearchParams(window.location.search);
+const isAppKiosk = kioskAppParams.get("appKiosk") === "1";
 const rotationSetting = document.getElementById("rotationSetting");
 const rotationOptions = [...rotationSetting.querySelectorAll("input")];
 const rotationError = document.getElementById("rotationError");
@@ -391,6 +395,11 @@ function updateMusicBar(progress, durationMs) {
   musicTotal.textContent = formatMusicTime(dur);
 }
 
+function updateCommandTerminal(text = "") {
+  if (commandTerminal.textContent !== text) commandTerminal.textContent = text;
+  commandTerminal.hidden = !text;
+}
+
 function applyState(data) {
   conversationIdle = data?.status === "idle";
   updateConversationControls();
@@ -398,11 +407,12 @@ function applyState(data) {
 
   statusText.textContent = data.status || "";
   updateEmoji(data.emoji || "");
-  const followChat = !chatMessages.hidden && isNearTextBottom(textViewport);
+  const followBottom = isNearTextBottom(textViewport);
   latestDisplayState = data;
   updateText(data.text || "", data.tool_placeholders);
   updateChatStatus();
-  if (followChat) jumpTextToBottom(textViewport);
+  updateCommandTerminal(data.terminal_text);
+  if (followBottom) jumpTextToBottom(textViewport);
 
   // LED dot
   const ledColor = normalizeColor(data.RGB);
@@ -447,11 +457,23 @@ function applyState(data) {
 
   if (cameraModeActive) {
     imageLayer.style.display = "flex";
-    startCameraFeed();
+    const frozen = data.camera_shot === "pending" || data.camera_shot === "saved";
+    cameraShutterBtn.disabled = frozen;
+    cameraRotateBtn.hidden = frozen || !Number.isInteger(data.camera_rotation);
+    if (frozen) {
+      stopCameraFeed();
+      if (data.camera_shot === "saved") {
+        const still = "/camera?still=1&photo=" + encodeURIComponent(data.capture_image_path);
+        if (imageDisplay.getAttribute("src") !== still) imageDisplay.src = still;
+      }
+    } else {
+      startCameraFeed();
+    }
     return;
   }
 
   cameraShutterBtn.disabled = false;
+  cameraRotateBtn.classList.remove("rotation-error");
   focusRing.classList.remove("visible");
   stopCameraFeed();
   if (data.image && data.image_revision !== lastImageRevision) {
@@ -465,10 +487,21 @@ function applyState(data) {
 
 function startCameraFeed() {
   if (cameraTimer) return;
-  cameraTimer = setInterval(() => {
+  lastImageRevision = -1;
+  imageDisplay.classList.remove("frame-ready");
+  const refresh = () => {
     imageDisplay.src = `/camera?ts=${Date.now()}`;
-  }, 200);
+  };
+  refresh();
+  cameraTimer = setInterval(() => {
+    if (imageDisplay.complete) refresh();
+  }, 100);
 }
+
+imageDisplay.addEventListener("load", () => {
+  if (cameraModeActive) imageDisplay.classList.add("frame-ready");
+});
+imageDisplay.addEventListener("error", () => imageDisplay.classList.remove("frame-ready"));
 
 function stopCameraFeed() {
   if (!cameraTimer) return;
@@ -532,6 +565,8 @@ function connectWebSocket() {
       appendBubble(message.message);
       updateChatStatus();
       if (follow && !chatMessages.hidden) jumpTextToBottom(textViewport);
+    } else if (message.type === "camera_rotation_error") {
+      cameraRotateBtn.classList.add("rotation-error");
     } else if (message.type === "auto_listening") {
       autoListeningToggle.setAttribute("aria-checked", String(message.enabled === true));
       autoListeningToggle.disabled = false;
@@ -558,6 +593,7 @@ function connectWebSocket() {
   });
 
   ws.addEventListener("close", () => {
+    updateCommandTerminal();
     setPressed(false);
     window.whisplayStudio?.disconnected();
     conversationIdle = false;
@@ -584,7 +620,7 @@ function sendButton(action) {
 }
 
 function isChatActive() {
-  return hatPlusShell.dataset.tab !== "apps" && !cameraModeActive &&
+  return !isAppKiosk && hatPlusShell.dataset.tab !== "apps" && !cameraModeActive &&
     !menuOverlay.classList.contains("open") && !conversationOverlay.classList.contains("open");
 }
 
@@ -601,6 +637,11 @@ cameraEntryBtn.addEventListener("click", () => {
   sendJson({ type: "camera_open" });
 });
 
+cameraRotateBtn.addEventListener("click", () => {
+  cameraRotateBtn.classList.remove("rotation-error");
+  sendJson({ type: "camera_rotate" });
+});
+
 cameraBackBtn.addEventListener("click", () => {
   sendJson({ type: "camera_back" });
 });
@@ -608,6 +649,7 @@ cameraBackBtn.addEventListener("click", () => {
 cameraShutterBtn.addEventListener("click", () => {
   if (!cameraModeActive || cameraShutterBtn.disabled) return;
   cameraShutterBtn.disabled = true;
+  stopCameraFeed();
   sendJson({ type: "camera_shutter" });
 });
 
@@ -615,7 +657,7 @@ function cameraFocusCoordinates(event) {
   const rect = imageDisplay.getBoundingClientRect();
   if (!rect.width || !rect.height) return null;
 
-  // Convert the tap back to the unrotated preview before applying its cover crop.
+  // Convert the tap back to the unrotated preview before excluding the letterbox margins.
   const left = event.clientX - rect.left;
   const top = event.clientY - rect.top;
   let x = left;
@@ -635,16 +677,17 @@ function cameraFocusCoordinates(event) {
       break;
   }
 
-  const naturalWidth = imageDisplay.naturalWidth || width;
-  const naturalHeight = imageDisplay.naturalHeight || height;
-  const scale = Math.max(width / naturalWidth, height / naturalHeight);
+  const { naturalWidth, naturalHeight } = imageDisplay;
+  if (!naturalWidth || !naturalHeight) return null;
+  const scale = Math.min(width / naturalWidth, height / naturalHeight);
   const renderedWidth = naturalWidth * scale;
   const renderedHeight = naturalHeight * scale;
-  const cropX = (renderedWidth - width) / 2;
-  const cropY = (renderedHeight - height) / 2;
+  const frameX = (x - (width - renderedWidth) / 2) / renderedWidth;
+  const frameY = (y - (height - renderedHeight) / 2) / renderedHeight;
+  if (frameX < 0 || frameX > 1 || frameY < 0 || frameY > 1) return null;
   return {
-    x: Math.max(0, Math.min(1, (x + cropX) / renderedWidth)),
-    y: Math.max(0, Math.min(1, (y + cropY) / renderedHeight)),
+    x: frameX,
+    y: frameY,
     ringX: x,
     ringY: y,
   };
@@ -665,7 +708,7 @@ imageDisplay.addEventListener("pointerdown", (event) => {
 });
 
 imageDisplay.addEventListener("pointerup", (event) => {
-  if (!cameraModeActive || !focusPointerStart) return;
+  if (!cameraModeActive || cameraShutterBtn.disabled || !focusPointerStart) return;
   const movement = Math.hypot(
     event.clientX - focusPointerStart.x,
     event.clientY - focusPointerStart.y,
@@ -862,6 +905,7 @@ function showConversationError(error) {
 }
 
 function appendBubble(message) {
+  if (!message.text?.trim()) return;
   let bubble = bubbleNodes.get(message.key);
   if (!bubble) {
     bubble = document.createElement("div");
@@ -932,7 +976,7 @@ function applyScreenRotation(value) {
 }
 
 try {
-  applyScreenRotation(localStorage.getItem(rotationStorageKey));
+  applyScreenRotation(isAppKiosk ? "0" : localStorage.getItem(rotationStorageKey));
 } catch (error) {
   console.warn("[HatPlusDisplay] Failed to load screen rotation:", error);
   applyScreenRotation("0");

@@ -1,9 +1,42 @@
 # Run the Whisplay HAT+ chatbot on Luckfox Lyra Zero W
 
+For a ready-to-flash card, follow the
+[Lyra Whisplay Plus Wiki](https://github.com/PiSugar/whisplay-ai-chatbot/wiki/Prebuilt-Image-Lyra-Whisplay-Plus).
+The image includes the drivers and kiosk, so skip the manual installation
+below. Read [Chromium quick restore](#optional-chromium-checkpoint-on-lyra)
+before running HTML apps.
+
+## USB webcam
+
+Connect a UVC webcam to the Lyra USB **host** port. Lyra images built with
+USB camera support expose the camera as `/dev/whisplay-usb-camera`. The camera
+button appears in Chat when the webcam is connected. Open the preview and
+use the on-screen shutter or the HAT+ button to take a photo.
+
+For an existing installation, check that the host enumerates the camera with
+`lsusb` and that its kernel provides `uvcvideo`. Install
+`packaging/lyra/80-whisplay-camera.rules` in `/etc/udev/rules.d/`, run
+`udevadm control --reload-rules` and reconnect the camera. Set the following
+in the chatbot's `.env` and restart the kiosk:
+
+```ini
+ENABLE_CAMERA=true
+USB_CAMERA_DEVICE=/dev/whisplay-usb-camera
+```
+
+The clockwise arrow in the upper-right corner of the Web and LVGL previews
+rotates the USB camera by 90° per tap. The preview and photos use the new
+angle immediately, and the chatbot saves it in `USB_CAMERA_ROTATION`.
+
+The default capture size is 640×480. Set `USB_CAMERA_SIZE` to a supported
+resolution if the camera requires another size.
+
+## Manual setup
+
 This setup uses the **261020 microSD Buildroot image (Linux 6.1.99, ARMv7)**.
 This guide uses the native **LVGL** interface on the 480×640 touchscreen.
 It runs directly through DRM/KMS with GT911 touch input. Xorg and Chromium
-are only needed for the optional Web interface. The application-wide default
+are needed for HTML apps and the optional Web interface. The application-wide default
 remains `web`; this Luckfox setup explicitly selects `lvgl`.
 
 If the card previously ran the original Whisplay SPI HAT, complete the
@@ -164,12 +197,87 @@ To disable automatic startup, stop the service and remove
 In LVGL mode the HTTP root does not serve the Web interface. An HTTP 404 at
 `http://127.0.0.1:17881/` is not a frontend startup failure.
 
-## Optional: use the Web interface
+## Run generated HTML apps
 
-To use Web instead, install the browser packages below, then change
-`WHISPLAY_HAT_PLUS_UI=web` in `.env` and restart the service using the
-stop/start commands above. Web and LVGL generated apps are separate:
-each interface lists and runs only its own apps.
+App Studio generates HTML apps in both interfaces. In LVGL mode, install the
+Chromium and Xorg runtime below and restart the chatbot. By default, Chromium
+starts in the background after LVGL starts. The Apps footer shows Loading with
+an elapsed timer until Chromium connects, then Ready. If Chromium is still
+starting when you open an app, the LVGL loading page offers Back.
+
+To start Chromium only when you first open an HTML app, run
+`whisplay configure` and choose **Coding → LVGL Chromium prewarm → Set false**.
+You can also set the value directly in `.env`.
+Restart the chatbot to apply it. The Apps footer shows Idle before that launch.
+
+```dotenv
+WHISPLAY_HAT_PLUS_CHROMIUM_PREWARM=false
+```
+
+### Optional Chromium checkpoint on Lyra
+
+This feature requires a compatible kernel, ARMhf CRIU and the matching
+ARMhf glibc library `/usr/local/lib/whisplay-clock.so` in the kiosk root.
+Whisplay Lyra images built with this runtime include them and enable the feature.
+Older SDK images lack the required kernel support. A source install defaults
+to ordinary prewarming. To use the image settings, configure the following
+values in `.env` and restart the chatbot.
+
+```dotenv
+WHISPLAY_HAT_PLUS_UI=lvgl
+WHISPLAY_HAT_PLUS_CHROMIUM_PREWARM=true
+WHISPLAY_HAT_PLUS_CHROMIUM_CHECKPOINT=true
+```
+
+**Use only with trusted local apps.** CRIU 4.1.1 cannot restore the nested
+PID namespaces of Chromium's sandbox. The checkpoint browser runs with
+`--no-sandbox` as the kiosk user, with no new privileges and separate PID,
+IPC and network namespaces. This weakens isolation. A compromised renderer
+could access files available to that user. The network relay permits only the
+local app service. Direct external API requests are unavailable, including
+origins normally allowed by `WHISPLAY_APP_API_ORIGINS`. Set the checkpoint
+option to `false` and restart to use the standard sandbox and networking.
+
+The first run needs at least 512 MiB free on the TF card and takes longer
+than a cold start. It captures a blank renderer with a private virtual
+display. Later boots reuse that snapshot. When the current uptime is
+shorter than the saved uptime, the launcher offsets the browser's monotonic
+clock and converts its absolute waits back to kernel time. This leaves
+the system clock, LVGL, Wi-Fi and ordinary Chromium launches unchanged.
+Changing the library or launcher rebuilds the snapshot on the next start.
+### Browser time compensation
+
+Linux uptime resets on reboot. A saved browser can still be waiting for frame
+deadlines from the previous boot even while JavaScript callbacks run. The
+helper records `time.monotonic_ns()` after CRIU finishes the dump. Before
+each restore it writes the positive difference between saved and current
+uptime, rounded up to seconds, to a read-only mapping for the browser. If
+uptime has caught up, the offset is zero. The ARMhf library handles time32
+and time64 calls and subtracts the offset from absolute monotonic condition
+waits and sleeps. Relative waits and wall-clock time stay unchanged.
+The host [time service](luckfox.md) is still needed for TLS.
+
+The helper verifies a color change on the virtual display before reporting Ready. If the renderer responds without painting,
+the launcher falls back to ordinary prewarming. Chat stays in LVGL. Only opening an HTML app attaches the
+viewer and connects to the current chatbot. The snapshot excludes chatbot
+state, Wi-Fi and the physical display. Web UI mode and on-demand launches
+skip checkpointing entirely.
+
+Missing capabilities, insufficient space and restore failures fall back to
+ordinary prewarming. Check `/tmp/whisplay-kiosk.log` on the host. The private
+checkpoint directory is `/opt/whisplay-debian/var/lib/whisplay-chromium`.
+A failed generation is skipped for the rest of this boot. The next boot
+retries automatically. To retry earlier, stop the kiosk, move the `failed`
+marker aside and restart the kiosk. Keep these files private and local
+to the device. Kernel or runtime changes trigger a new capture.
+
+Inside a running app, swipe inward from the screen's left edge to show the
+mask and the Exit button at the lower left. Exit returns to LVGL and leaves
+Chromium running for the next app. Existing native app records remain on
+disk. Generate a new HTML version to use one in App Studio.
+
+To use the full Web interface, set `WHISPLAY_HAT_PLUS_UI=web` in `.env` and
+restart the chatbot. The two interfaces use the same HTML app library.
 
 The browser runs in a separate Debian root at `/opt/whisplay-debian`.
 This keeps the graphical packages independent of the chatbot release runtime.

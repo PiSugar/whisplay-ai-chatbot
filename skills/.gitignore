@@ -1,3 +1,5 @@
 *
 !.gitignore
 !README.md
+!whisplay-app-studio/
+!whisplay-app-studio/**

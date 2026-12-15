@@ -5,6 +5,8 @@ export interface Message {
   tool_call_id?: string;
   /** Provider-specific thinking trace used by DeepSeek and MiniMax tool-call history. */
   reasoning_content?: string;
+  /** Ordered OpenRouter reasoning blocks, including provider-specific signatures. */
+  reasoning_details?: Record<string, unknown>[];
   /** DeepSeek-managed web search / URL-reading calls retained across turns. */
   server_tool_calls?: any[];
 }

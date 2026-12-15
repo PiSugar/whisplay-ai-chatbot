@@ -3,9 +3,29 @@
 # This script waits for the Hat Plus web server to become available,
 # then launches a browser in fullscreen kiosk mode on the local display.
 
-HAT_PLUS_PORT="${WHISPLAY_HAT_PLUS_PORT:-17881}"
-HAT_PLUS_URL="http://localhost:${HAT_PLUS_PORT}/"
+script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+project_dir=$(dirname "$script_dir")
+
+read_setting() {
+  [ -r "$project_dir/.env" ] || return 0
+  sed -nE "s/^[[:space:]]*$1[[:space:]]*=[[:space:]]*([^#]*).*/\1/p" "$project_dir/.env" |
+    tail -n 1 | tr -d '[:space:]\042\047'
+}
+
+ui_mode=${WHISPLAY_HAT_PLUS_UI:-$(read_setting WHISPLAY_HAT_PLUS_UI)}
+if [ "${ui_mode,,}" = lvgl ] || [ "${WHISPLAY_HAT_PLUS_EXTERNAL_KIOSK:-false}" = true ]; then
+  exit 0
+fi
+
+HAT_PLUS_PORT="${WHISPLAY_HAT_PLUS_PORT:-$(read_setting WHISPLAY_HAT_PLUS_PORT)}"
+HAT_PLUS_URL="http://localhost:${HAT_PLUS_PORT:-17881}/"
 MAX_WAIT=60
+
+# Hold one lock for the lifetime of the kiosk, including while HTTP is starting.
+kiosk_dir="${XDG_CONFIG_HOME:-$HOME/.config}/whisplay"
+mkdir -p -m 0700 "$kiosk_dir" || exit 1
+exec 9>"$kiosk_dir/hat-plus-kiosk.lock"
+flock -n 9 || exit 0
 
 # Detect display server: Wayland (labwc) or X11
 if [ -S "${XDG_RUNTIME_DIR:-/run/user/$(id -u)}/wayland-0" ]; then
@@ -33,11 +53,6 @@ done
 
 echo "[hat-plus-ui] Server is ready, launching browser kiosk ..."
 
-# Kill any existing browser instances targeting our URL
-pkill -f "chromium.*${HAT_PLUS_PORT}" 2>/dev/null || true
-pkill -f "firefox.*${HAT_PLUS_PORT}" 2>/dev/null || true
-sleep 1
-
 # Prefer Chromium for the HAT+ kiosk.
 BROWSER_BIN=""
 if command -v chromium &>/dev/null; then
@@ -57,7 +72,7 @@ if [ "$BROWSER_BIN" = "firefox" ]; then
   exec firefox --kiosk "$HAT_PLUS_URL"
 else
   # Keep the local kiosk separate from normal browser sessions.
-  kiosk_profile="${XDG_CONFIG_HOME:-$HOME/.config}/whisplay/chromium-kiosk"
+  kiosk_profile="$kiosk_dir/chromium-kiosk"
   mkdir -p -m 0700 "$kiosk_profile" || exit 1
 
   CHROMIUM_ARGS=(
@@ -80,7 +95,6 @@ else
     CHROMIUM_ARGS+=(--ozone-platform=wayland)
   fi
 
-  script_dir=$(dirname "${BASH_SOURCE[0]}")
   exec bash "$script_dir/with-node.sh" node "$script_dir/launch-hat-plus-chromium.js" \
     "$BROWSER_BIN" "$HAT_PLUS_URL" "${CHROMIUM_ARGS[@]}"
 fi

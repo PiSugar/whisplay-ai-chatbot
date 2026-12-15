@@ -60,7 +60,9 @@ class UsbCamera:
                 lambda: self.finished or (
                     self.latest is not None and time.monotonic() - self.frame_time < 1
                 ),
-                timeout=1.5,
+                # Starting FFmpeg and negotiating the first V4L2 frame can
+                # take several seconds on an ARM board.
+                timeout=8.0 if self.latest is None else 1.5,
             )
             if self.finished or self.latest is None or time.monotonic() - self.frame_time >= 1:
                 raise RuntimeError(f"No video frame received from USB camera {self.device}")

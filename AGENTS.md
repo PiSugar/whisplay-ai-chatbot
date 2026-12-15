@@ -141,7 +141,7 @@ bash build.sh
 # See packaging/pi-gen/ for the Raspberry Pi OS release pipeline
 ```
 
-Version tags trigger four parallel builds on native ARM64 GitHub-hosted runners.
+Version tags on commits reachable from master trigger four parallel Raspberry Pi builds on native ARM64 GitHub-hosted runners.
 Both hardware variants share the base pi-gen stage.
 `WHISPLAY_IMAGE_MODEL` selects the hardware, and `WHISPLAY_IMAGE_PROFILE`
 selects Basic or Pi 5 Offline. The Basic HAT
@@ -163,8 +163,13 @@ Offline images add bundled models and chatbot-managed
 Faster Whisper and Piper HTTP. Gemma thinking defaults to off. The HAT daemon
 autostarts the offline chatbot, and the HAT+ starts it at desktop login.
 
-The Luckfox release job builds the application bundle in a linux/arm/v7 container on an ARM64 runner with QEMU and uploads the archive and checksum. The release job waits for that upload and publishes after all four images pass inspection and their uploads
-are verified. Asset names stay fixed within a tag. Reruns replace matching assets
+The Luckfox release job builds the application bundle in a linux/arm/v7 container on an ARM64 runner with QEMU and uploads the archive and checksum. The `build-lyra-image` job uses that exact bundle, the verified R2 Buildroot
+base and a separately cached kernel and CRIU from `packaging/lyra/`.
+The Lyra Buildroot host installs the Lyra-specific Sugar Wi-Fi Config binary from the resolved stable release and loads aic_btusb before the generic Bluetooth driver for BLE provisioning.
+The tag already contains the LVGL and kiosk fixes. Do not reapply the
+image-builder patches for v2.9.5. Publication requires all five images.
+Keep the Raspberry Pi table at four columns of images and the Lyra guide
+link below it. Asset names stay fixed within a tag. Reruns replace matching assets
 and remove obsolete parts for the same image. Images at or above the GitHub
 per-file limit are split into 1900 MiB parts. Release notes use software versions
 from the finished images and keep the existing changelog.
@@ -372,7 +377,9 @@ between pages. The app launcher displays the configured coding model and
 its creation tile follows the installed app tiles. Its
 voice composer reserves the existing microphone and ASR without entering the
 ordinary chat conversation. `CODING_LLM_PROVIDER` selects a separate model
-client. Per-app source and dialogue are saved atomically in `.whisplay-apps/`.
+client. App Studio loads the bundled `skills/whisplay-app-studio` workflow by stage.
+`CODING_LLM_MODE=prompt` selects the full guide for smaller offline models. Both modes require function calling.
+Per-app source and dialogue are saved atomically in `.whisplay-apps/`.
 Generated apps run in an opaque iframe with an index.html entry point and
 optional revision-scoped assets. They can request battery, connectivity and
 system status through the host. An optional backend.js runs per app lease in
@@ -673,9 +680,31 @@ ZWJ, skin-tone, flag and keycap sequences. It draws Web-colored user/assistant
 bubbles into temporary PNGs; native image patches update streamed messages
 without rebuilding the page and preserve scroll position away from the bottom.
 Settings and conversation-list vertical scrolling never dismisses their panel.
-A left-edge right swipe reveals the native gradient exit mask and bottom Exit.
-App Studio selects its prompt and model output tool from the active UI mode:
-LVGL accepts scenes, Web accepts HTML, and records remain isolated by mode.
+App Studio generates HTML in both interfaces. With the Chromium runtime
+installed, LVGL starts Chromium in the background by default. Set
+`WHISPLAY_HAT_PLUS_CHROMIUM_PREWARM=false` in `.env` to start it on the first
+HTML app open. A left-edge swipe reveals the running app’s exit mask and
+bottom-left Exit button, and Chromium stays available for later apps.
+On Lyra, `WHISPLAY_HAT_PLUS_CHROMIUM_CHECKPOINT=true` opts LVGL prewarm
+into the separate Debian kiosk's CRIU launcher. The source default is false.
+Checkpoint-capable Whisplay Lyra images enable it. The helper captures only a
+blank browser with a virtual display and checks for an actual repaint before Ready.
+The Luckfox bundle compiles `packaging/lyra/chromium/clock.c` against ARMhf
+glibc for both time ABIs. The helper records monotonic time at dump completion
+and sets the read-only offset mapping before restore. Only the checkpoint
+Chromium tree receives LD_PRELOAD. Keep ordinary prewarming independent.
+The kiosk session tracks its own Xorg and session IDs for service shutdown.
+On reopening the touch device, seed both axes from evdev because unchanged
+coordinates may be omitted from the first gesture after a VT switch.
+It uses weaker isolation than the standard Chromium sandbox and only relays
+the local app port on demand. Preserve the fallback and security warning in
+`docs/luckfox-hat-plus.md` when editing this path.
+
 Settings displays the interface mode read-only; change `.env` and restart to switch.
 
 The Buildroot clock service example `docs/luckfox-kiosk/S98whisplay-time` uses rdate with NIST fallback, retries until networking is available, and synchronizes hourly to keep TLS certificates and cloud request signatures valid.
+
+Lyra images include the UVC host driver. A Buildroot udev rule maps the primary UVC video node to `/dev/whisplay-usb-camera` for the chatbot preview and shutter.
+The LVGL camera screen reads each newly published preview JPEG directly using its native JPEG decoder. USB preview defaults to a 100 ms frame interval.
+On HAT+ the shutter pauses preview updates while capture is pending. The saved JPEG stays on screen for two seconds, and the attachment indicator follows the pending photo in Chat.
+HAT+ Web and LVGL USB camera previews share a clockwise rotation control. The host serializes quarter-turns, applies the angle to the camera daemon, and saves `USB_CAMERA_ROTATION` in the chatbot configuration.
