@@ -18,11 +18,7 @@ import {
   SummaryTextWithLLMFunction,
 } from "../interface";
 import { chatHistoryDir } from "../../utils/dir";
-import {
-  consumePendingCapturedImgForChat,
-  hasPendingCapturedImgForChat,
-  getImageMimeType,
-} from "../../utils/image";
+import { captureTurnPhoto, messagesWithTurnPhoto, TurnPhoto } from "../turn-photo";
 import { proxyFetch } from "../proxy-fetch";
 import {
   extractToolResponse,
@@ -77,12 +73,6 @@ const resolveOpenRouterContextWindow = async (): Promise<number | undefined> => 
   return openrouterModelContextCache[openrouterModel];
 };
 
-const buildImageDataUrl = (imagePath: string): string => {
-  const mimeType = getImageMimeType(imagePath) || "image/jpeg";
-  const base64 = fs.readFileSync(imagePath).toString("base64");
-  return `data:${mimeType};base64,${base64}`;
-};
-
 const chatHistoryFileName = `openrouter_chat_history_${moment().format(
   "YYYY-MM-DD_HH-mm-ss",
 )}.json`;
@@ -102,13 +92,14 @@ const resetChatHistory = (): void => {
   });
 };
 
-const chatWithLLMStream: ChatWithLLMStreamFunction = async (
+const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
   inputMessages: Message[] = [],
   partialCallback: (partial: string) => void,
   endCallback: () => void,
   partialThinkingCallback?: (partialThinking: string) => void,
   invokeFunctionCallback?: (functionName: string, result?: string) => void,
   toolCallRounds = 0,
+  turnPhoto?: TurnPhoto,
 ): Promise<void> => {
   const canCallTools = toolCallRounds < maxToolRounds;
   if (!openrouter) {
@@ -116,7 +107,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
     endCallback();
     return;
   }
-  if (shouldResetChatHistory()) {
+  if (toolCallRounds === 0 && shouldResetChatHistory()) {
     resetChatHistory();
   }
   updateLastMessageTime();
@@ -132,14 +123,16 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
   messages.push(...inputMessages);
   // Trim messages to max length (keep first system prompt + last N messages)
   if (
+    toolCallRounds === 0 &&
     openrouterMaxMessagesLength > 0 &&
     messages.length > openrouterMaxMessagesLength + 1
   ) {
-    const firstSystemMessage = messages[0];
-    const restMessages = messages.slice(1);
-    const trimmed = restMessages.slice(-openrouterMaxMessagesLength);
-    messages.length = 0;
-    messages.push(firstSystemMessage, ...trimmed);
+    let start = messages.length - openrouterMaxMessagesLength;
+    // Keep the assistant call and all of its parallel results together.
+    while (start > 1 && messages[start].role === "tool") {
+      start--;
+    }
+    messages.splice(1, start - 1);
   }
   await compactMessagesForContextWindow({
     provider: "openrouter",
@@ -150,59 +143,12 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
     invokeFunctionCallback,
   });
 
-  const lastUserMessage = [...inputMessages]
-    .reverse()
-    .find((msg) => msg.role === "user");
-  const capturedImagePath =
-    useCapturedImageInChat && lastUserMessage && hasPendingCapturedImgForChat()
-      ? consumePendingCapturedImgForChat()
-      : "";
-  const multimodalLastUserContent = capturedImagePath
-    ? [
-        {
-          type: "text",
-          text: lastUserMessage?.content || "",
-        },
-        {
-          type: "image_url",
-          image_url: {
-            url: buildImageDataUrl(capturedImagePath),
-          },
-        },
-      ]
-    : [
-        {
-          type: "text",
-          text: lastUserMessage?.content || "",
-        },
-      ];
+  if (toolCallRounds === 0 && useCapturedImageInChat) {
+    turnPhoto = captureTurnPhoto(inputMessages);
+  }
+  const requestMessages = messagesWithTurnPhoto(messages, turnPhoto);
 
-  const lastUserMessageIndex = messages
-    .map((msg, index) => ({ msg, index }))
-    .filter(({ msg }) => msg.role === "user")
-    .map(({ index }) => index)
-    .pop();
-
-  const requestMessages = messages.map((msg, index) => {
-    if (
-      capturedImagePath &&
-      msg.role === "user" &&
-      lastUserMessageIndex !== undefined &&
-      index === lastUserMessageIndex
-    ) {
-      return {
-        role: "user",
-        content: multimodalLastUserContent,
-      };
-    }
-    return {
-      role: msg.role,
-      content: msg.content,
-      ...(msg.tool_call_id ? { tool_call_id: msg.tool_call_id } : {}),
-      ...(msg.tool_calls ? { tool_calls: msg.tool_calls } : {}),
-    };
-  });
-
+  const reasoningDetails: NonNullable<Message["reasoning_details"]> = [];
   let answer = "";
   let functionCalls: FunctionCall[] = [];
   if (openrouterUseStream) {
@@ -225,12 +171,16 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
     let partialAnswer = "";
     const functionCallsPackages: any[] = [];
     for await (const chunk of chatCompletion) {
-      if (chunk.choices[0].delta.content) {
-        partialCallback(chunk.choices[0].delta.content);
-        partialAnswer += chunk.choices[0].delta.content;
+      const delta = chunk.choices[0]?.delta;
+      if (!delta) continue;
+      const { reasoning_details } = delta as typeof delta & Pick<Message, "reasoning_details">;
+      if (Array.isArray(reasoning_details)) reasoningDetails.push(...reasoning_details);
+      if (delta.content) {
+        partialCallback(delta.content);
+        partialAnswer += delta.content;
       }
-      if (chunk.choices[0].delta.tool_calls) {
-        functionCallsPackages.push(...chunk.choices[0].delta.tool_calls);
+      if (delta.tool_calls) {
+        functionCallsPackages.push(...delta.tool_calls);
       }
     }
     answer = partialAnswer;
@@ -258,15 +208,20 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
       chatCompletion.choices.length > 0
     ) {
       const msg = chatCompletion.choices[0].message;
+      const { reasoning_details } = msg as typeof msg & Pick<Message, "reasoning_details">;
+      if (Array.isArray(reasoning_details)) reasoningDetails.push(...reasoning_details);
       answer = msg?.content || "";
       partialCallback(answer);
-      functionCalls = combineFunction((msg?.tool_calls as any) || []);
+      functionCalls = ((msg?.tool_calls as FunctionCall[]) || []).map(
+        (call, index) => ({ ...call, index }),
+      );
     }
   }
   if (!openrouterEnableTools || !canCallTools) functionCalls = [];
   messages.push({
     role: "assistant",
     content: answer,
+    ...(reasoningDetails.length ? { reasoning_details: reasoningDetails } : {}),
     tool_calls: isEmpty(functionCalls) ? undefined : functionCalls,
   });
   if (!isEmpty(functionCalls)) {
@@ -276,14 +231,15 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
           function: { arguments: argString, name },
           id,
         } = call;
-        let args: Record<string, any> = {};
+        let args: Record<string, any>;
         try {
-          args = JSON.parse(argString || "{}");
+          args = JSON.parse(argString);
         } catch {
           console.error(
             `[OpenRouter] Error parsing arguments for function ${name}:`,
             argString,
           );
+          return [id, `Invalid JSON arguments for ${name}. The tool was not run.`];
         }
         const func = llmFuncMap[name! as string];
         invokeFunctionCallback?.(name! as string);
@@ -325,6 +281,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
     );
     if (responseContent) {
       newMessages.push({ role: "assistant", content: responseContent });
+      messages.push(...newMessages);
       await stimulateStreamResponse({
         content: responseContent,
         partialCallback,
@@ -344,6 +301,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
       partialThinkingCallback,
       invokeFunctionCallback,
       toolCallRounds + 1,
+      turnPhoto,
     );
     return;
   } else {

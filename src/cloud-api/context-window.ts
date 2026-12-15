@@ -124,6 +124,7 @@ const estimateMessageTokens = (message: ChatMessage): number => {
     4 +
     estimateTokens(message.content) +
     estimateTokens((message as Message).tool_calls) +
+    estimateTokens((message as Message).reasoning_details) +
     estimateTokens((message as Message).tool_call_id) +
     estimateTokens((message as OllamaMessage).tool_name)
   );
