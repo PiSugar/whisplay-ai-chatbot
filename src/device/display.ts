@@ -43,6 +43,7 @@ export interface Status {
   image: string;
   camera_mode: boolean;
   camera_capture?: boolean;
+  camera_shot: "live" | "pending" | "saved";
   capture_image_path: string;
   wifi_signal_level: number;
   vpn_connected: boolean;
@@ -70,6 +71,7 @@ export class WhisplayDisplay {
     battery_charging: false,
     image: "",
     camera_mode: false,
+    camera_shot: "live",
     capture_image_path: "",
     wifi_signal_level: 0,
     vpn_connected: false,
@@ -191,6 +193,9 @@ export class WhisplayDisplay {
         } : undefined,
         onAutoListeningChange: enabled => this.autoListeningChangeCallback(enabled),
         onConversationRequest: request => this.conversationRequestCallback(request),
+        setUsbCameraRotation: this.usbCameraDevice
+          ? angle => this.sendCameraDaemonCommand("set_usb_rotation", { rotation: String(angle) })
+          : undefined,
         onCameraModeRequest: () => this.cameraModeRequestCallback(),
         onCameraShutterRequest: () => this.cameraShutterRequestCallback(),
         onCameraBackRequest: () => this.cameraBackRequestCallback(),
@@ -644,6 +649,7 @@ export class WhisplayDisplay {
     this.currentStatus.battery_color = battery_color;
     this.currentStatus.image = image;
     this.currentStatus.camera_mode = camera_mode;
+    if (normalizedStatus.camera_shot) this.currentStatus.camera_shot = normalizedStatus.camera_shot;
     this.currentStatus.capture_image_path = capture_image_path;
     this.currentStatus.wifi_signal_level = wifi_signal_level;
     this.currentStatus.vpn_connected = vpn_connected;
@@ -675,17 +681,13 @@ export class WhisplayDisplay {
           // Request capture from browser camera regardless of physical device state.
           webAudioBridge
             .requestCameraCapture(capturePath)
-            .then(() => this.handleCameraCaptureEvent())
-            .catch((e) =>
-              console.error("[WebCamera] Capture failed:", e),
-            );
+            .then(() => this.handleCameraCaptureEvent(capturePath))
+            .catch((error) => this.handleCameraCaptureFailure(capturePath, error));
         } else if (!this.deviceEnabled) {
           // No physical hardware and no web camera: use the Pi camera daemon.
           this.sendCameraDaemonCommand("capture", { path: capturePath })
-            .then(() => this.handleCameraCaptureEvent())
-            .catch((error) =>
-              console.error("[CameraDaemon] Capture failed:", error),
-            );
+            .then(() => this.handleCameraCaptureEvent(capturePath))
+            .catch((error) => this.handleCameraCaptureFailure(capturePath, error));
         }
         // When deviceEnabled=true and no web camera: chatbot-ui.py handles the capture.
       }
@@ -730,8 +732,15 @@ export class WhisplayDisplay {
     return this.buttonDown;
   }
 
-  private handleCameraCaptureEvent(): void {
-    this.onCameraCaptureCallback();
+  private handleCameraCaptureFailure(path: string, error: unknown): void {
+    console.error("[Camera] Capture failed:", error);
+    if (this.currentStatus.capture_image_path === path && this.currentStatus.camera_shot === "pending") {
+      void this.display({ camera_shot: "live" });
+    }
+  }
+
+  private handleCameraCaptureEvent(path = this.currentStatus.capture_image_path): void {
+    if (path === this.currentStatus.capture_image_path) this.onCameraCaptureCallback();
   }
 
   private handleTextInputEvent(text: string): void {
@@ -797,7 +806,8 @@ export class WhisplayDisplay {
     return new Promise((resolvePromise, rejectPromise) => {
       const socket = new Socket();
       let responseBuffer = "";
-      socket.setTimeout(2000);
+      socket.once("close", () => rejectPromise(new Error(`${cmd}: camera daemon closed the connection`)));
+      socket.setTimeout(cmd === "capture" ? 12000 : 2000);
       socket.connect(port, "127.0.0.1", () => {
         socket.write(`${JSON.stringify({ cmd, ...payload })}\n`);
       });

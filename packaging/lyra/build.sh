@@ -99,13 +99,15 @@ install -Dm755 "$kiosk/whisplay-plus-kiosk" "$root/usr/local/bin/whisplay-plus-k
 for service in S98whisplay-time S99whisplay-plus-kiosk; do
     install -Dm755 "$kiosk/$service" "$root/etc/init.d/$service"
 done
+install -Dm644 80-whisplay-camera.rules "$root/etc/udev/rules.d/80-whisplay-camera.rules"
 install -m600 "$app/.env.template" "$app/.env"
 python3 - "$app/.env" "$root" <<'PY'
 from pathlib import Path
 import re
 import sys
 env, root = map(Path, sys.argv[1:])
-settings = dict(ENABLE_THINKING="false", WHISPLAY_HAT_MODEL="hat-plus",
+settings = dict(ENABLE_CAMERA="true", USB_CAMERA_DEVICE="/dev/whisplay-usb-camera",
+                ENABLE_THINKING="false", WHISPLAY_HAT_MODEL="hat-plus",
                 WHISPLAY_HAT_PLUS_ENABLED="true", WHISPLAY_HAT_PLUS_UI="lvgl",
                 WHISPLAY_HAT_PLUS_CHROMIUM_PREWARM="true", WHISPLAY_HAT_PLUS_CHROMIUM_CHECKPOINT="true", WHISPLAY_HAT_PLUS_PORT="17881")
 text = env.read_text()

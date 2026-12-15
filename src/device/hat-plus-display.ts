@@ -11,6 +11,7 @@ import { WebSocketServer, WebSocket, RawData } from "ws";
 import { dataDir, cameraFeedDir } from "../utils/dir";
 import { getImageMimeType } from "../utils/image";
 import { getCurrentLogPercent, setVolumeByAmixer } from "../utils/volume";
+import { saveEnvSetting } from "../config/save-env-setting";
 import { isAutoListeningEnabled, saveAutoListening } from "../config/auto-listening";
 import {
   webAudioBridge,
@@ -38,6 +39,7 @@ export interface HatPlusDisplayOptions {
   host: string;
   port: number;
   cameraAvailable: boolean;
+  setUsbCameraRotation?: (angle: number) => Promise<void>;
   onButtonPress: ButtonHandler;
   onButtonRelease: ButtonHandler;
   onChatActiveChange: (active: boolean) => void;
@@ -62,6 +64,9 @@ export class HatPlusDisplayServer implements WebAudioBridgeServer {
   private host: string;
   private port: number;
   private cameraAvailable: boolean;
+  private readonly setUsbCameraRotation: HatPlusDisplayOptions["setUsbCameraRotation"];
+  private cameraRotation: number;
+  private rotationQueue = Promise.resolve();
   private onButtonPress: ButtonHandler;
   private onButtonRelease: ButtonHandler;
   private onAutoListeningChange: (enabled: boolean) => void;
@@ -79,6 +84,9 @@ export class HatPlusDisplayServer implements WebAudioBridgeServer {
     this.host = options.host;
     this.port = options.port;
     this.cameraAvailable = options.cameraAvailable;
+    this.setUsbCameraRotation = options.setUsbCameraRotation;
+    const rotation = process.env.USB_CAMERA_ROTATION?.trim() || "0";
+    this.cameraRotation = ["90", "180", "270"].includes(rotation) ? Number(rotation) : 0;
     this.onButtonPress = options.onButtonPress;
     this.onButtonRelease = options.onButtonRelease;
     this.onAutoListeningChange = options.onAutoListeningChange;
@@ -243,18 +251,22 @@ export class HatPlusDisplayServer implements WebAudioBridgeServer {
 
     this.router.get("/camera", (ctx) => {
       ctx.set("Cache-Control", "no-store");
-      if (!this.cameraFramePath) {
+      const framePath = ctx.query.still === "1"
+        ? (this.currentStatus?.camera_shot === "saved"
+          ? this.resolveSafeImagePath(this.currentStatus.capture_image_path) : null)
+        : this.cameraFramePath;
+      if (!framePath) {
         ctx.status = 404;
         ctx.body = "Camera frame not configured";
         return;
       }
-      if (!fs.existsSync(this.cameraFramePath)) {
+      if (!fs.existsSync(framePath)) {
         ctx.status = 404;
         ctx.body = "Camera frame not found";
         return;
       }
-      ctx.type = getImageMimeType(this.cameraFramePath);
-      ctx.body = fs.createReadStream(this.cameraFramePath);
+      ctx.type = getImageMimeType(framePath);
+      ctx.body = fs.createReadStream(framePath);
     });
 
     this.router.get("/emoji-svg/:filename", (ctx) => {
@@ -301,6 +313,8 @@ export class HatPlusDisplayServer implements WebAudioBridgeServer {
       image: this.currentStatus.image,
       camera_mode: this.currentStatus.camera_mode,
       capture_image_path: this.currentStatus.capture_image_path,
+      camera_shot: this.currentStatus.camera_shot,
+      camera_rotation: this.setUsbCameraRotation ? this.cameraRotation : null,
       network_connected: this.currentStatus.wifi_signal_level > 0,
       vpn_connected: this.currentStatus.vpn_connected,
       rag_icon_visible: this.currentStatus.rag_icon_visible,
@@ -423,8 +437,35 @@ export class HatPlusDisplayServer implements WebAudioBridgeServer {
       this.onCameraModeRequest();
       return;
     }
+    const setRotation = this.setUsbCameraRotation;
+    if (data?.type === "camera_rotate" && setRotation && this.currentStatus?.camera_mode) {
+      const session = this.currentStatus.capture_image_path;
+      this.rotationQueue = this.rotationQueue.then(async () => {
+        if (!this.cameraAvailable || !this.currentStatus?.camera_mode ||
+            this.currentStatus.camera_shot !== "live" || this.currentStatus.capture_image_path !== session) return;
+        const angle = (this.cameraRotation + 90) % 360;
+        await setRotation(angle);
+        try {
+          saveEnvSetting("USB_CAMERA_ROTATION", String(angle));
+        } catch (error) {
+          await setRotation(this.cameraRotation);
+          throw error;
+        }
+        this.cameraRotation = angle;
+        this.broadcastState();
+      }).catch(error => {
+        console.error("[Camera] Could not update USB camera rotation:", error);
+        if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "camera_rotation_error" }));
+      });
+      return;
+    }
     if (data?.type === "camera_shutter" && this.currentStatus?.camera_mode) {
-      this.onCameraShutterRequest();
+      const session = this.currentStatus.capture_image_path;
+      void this.rotationQueue.then(() => {
+        if (this.currentStatus?.camera_mode && this.currentStatus.capture_image_path === session) {
+          this.onCameraShutterRequest();
+        }
+      });
       return;
     }
     if (data?.type === "camera_back" && this.currentStatus?.camera_mode) {

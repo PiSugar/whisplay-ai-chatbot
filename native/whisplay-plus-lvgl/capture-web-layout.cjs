@@ -17,7 +17,7 @@ const server=http.createServer((req,res)=>{
 });
 new WebSocketServer({server,path:'/ws'}).on('connection',ws=>{
  const send=x=>ws.send(JSON.stringify(x));
- send({type:'state',payload:{ready:true,status:'idle',emoji:'😴',text:'Long Press the button to say something.',network_connected:true,battery_level:85,battery_color:'#44f28a',RGB:'#000055',camera_available:false}});
+ send({type:'state',payload:{ready:true,status:'idle',emoji:'😴',text:'Long Press the button to say something.',network_connected:true,battery_level:85,battery_color:'#44f28a',RGB:'#000055',camera_available:true}});
  ws.on('message',data=>{
   const q=JSON.parse(data);
   if(q.type==='studio_list')send({type:'studio_list',available:true,coding:{provider:'mock',model:'Test model'},icons,apps});
@@ -84,7 +84,7 @@ let chrome;
     if(!geometry[key]?.length)throw Error('Missing ready-state geometry: '+size+' '+key);
    }
    manifest[size][name]=geometry;
-   const skins=name==='chat'?['recordBtn','menuBtn','conversationBtn']:name==='session'?['studioVoice']:[];
+   const skins=name==='chat'?['recordBtn','menuBtn','conversationBtn','cameraEntryBtn']:name==='session'?['studioVoice']:[];
    for(const key of skins){
     const r=geometry[key]?.[0];if(!r)continue;
     const x=Math.round(r.x),y=Math.round(r.y),width=Math.round(r.x+r.w)-x,height=Math.round(r.y+r.h)-y;

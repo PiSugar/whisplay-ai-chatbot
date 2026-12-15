@@ -128,7 +128,10 @@ body[data-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
 }
 
 .main-tabs [aria-selected="true"] { color: var(--text); }
-.hat-plus-shell:has(.camera-active) .main-tabs { pointer-events: none; }
+.hat-plus-shell[data-tab="chat"]:has(.camera-active) {
+  grid-template-rows: minmax(0, 1fr);
+}
+.hat-plus-shell[data-tab="chat"]:has(.camera-active) > .header { display: none; }
 
 @container app-viewport (max-width: 360px) {
   .status-icons, .battery { gap: 3px; }
@@ -439,9 +442,17 @@ body[data-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
   display: none;
 }
 
-.conversation-btn:not([hidden]) + .camera-entry-btn {
-  left: auto;
-  right: max(var(--corner-control-inset), env(safe-area-inset-right, 0px));
+@container app-viewport (orientation: landscape) {
+  .conversation-btn:not([hidden]) + .camera-entry-btn {
+    left: calc(max(var(--corner-control-inset), env(safe-area-inset-left, 0px)) + 2 * var(--menu-size) + 20px);
+  }
+}
+
+@container app-viewport (orientation: portrait) {
+  .camera-entry-btn {
+    left: auto;
+    right: max(var(--corner-control-inset), env(safe-area-inset-right, 0px));
+  }
 }
 
 .camera-entry-btn.available {
@@ -451,7 +462,8 @@ body[data-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
 .menu-btn:active,
 .conversation-btn:active,
 .camera-entry-btn:active,
-.camera-back-btn:active {
+.camera-back-btn:active,
+.camera-rotate-btn:active {
   background: rgba(255,255,255,.15);
 }
 
@@ -461,8 +473,7 @@ body[data-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
 }
 
 .conversation-btn svg,
-.camera-entry-btn svg,
-.camera-back-btn svg {
+.camera-entry-btn svg {
   width: 26px;
   height: 26px;
 }
@@ -493,9 +504,13 @@ body[data-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
 }
 
 .image-layer.camera-preview img {
+  object-fit: contain;
+  visibility: hidden;
   touch-action: none;
   cursor: crosshair;
 }
+
+.image-layer.camera-preview img.frame-ready { visibility: visible; }
 
 .camera-ui {
   position: absolute;
@@ -509,7 +524,8 @@ body[data-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
   display: block;
 }
 
-.camera-back-btn {
+.camera-back-btn,
+.camera-rotate-btn {
   position: absolute;
   top: max(var(--corner-control-inset), env(safe-area-inset-top, 0px));
   left: max(var(--corner-control-inset), env(safe-area-inset-left, 0px));
@@ -526,6 +542,25 @@ body[data-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
   pointer-events: auto;
   touch-action: manipulation;
   backdrop-filter: blur(5px);
+}
+
+.camera-rotate-btn {
+  left: auto;
+  right: max(var(--corner-control-inset), env(safe-area-inset-right, 0px));
+  padding: 0;
+  font: 500 clamp(28px, 7vmin, 38px)/1 system-ui, sans-serif;
+}
+.camera-rotate-btn.rotation-error { color: #fda58e; }
+.camera-rotate-btn[hidden] { display: none; }
+@container app-viewport (max-width: 400px) {
+  .camera-ui:has(.camera-rotate-btn:not([hidden])) .camera-hint {
+    top: calc(max(var(--corner-control-inset), env(safe-area-inset-top, 0px)) + var(--menu-size) + 6px);
+  }
+}
+
+.camera-back-btn svg {
+  width: 80%;
+  height: 80%;
 }
 
 .camera-hint {
@@ -552,8 +587,8 @@ body[data-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
   transform: translateX(-50%);
   width: clamp(66px, 17vmin, 82px);
   height: clamp(66px, 17vmin, 82px);
-  padding: 6px;
-  border: 3px solid rgba(255,255,255,.92);
+  padding: 2px;
+  border: 2px solid rgba(255,255,255,.92);
   border-radius: 50%;
   background: rgba(11,16,22,.32);
   cursor: pointer;
@@ -993,11 +1028,6 @@ body:is([data-rotation="90"], [data-rotation="180"], [data-rotation="270"])
     right: max(var(--corner-control-inset), env(safe-area-inset-right, 0px));
     bottom: max(var(--corner-control-inset), env(safe-area-inset-bottom, 0px));
     padding: 0;
-  }
-
-  .conversation-btn:not([hidden]) + .camera-entry-btn {
-    left: calc(max(var(--corner-control-inset), env(safe-area-inset-left, 0px)) + 2 * var(--menu-size) + 20px);
-    right: auto;
   }
 
   .screen:has(.conversation-btn:not([hidden])) .music-bar {

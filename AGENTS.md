@@ -700,3 +700,8 @@ the local app port on demand. Preserve the fallback and security warning in
 Settings displays the interface mode read-only; change `.env` and restart to switch.
 
 The Buildroot clock service example `docs/luckfox-kiosk/S98whisplay-time` uses rdate with NIST fallback, retries until networking is available, and synchronizes hourly to keep TLS certificates and cloud request signatures valid.
+
+Lyra images include the UVC host driver. A Buildroot udev rule maps the primary UVC video node to `/dev/whisplay-usb-camera` for the chatbot preview and shutter.
+The LVGL camera screen reads each newly published preview JPEG directly using its native JPEG decoder. USB preview defaults to a 100 ms frame interval.
+On HAT+ the shutter pauses preview updates while capture is pending. The saved JPEG stays on screen for two seconds, and the attachment indicator follows the pending photo in Chat.
+HAT+ Web and LVGL USB camera previews share a clockwise rotation control. The host serializes quarter-turns, applies the angle to the camera daemon, and saves `USB_CAMERA_ROTATION` in the chatbot configuration.

@@ -1,0 +1,1 @@
+SUBSYSTEM=="video4linux", KERNEL=="video[0-9]*", DRIVERS=="uvcvideo", ATTR{index}=="0", SYMLINK+="whisplay-usb-camera"

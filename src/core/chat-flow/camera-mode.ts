@@ -13,7 +13,7 @@ export function exitCameraMode(): void {
     return;
   }
   resetCameraModeControl();
-  display({ camera_mode: false });
+  display({ camera_mode: false, camera_shot: "live" });
   onCameraModeExitCallback();
 }
 
@@ -41,6 +41,7 @@ export function enterCameraMode(captureImgPath: string): void {
   resetCameraModeControl();
   display({
     camera_mode: true,
+    camera_shot: "live",
     capture_image_path: captureImgPath,
   });
 }
@@ -76,15 +77,19 @@ export function handleCameraModeRelease(): void {
 }
 
 export function captureCameraImage(): void {
-  if (!getCurrentStatus().camera_mode) {
-    return;
-  }
-  display({ camera_capture: true });
-  if (cameraModeExitAfterCaptureTimer) {
-    clearTimeout(cameraModeExitAfterCaptureTimer);
-  }
+  const status = getCurrentStatus();
+  if (!status.camera_mode || status.camera_shot !== "live") return;
+  clearCameraModeTimers();
+  display({ camera_capture: true, camera_shot: "pending" });
+  // A disconnected hardware client may never acknowledge a shutter request.
   cameraModeExitAfterCaptureTimer = setTimeout(() => {
-    exitCameraMode();
+    if (getCurrentStatus().camera_shot === "pending") display({ camera_shot: "live" });
     cameraModeExitAfterCaptureTimer = null;
-  }, CAMERA_EXIT_AFTER_CAPTURE_MS);
+  }, 15000);
+}
+
+export function showCapturedPhoto(): void {
+  clearCameraModeTimers();
+  display({ camera_shot: "saved", image_icon_visible: true });
+  cameraModeExitAfterCaptureTimer = setTimeout(exitCameraMode, CAMERA_EXIT_AFTER_CAPTURE_MS);
 }

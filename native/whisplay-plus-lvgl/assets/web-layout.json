@@ -598,6 +598,29 @@
           "lineHeight": "normal",
           "scrollHeight": 44
         }
+      ],
+      "cameraEntryBtn": [
+        {
+          "x": 412.8125,
+          "y": 572.8125,
+          "w": 57.59375,
+          "h": 57.59375,
+          "text": "",
+          "font": 13.3333,
+          "weight": "400",
+          "color": "rgb(127, 138, 153)",
+          "background": "rgba(255, 255, 255, 0.06)",
+          "radius": "12px",
+          "border": "rgb(127, 138, 153)",
+          "padding": [
+            "0px",
+            "0px",
+            "0px",
+            "0px"
+          ],
+          "lineHeight": "normal",
+          "scrollHeight": 58
+        }
       ]
     },
     "settings": {
@@ -7662,6 +7685,29 @@
           ],
           "lineHeight": "normal",
           "scrollHeight": 480
+        }
+      ],
+      "cameraEntryBtn": [
+        {
+          "x": 144.796875,
+          "y": 412.8125,
+          "w": 57.59375,
+          "h": 57.59375,
+          "text": "",
+          "font": 13.3333,
+          "weight": "400",
+          "color": "rgb(127, 138, 153)",
+          "background": "rgba(255, 255, 255, 0.06)",
+          "radius": "12px",
+          "border": "rgb(127, 138, 153)",
+          "padding": [
+            "0px",
+            "0px",
+            "0px",
+            "0px"
+          ],
+          "lineHeight": "normal",
+          "scrollHeight": 58
         }
       ]
     },

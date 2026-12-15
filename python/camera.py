@@ -12,7 +12,6 @@ import time
 from PIL import Image
 
 from usb_camera import UsbCamera
-from utils import ImageUtils
 
 try:
     from picamera2 import Picamera2
@@ -58,10 +57,10 @@ class SharedCameraService:
 
         self.capture_width = max(64, int(os.getenv("WHISPLAY_CAMERA_WIDTH", "560")))
         self.capture_height = max(64, int(os.getenv("WHISPLAY_CAMERA_HEIGHT", "480")))
-        interval_ms = int(os.getenv("WHISPLAY_CAMERA_DAEMON_INTERVAL_MS", "200"))
+        self.usb_device = os.getenv("USB_CAMERA_DEVICE", "").strip()
+        interval_ms = int(os.getenv("WHISPLAY_CAMERA_DAEMON_INTERVAL_MS", "100" if self.usb_device else "200"))
         self.stream_interval_sec = max(0.05, interval_ms / 1000)
 
-        self.usb_device = os.getenv("USB_CAMERA_DEVICE", "").strip()
         self.usb_resolution = os.getenv("USB_CAMERA_SIZE", "640x480")
         self.usb_rotation = _usb_camera_rotation() if self.usb_device else "0"
         self.usb_camera = None
@@ -211,6 +210,7 @@ class SharedCameraService:
                         self._remove_web_frame()
                 time.sleep(0.05)
                 continue
+            next_frame = time.monotonic() + self.stream_interval_sec
             try:
                 image = self._capture_frame_image()
                 self._write_web_frame(image)
@@ -219,7 +219,7 @@ class SharedCameraService:
                     self._remove_web_frame()
                 time.sleep(0.2)
                 continue
-            time.sleep(self.stream_interval_sec)
+            time.sleep(max(0, next_frame - time.monotonic()))
 
     def stop(self) -> None:
         self.running = False
@@ -255,8 +255,9 @@ class SharedCameraService:
                 return {"ok": False, "error": "USB camera is not configured"}
             if not isinstance(rotation, str) or rotation not in USB_ROTATIONS:
                 return {"ok": False, "error": "rotation must be 0, 90, 180, or 270"}
-            with self.camera_lock:
-                self.usb_rotation = rotation
+            # Capture reads this setting after acquiring a frame. A rotation
+            # request can be acknowledged while FFmpeg is warming up.
+            self.usb_rotation = rotation
             return {"ok": True}
 
         if cmd == "start_stream":
@@ -334,8 +335,10 @@ def run_daemon(host: str, port: int) -> None:
 def camera_daemon_request(
     cmd: str,
     payload: dict | None = None,
-    timeout: float = DAEMON_TIMEOUT_SEC,
+    timeout: float | None = None,
 ) -> dict:
+    if timeout is None:
+        timeout = max(12.0, DAEMON_TIMEOUT_SEC) if cmd == "capture" else DAEMON_TIMEOUT_SEC
     data = {"cmd": cmd}
     if payload:
         data.update(payload)
@@ -401,6 +404,8 @@ class CameraThread(threading.Thread):
         return super().start()
 
     def _draw_image_to_display(self, image: Image.Image) -> None:
+        from utils import ImageUtils
+
         if image.mode != "RGB":
             image = image.convert("RGB")
         image = image.resize((self.whisplay.LCD_WIDTH, self.whisplay.LCD_HEIGHT), Image.LANCZOS)

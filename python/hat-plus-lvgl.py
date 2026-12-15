@@ -17,9 +17,18 @@ from lvgl_text import InlineTextRenderer
 import html
 
 ROOT = Path(__file__).resolve().parents[1]
+CAMERA_FRAME = ROOT / "data" / "camera_feed" / "web_live.jpg"
 BG = "#0b1016"
 FG = "#e1e8ef"
 ACCENT = "#44f28a"
+
+# Left-to-right order matches the HAT+ Web status bar.
+STATUS_ICONS = (
+    ("attached_photo", "image_icon_visible", "image.png"),
+    ("rag", "rag_icon_visible", "rag.png"),
+    ("vpn", "vpn_connected", "vpn.png"),
+    ("net", "network_connected", "wifi.png"),
+)
 
 STUDIO_STEP_LABELS = {
     "transcribing": "Transcribing voice request",
@@ -94,6 +103,7 @@ class Interface:
         self.content_parent = None
         self.media_key = None
         self.media_next = 0
+        self.camera_frame_version = None
         self.layout = json.loads((ROOT / "native/whisplay-plus-lvgl/assets/web-layout.json").read_text())
         self.long_press = set()
         self.display_mode = "bubbles"
@@ -264,6 +274,24 @@ class Interface:
             self.browser_loading_page()
             self.output({"cmd": "scene", "background": BG, "widgets": self.widgets})
             return
+        if self.page == "chat" and self.status.get("camera_mode"):
+            width, height = self.viewport()
+            path = ""
+            if self.status.get("camera_shot") == "saved":
+                path = "A:" + self.status["capture_image_path"]
+            elif self.media_key == "camera":
+                path = "A:" + str(CAMERA_FRAME)
+            self.widget("media", "image", 0, 0, width, height, path=path)
+            self.button("camera_back", "‹", 10, 10, 58, self.click(lambda: self.send("camera_back")),
+                        h=58, font=48, weight=600)
+            if self.status.get("camera_rotation") is not None:
+                self.button("camera_rotate", text="↻", callback=self.click(self.rotate_camera),
+                            y=10, w=58, h=58, radius=12, font=36, **self.camera_rotation_control())
+            self.button("shutter", "", (width - 80) // 2, height - 104, 80,
+                        self.click(lambda: self.send("camera_shutter")), h=80, radius=40,
+                        background="#ffffff", border="#46505c", borderWidth=4)
+            self.output({"cmd": "scene", "background": "#000000", "widgets": self.widgets})
+            return
         self.web_header()
         if self.page in ("settings", "conversations", "exit_confirm"):
             self.chat_page()
@@ -288,6 +316,14 @@ class Interface:
                      "chatReset": self.chat_reset})
         self.chat_reset=False
 
+
+    def camera_rotation_control(self):
+        visible = self.status.get("camera_shot") not in ("pending", "saved")
+        return {"x": self.viewport()[0] - 68 if visible else -60}
+
+    def rotate_camera(self):
+        self.patch(camera_rotate={"color": FG})
+        self.send("camera_rotate")
 
     def battery_widgets(self):
         shell = self.rect("batteryShell", "chat")
@@ -382,16 +418,11 @@ class Interface:
         self.skin_button("menu", "menuBtn", self.click(lambda: self.navigate("settings")))
         self.skin_button("conversations", "conversationBtn", self.click(lambda: self.navigate("conversations")))
         if self.status.get("camera_available"):
-            rect = self.rect("conversationBtn", "chat")
-            self.button("camera", "▣", 413, round(rect["y"]), round(rect["w"]),
-                        self.click(lambda: self.send("camera_open")), h=round(rect["h"]), background="#1a1e24", color="#7f8a99")
-        if self.status.get("camera_mode") or self.status.get("image"):
+            self.skin_button("camera", "cameraEntryBtn", self.click(lambda: self.send("camera_open")))
+        if self.status.get("image"):
             screen = self.rect("chatPage", "chat")
             self.widget("media", "image", round(screen["x"]), round(screen["y"]), round(screen["w"]), round(screen["h"]),
                         path="A:/tmp/whisplay-lvgl-media.png")
-        if self.status.get("camera_mode"):
-            self.button("camera_back", "‹", 10, 74, 58, self.click(lambda: self.send("camera_back")), h=58)
-            self.button("shutter", "●", 200, 536, 80, self.click(lambda: self.send("camera_shutter")), h=80, radius=40)
         if self.status.get("music_duration_ms"):
             self.label("music_time", str(round(self.status.get("music_progress", 0) / 1000)) + " / " +
                        str(round(self.status["music_duration_ms"]/1000)), 14, 510, 90, 20, font=12)
@@ -431,34 +462,56 @@ class Interface:
             props["parent"]="panel"
         self.widget(ident,kind,x,y,w,h,callback=callback,**props)
 
-    def skin_button(self, ident, original, callback, page="chat"):
+    def skin_button(self, ident, original, callback, page="chat", **geometry):
         size="640x480" if self.rotation in (90,270) else "480x640"
         icon=ROOT/"native/whisplay-plus-lvgl/assets"/f"{size}-{original}.png"
-        self.web(ident,"imagebutton",original,page,callback,icon="A:"+str(icon))
+        self.web(ident,"imagebutton",original,page,callback,icon="A:"+str(icon),**geometry)
+
+    def header_updates(self):
+        net = self.rect("netIcon", "chat")
+        apps = self.rect("appsTab", "chat")
+        shell = self.rect("batteryShell", "chat")
+        count = sum(bool(self.status.get(flag)) for _, flag, _ in STATUS_ICONS)
+        x = net["x"]
+        # Anchor at the battery and tighten the gaps only when all the visible
+        # icons would otherwise cover the App tab on a portrait panel.
+        step = shell["x"] - x
+        if count > 1:
+            step = min(step, (x - apps["x"] - apps["w"] - 4) / (count - 1))
+        updates = self.battery_widgets()
+        for ident, flag, _ in reversed(STATUS_ICONS):
+            visible = self.status.get(flag)
+            updates[ident] = {"x": round(x) if visible else -round(net["w"]) - 1}
+            if visible:
+                x -= step
+        apps_page = self.page in ("apps", "session", "app_settings")
+        updates["status"] = {"text": "Apps" if apps_page else self.status.get("status", "starting")}
+        updates["led"] = {"background": self.status.get("RGB") or "#000055"}
+        return updates
 
     def web_header(self):
         self.parent_panel=None
         page="apps" if self.page in ("apps","session","app_settings") else "chat"
-        self.web("led","box","ledDot","chat",background=self.status.get("RGB","#000055"),radius=6,borderWidth=0)
-        status = "Apps" if page=="apps" else self.status.get("status","starting")
-        self.web("status","label","statusText","chat",text=status,w=120)
+        header = self.header_updates()
+        self.web("led","box","ledDot","chat",radius=6,borderWidth=0,**header["led"])
+        self.web("status","label","statusText","chat",w=120,**header["status"])
         self.web("chat","button","chatTab","chat",self.click(lambda:self.navigate("chat")),text="CHAT",
                  background=BG,border=BG,borderWidth=0,radius=0,color="#e4ecf4" if page=="chat" else "#8491a3",align="center")
         self.web("apps","button","appsTab","chat",self.click(lambda:self.navigate("apps")),text="APP",
                  background=BG,border=BG,borderWidth=0,radius=0,color="#e4ecf4" if page=="apps" else "#8491a3",align="center")
-        if self.status.get("network_connected"):
-            self.web("net","image","netIcon","chat",path="A:"+str(ROOT/"web/whisplay-hat-plus/img/wifi.png"))
+        for ident, _, filename in STATUS_ICONS:
+            self.web(ident, "image", "netIcon", "chat", **header[ident],
+                     path="A:" + str(ROOT/"web/whisplay-hat-plus/img"/filename))
         self.web("battery_shell","box","batteryShell","chat",background=BG,border="#54585e",borderWidth=1,radius=0)
         shell=self.rect("batteryShell","chat")
-        battery = self.battery_widgets()
         self.widget("battery_fill", "box", round(shell["x"]+3), round(shell["y"]+3),
-                    h=8, **battery["battery_fill"])
+                    h=8, **header["battery_fill"])
         self.widget("battery_tip","box",round(shell["x"]+30),round(shell["y"]+4),2,6,background="#7f8a99")
         bolt = ROOT / "native/whisplay-plus-lvgl/assets/battery-charging.png"
         self.widget("battery_bolt", "image", y=round(shell["y"]+(shell["h"]-20)/2),
-                    w=17, h=20, path="A:"+str(bolt), **battery["battery_bolt"])
+                    w=17, h=20, path="A:"+str(bolt), **header["battery_bolt"])
         self.web("battery_text", "label", "batteryText", "chat", w=44, font=14, color="#7f8a99",
-                 **battery["battery_text"])
+                 **header["battery_text"])
 
     def panel_rect(self, page):
         ref="settings" if page=="exit_confirm" else page
@@ -998,19 +1051,31 @@ class Interface:
         kind = message.get("type")
         if kind == "state":
             previous = (bool(self.status.get("camera_mode")),bool(self.status.get("image")), bool(self.status.get("camera_available")))
-            old_battery = self.battery_widgets()
+            old_rotation = self.camera_rotation_control()
+            old_header = self.header_updates()
             self.status = message.get("payload", {})
             current = (bool(self.status.get("camera_mode")),bool(self.status.get("image")), bool(self.status.get("camera_available")))
+            if previous[0] != current[0]:
+                self.camera_frame_version = None
+                self.media_key = None
+                self.media_next = 0
             if previous != current and self.page == "chat":
                 self.render()
-            if self.page == "chat":
-                self.patch(status={"text": self.status.get("status", "")},
-                           emoji={"path": self.emoji_path(self.status.get("emoji", "😴"))})
+            if self.page == "chat" and current[0]:
+                rotation = self.camera_rotation_control()
+                if self.status.get("camera_rotation") is not None and rotation != old_rotation:
+                    self.patch(camera_rotate=rotation)
+                return
             if self.page != "runtime":
-                battery = self.battery_widgets()
-                if battery != old_battery:
-                    self.patch(**battery)
+                updates = {ident: props for ident, props in self.header_updates().items()
+                           if props != old_header[ident]}
+                if self.page == "chat":
+                    updates["emoji"] = {"path": self.emoji_path(self.status.get("emoji", "😴"))}
+                if updates:
+                    self.patch(**updates)
             self.chat_dirty=True
+        elif kind == "camera_rotation_error":
+            self.patch(camera_rotate={"color": "#fda58e"})
         elif kind in ("conversation_message", "conversation_transcript"):
             if kind == "conversation_transcript":
                 if message.get("id")!=self.transcript_id:
@@ -1103,16 +1168,37 @@ class Interface:
             self.render()
 
     def media(self):
-        camera = self.status.get("camera_mode")
-        key = "camera" if camera else self.status.get("image")
-        if not key or (not camera and key == self.media_key) or time.monotonic() < self.media_next:
+        if self.status.get("camera_mode"):
+            shot = self.status.get("camera_shot")
+            if shot == "pending":
+                return
+            if shot == "saved":
+                path = self.status["capture_image_path"]
+                if self.media_key != path:
+                    self.patch(media={"path": "A:" + path})
+                    self.media_key = path
+                return
+            # Both camera providers atomically publish the latest JPEG. LVGL
+            # decodes it directly and skips frames superseded between UI ticks.
+            try:
+                info = CAMERA_FRAME.stat()
+            except FileNotFoundError:
+                return
+            version = (info.st_ino, info.st_mtime_ns)
+            if version != self.camera_frame_version:
+                self.patch(media={"path": "A:" + str(CAMERA_FRAME)})
+                self.camera_frame_version = version
+                self.media_key = "camera"
             return
-        self.media_next = time.monotonic() + (0.6 if camera else 2)
+
+        key = self.status.get("image")
+        if not key or key == self.media_key or time.monotonic() < self.media_next:
+            return
+        self.media_next = time.monotonic() + 2
         try:
             from PIL import Image
             port = int(os.getenv("WHISPLAY_HAT_PLUS_PORT", "17881"))
-            endpoint = "camera" if camera else "image"
-            with urllib.request.urlopen(f"http://127.0.0.1:{port}/{endpoint}", timeout=.5) as response:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/image", timeout=.5) as response:
                 image = Image.open(io.BytesIO(response.read(8 * 1024 * 1024)))
             image.thumbnail((440,330))
             target = Path("/tmp/whisplay-lvgl-media.png")
@@ -1169,7 +1255,7 @@ class Interface:
                     self.refresh_chromium_footer()
                 if self.page == "chat":
                     self.media()
-                    if not self.browser_request and self.chat_dirty and time.monotonic()>=self.chat_next:
+                    if not self.status.get("camera_mode") and not self.browser_request and self.chat_dirty and time.monotonic()>=self.chat_next:
                         self.chat_dirty=False
                         self.chat_next=time.monotonic()+.08
                         self.refresh_chat()

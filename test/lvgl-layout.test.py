@@ -1,8 +1,10 @@
 import importlib.util
+import itertools
 import json
 import os
 from pathlib import Path
 import sys
+import tempfile
 import unittest
 from unittest.mock import patch
 
@@ -21,7 +23,7 @@ class LayoutTests(unittest.TestCase):
                 ui = module.Interface.__new__(module.Interface)
                 ui.rotation = angle
                 ui.page = 'chat'
-                ui.status = {}
+                ui.status = {'camera_available': True}
                 ui.layout = layout
                 ui.widgets = []
                 ui.handlers = {}
@@ -37,14 +39,140 @@ class LayoutTests(unittest.TestCase):
                 width, height = ui.viewport()
                 origin = ui.page_origin()
                 self.assertGreater(origin, widgets['chat']['y'] + widgets['chat']['h'])
-                for ident in ('emoji', 'record', 'menu', 'conversations'):
+                for ident in ('emoji', 'record', 'menu', 'conversations', 'camera'):
                     widget = widgets[ident]
                     self.assertEqual(widget['parent'], 'page_chat')
                     self.assertGreaterEqual(widget['x'], 0)
                     self.assertGreaterEqual(widget['y'], 0)
                     self.assertLessEqual(widget['x'] + widget['w'], width)
                     self.assertLessEqual(widget['y'] + widget['h'], height - origin)
-                self.assertGreater(widgets['conversations']['x'], widgets['menu']['x'])
+                menu, conversations, camera, record = (widgets[k] for k in ('menu', 'conversations', 'camera', 'record'))
+                if width < height:
+                    self.assertAlmostEqual(width - camera['x'] - camera['w'], menu['x'], delta=1)
+                    self.assertAlmostEqual(record['x'] + record['w'] / 2, width / 2, delta=1)
+                    controls = [menu, conversations, record, camera]
+                else:
+                    controls = [menu, conversations, camera, record]
+                for left, right in zip(controls, controls[1:]):
+                    self.assertLessEqual(left['x'] + left['w'], right['x'])
+                for key in ('type', 'y', 'w', 'h'):
+                    self.assertEqual(camera[key], menu[key])
+
+    def test_camera_scene_covers_chat_before_and_after_the_first_frame(self):
+        ui = module.Interface.__new__(module.Interface)
+        ui.native = True
+        ui.browser_request = ui.content_parent = None
+        ui.page = "chat"
+        ui.status = {"camera_mode": True, "image": "previous.jpg", "music_duration_ms": 2000}
+        scenes = []
+        ui.output = scenes.append
+        for ui.rotation in (0, 90, 180, 270):
+            for ui.media_key in (None, "camera"):
+                ui.render()
+                scene = scenes[-1]
+                self.assertEqual(scene["background"], "#000000")
+                media, back, shutter = scene["widgets"]
+                self.assertEqual([w["id"] for w in (media, back, shutter)], ["media", "camera_back", "shutter"])
+                self.assertEqual((media["x"], media["y"], media["w"], media["h"]), (0, 0, *ui.viewport()))
+                self.assertEqual(bool(media["path"]), ui.media_key == "camera")
+                for button in (back, shutter):
+                    self.assertLessEqual(button["x"] + button["w"], media["w"])
+                    self.assertLessEqual(button["y"] + button["h"], media["h"])
+
+    def test_rotation_control_sends_quarter_turn_and_hides_after_shutter(self):
+        ui = module.Interface.__new__(module.Interface)
+        ui.native = True
+        ui.browser_request = ui.content_parent = ui.media_key = None
+        ui.page = "chat"
+        ui.status = {"camera_mode": True, "camera_rotation": 90}
+        ui.output = lambda message: None
+        events = []
+        ui.send = events.append
+        for ui.rotation in (0, 90, 180, 270):
+            ui.status["camera_shot"] = "live"
+            ui.render()
+            rotate = next(w for w in ui.widgets if w["id"] == "camera_rotate")
+            self.assertEqual(rotate["text"], "↻")
+            self.assertEqual(rotate["w"], rotate["h"])
+            self.assertEqual(rotate["radius"], 12)
+            self.assertEqual(rotate["x"] + rotate["w"], ui.viewport()[0] - 10)
+            ui.handlers["camera_rotate"]({"event": "click"})
+            self.assertEqual(events.pop(), "camera_rotate")
+            ui.status["camera_shot"] = "pending"
+            self.assertLess(ui.camera_rotation_control()["x"] + rotate["w"], 0)
+
+    def test_camera_preview_refreshes_once_per_published_jpeg(self):
+        ui = module.Interface.__new__(module.Interface)
+        ui.status = {"camera_mode": True}
+        ui.camera_frame_version = None
+        updates = []
+        ui.patch = lambda **values: updates.append(values)
+        with tempfile.TemporaryDirectory() as tmp:
+            frame = Path(tmp) / "web_live.jpg"
+            with patch.object(module, "CAMERA_FRAME", frame):
+                ui.media()
+                for i in range(2):
+                    pending = frame.with_suffix(".tmp")
+                    pending.write_bytes(bytes([i]))
+                    pending.replace(frame)
+                    ui.media()
+                    ui.media()
+                frame.unlink()
+                ui.media()
+            self.assertEqual(updates, [{"media": {"path": "A:" + str(frame)}}] * 2)
+
+    def test_shutter_freezes_preview_then_displays_the_saved_jpeg(self):
+        ui = module.Interface.__new__(module.Interface)
+        ui.status = {"camera_mode": True, "camera_shot": "pending", "capture_image_path": "/photo.jpg"}
+        ui.media_key = "camera"
+        updates = []
+        ui.patch = lambda **values: updates.append(values)
+        ui.media()
+        self.assertEqual(updates, [])
+        ui.status["camera_shot"] = "saved"
+        ui.media()
+        ui.media()
+        self.assertEqual(updates, [{"media": {"path": "A:/photo.jpg"}}])
+
+    def test_status_icons_fit_between_tabs_and_battery_in_web_order(self):
+        ui = module.Interface.__new__(module.Interface)
+        ui.page = "chat"
+        ui.layout = json.loads((ROOT / "native/whisplay-plus-lvgl/assets/web-layout.json").read_text())
+        flags = ("image_icon_visible", "rag_icon_visible", "vpn_connected", "network_connected")
+        icons = ("attached_photo", "rag", "vpn", "net")
+        for ui.rotation in (0, 90, 180, 270):
+            width = round(ui.rect("netIcon", "chat")["w"])
+            tab = ui.rect("appsTab", "chat")
+            for values in itertools.product((False, True), repeat=len(flags)):
+                ui.status = dict(zip(flags, values))
+                header = ui.header_updates()
+                right = tab["x"] + tab["w"]
+                for icon, visible in zip(icons, values):
+                    x = header[icon]["x"]
+                    if visible:
+                        self.assertGreater(x, right)
+                        right = x + width
+                    else:
+                        self.assertLessEqual(x + width, 0)
+                self.assertLess(right, ui.rect("batteryShell", "chat")["x"])
+
+    def test_status_updates_patch_open_settings_without_rebuilding(self):
+        ui = module.Interface.__new__(module.Interface)
+        ui.page, ui.rotation, ui.status = "settings", 0, {}
+        ui.layout = json.loads((ROOT / "native/whisplay-plus-lvgl/assets/web-layout.json").read_text())
+        patches = []
+        ui.patch = lambda **changes: patches.append(changes)
+        ui.host({"type": "state", "payload": {
+            "rag_icon_visible": True, "vpn_connected": True, "network_connected": True,
+            "battery_charging": True, "RGB": "#123456", "status": "listening",
+        }})
+        self.assertEqual(patches[-1]["led"], {"background": "#123456"})
+        self.assertEqual(patches[-1]["status"], {"text": "listening"})
+        for key in ("rag", "vpn", "net", "battery_bolt"):
+            self.assertGreater(patches[-1][key]["x"], 0)
+        ui.host({"type": "state", "payload": {}})
+        for key in ("rag", "vpn", "net", "battery_bolt"):
+            self.assertLess(patches[-1][key]["x"], 0)
 
     def test_command_terminal_follows_last_message(self):
         ui = module.Interface.__new__(module.Interface)

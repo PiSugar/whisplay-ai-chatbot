@@ -6,6 +6,31 @@ The image includes the drivers and kiosk, so skip the manual installation
 below. Read [Chromium quick restore](#optional-chromium-checkpoint-on-lyra)
 before running HTML apps.
 
+## USB webcam
+
+Connect a UVC webcam to the Lyra USB **host** port. Lyra images built with
+USB camera support expose the camera as `/dev/whisplay-usb-camera`. The camera
+button appears in Chat when the webcam is connected. Open the preview and
+use the on-screen shutter or the HAT+ button to take a photo.
+
+For an existing installation, check that the host enumerates the camera with
+`lsusb` and that its kernel provides `uvcvideo`. Install
+`packaging/lyra/80-whisplay-camera.rules` in `/etc/udev/rules.d/`, run
+`udevadm control --reload-rules` and reconnect the camera. Set the following
+in the chatbot's `.env` and restart the kiosk:
+
+```ini
+ENABLE_CAMERA=true
+USB_CAMERA_DEVICE=/dev/whisplay-usb-camera
+```
+
+The clockwise arrow in the upper-right corner of the Web and LVGL previews
+rotates the USB camera by 90° per tap. The preview and photos use the new
+angle immediately, and the chatbot saves it in `USB_CAMERA_ROTATION`.
+
+The default capture size is 640×480. Set `USB_CAMERA_SIZE` to a supported
+resolution if the camera requires another size.
+
 ## Manual setup
 
 This setup uses the **261020 microSD Buildroot image (Linux 6.1.99, ARMv7)**.
