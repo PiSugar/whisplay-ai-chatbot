@@ -166,7 +166,7 @@ jobs:
 
   build-lyra-image:
     name: Build lyra-whisplay-plus
-    needs: build-luckfox
+    needs: [prepare, build-luckfox]
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     permissions:
@@ -220,11 +220,22 @@ jobs:
           sha256sum -c "$bundle.sha256"
           curl -fsSL --retry 3 -o sugar.tgz https://github.com/PiSugar/pisugar-power-manager-rs/releases/download/v2.4.1/pisugar_arm-unknown-linux-musleabihf.tar.gz
           sha256sum -c ../inputs.sha256
+      - name: Download the Lyra Sugar Wi-Fi Config binary
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WIFI_VERSION: ${{ needs.prepare.outputs.wifi_config }}
+        run: |
+          cd inputs
+          gh release download "$WIFI_VERSION" --repo PiSugar/sugar-wifi-conf --pattern sugar-wifi-conf-lyra-zero-w
+          digest=$(gh api "repos/PiSugar/sugar-wifi-conf/releases/tags/$WIFI_VERSION" \
+            --jq '.assets[] | select(.name == "sugar-wifi-conf-lyra-zero-w") | .digest')
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          echo "${digest#sha256:}  sugar-wifi-conf-lyra-zero-w" | sha256sum -c -
       - name: Provision the microSD image and verify filesystems
         run: |
           sudo apt-get update
           sudo apt-get install -y device-tree-compiler gdisk parted e2fsprogs qemu-user-static binfmt-support kmod
-          sudo unshare --mount --propagation private --pid --fork --mount-proc bash build.sh "$RELEASE_TAG"
+          sudo unshare --mount --propagation private --pid --fork --mount-proc bash build.sh "$RELEASE_TAG" "${{ needs.prepare.outputs.wifi_config }}"
           loop=$(sudo losetup --find --show --read-only --partscan lyra-whisplay-plus.img)
           trap 'sudo losetup -d "$loop"' EXIT
           sudo udevadm settle

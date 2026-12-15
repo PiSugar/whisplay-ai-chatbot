@@ -50,6 +50,13 @@ The updater verifies the runtime before stopping the chatbot, replaces the appli
 
 Use `whisplay service status|start|stop|restart` for the daemon menu app and `whisplay service enable|disable` for autostart. The daemon has no menu removal API. Configuration, environment upgrades, knowledge indexing and plugin commands use the bundled Debian runtime.
 
+## Bluetooth Wi-Fi setup on the prebuilt HAT+ image
+
+The Buildroot host starts Sugar Wi-Fi Config at boot. Open the PiSugar client,
+connect to `luckfox` with the default key `pisugar`, and enter the Wi-Fi
+network name and password. The service applies the settings to `wlan0` and
+saves them in `/etc/wpa_supplicant.conf` for the next boot.
+
 ## Wi-Fi power saving on the stock Buildroot image
 
 The tested AIC8800 USB driver (`aic8800_fdrv` 6.4.3.0 on Linux 6.1.99) accepts

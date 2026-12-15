@@ -165,6 +165,7 @@ autostarts the offline chatbot, and the HAT+ starts it at desktop login.
 
 The Luckfox release job builds the application bundle in a linux/arm/v7 container on an ARM64 runner with QEMU and uploads the archive and checksum. The `build-lyra-image` job uses that exact bundle, the verified R2 Buildroot
 base and a separately cached kernel and CRIU from `packaging/lyra/`.
+The Lyra Buildroot host installs the Lyra-specific Sugar Wi-Fi Config binary from the resolved stable release and loads aic_btusb before the generic Bluetooth driver for BLE provisioning.
 The tag already contains the LVGL and kiosk fixes. Do not reapply the
 image-builder patches for v2.9.5. Publication requires all five images.
 Keep the Raspberry Pi table at four columns of images and the Lyra guide

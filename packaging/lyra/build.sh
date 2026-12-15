@@ -2,6 +2,7 @@
 # Run as root on a disposable Linux builder with ARM binfmt enabled.
 set -euo pipefail
 tag=${1:?release tag required}
+wifi_version=${2:?Sugar Wi-Fi Config release tag required}
 repo=$PWD
 work=$(mktemp -d)
 root=$work/mount
@@ -141,6 +142,14 @@ install -Dm755 "$sugar/pisugar-server" "$root/usr/bin/pisugar-server"
 install -Dm755 "$sugar/pisugar-programmer" "$root/usr/local/bin/pisugar-programmer"
 install -Dm644 "$sugar/pisugar-server-conf/config.json" "$root/etc/pisugar-server/config.json"
 install -Dm755 S98pisugar "$root/etc/init.d/S98pisugar"
+wifi_dir=/opt/sugar-wifi-config
+install -Dm755 inputs/sugar-wifi-conf-lyra-zero-w "$root$wifi_dir/sugar-wifi-conf"
+install -Dm644 sugar-wifi-config.json "$root$wifi_dir/custom_config.json"
+ln -sfn "$wifi_dir/sugar-wifi-conf" "$root/usr/local/bin/sugar-wifi-conf"
+install -Dm755 S02sugar-lyra-bluetooth "$root/etc/init.d/S02sugar-lyra-bluetooth"
+install -Dm755 S99sugar-wifi-config "$root/etc/init.d/S99sugar-wifi-config"
+test -s "$root/lib/modules/$kernel_release/wifi/aic_btusb.ko"
+chroot "$root" /usr/local/bin/sugar-wifi-conf --help >/dev/null
 test -s "$root/lib/modules/$kernel_release/extra/snd-soc-whisplay-plus.ko"
 test -x "$root/etc/init.d/S35whisplay-plus"
 test -s "$root/usr/share/whisplay-plus/whisplay_sensors.py"
@@ -156,6 +165,7 @@ chroot "$root" /usr/bin/pisugar-server --version
     echo "Board: Luckfox Lyra Zero W microSD / SDK 202610 / Linux $kernel_release ARMv7"
     echo "HAT+ driver: $(git -c safe.directory="$repo/driver" -C driver rev-parse HEAD)"
     echo "Chatbot: $tag, LVGL with Chromium checkpoint enabled and normal prewarm fallback, thinking disabled"
+    echo "Sugar Wi-Fi Config: $wifi_version (Lyra Zero W)"
     echo 'PiSugar Power Manager: v2.4.1, PiSugar 3 I2C bus 1'
     chroot "$gui" chromium --version
     chroot "$root$runtime" /usr/local/bin/node --version
