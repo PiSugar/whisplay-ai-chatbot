@@ -6,9 +6,19 @@ app generation. The configured `ASR_SERVER` transcribes app requests.
 
 Supported providers are OpenAI, Anthropic, Gemini, DeepSeek, Qwen, Kimi, MiniMax,
 Grok, Volcengine Doubao, OpenRouter, Atlas Cloud, Requesty, Ollama, and EAI182X. Choose a
-coding-capable model that supports function calling and has enough context and
+coding-capable model with enough context and
 output capacity for complete app packages. The chatbot passes recent app messages, device capabilities, and
 the current app source to the selected provider.
+
+App Studio defaults to `CODING_LLM_MODE=skill`. The host loads the bundled
+[App Studio skill](../skills/whisplay-app-studio/SKILL.md) and the instructions
+for creating, editing, or repairing an app. Models can request the device API
+reference as needed. Both modes require a model and endpoint that support function calling.
+
+For a smaller offline model, set
+`CODING_LLM_MODE=prompt` in `.env` and restart the chatbot. Each build request
+includes the full runtime guide.
+Both modes use the same validation, revision history and retry handling.
 
 On the device, use the **Chat** and **App** tabs in the header or swipe left and
 right between them. The Apps page shows the active coding provider and model
@@ -38,7 +48,7 @@ the current published version and returns to the same conversation when the
 app closes. Closing the conversation clears the build controls and keeps the
 messages.
 
-All coding providers submit builds, edits, and retries through
+In both modes, all coding providers submit builds, edits, and retries through
 `submit_app_action`. Targeted updates can use exact replacements in saved
 files. If tool output is unusable, the app builder retries once and asks for a
 complete package. App naming uses `submit_app_title`. Failed builds keep the

@@ -573,3 +573,56 @@ test("PiSugar battery telemetry recognizes installed models and reaches the codi
   set("present", "0");
   assert.equal(readPiSugarPowerSupply(root), null);
 });
+
+test("skill builds can load the device API before publishing", async t => {
+  const id = randomUUID();
+  const html = "<!doctype html><title>Battery</title>";
+  const studio = new AppStudio("mock", tempApps(t), () => async (system, messages, _, kind, mode) => {
+    assert.equal(mode, "skill");
+    assert.equal(kind, "action");
+    assert.doesNotMatch(system, /system\.cpuCorePercents/);
+    if (messages.length === 1) return { action: "readDeviceApi" };
+    assert.match(messages.at(-1).content, /system\.cpuCorePercents/);
+    return publish("Battery", html);
+  });
+  await studio.generate(id, "Show battery status", device, new AbortController().signal, () => {}, {});
+  assert.equal(studio.html(id), html);
+  assert.deepEqual(studio.session(id).messages.map(msg => msg.role), ["user", "assistant"]);
+});
+
+test("Ollama long-prompt builds require tool calls for recovery and naming", async t => {
+  const id = randomUUID();
+  const html = "<!doctype html><title>Clock</title>";
+  const saved = { CODING_LLM_MODE: process.env.CODING_LLM_MODE, OLLAMA_ENDPOINT: process.env.OLLAMA_ENDPOINT };
+  t.after(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  process.env.CODING_LLM_MODE = "prompt";
+  process.env.OLLAMA_ENDPOINT = "http://localhost:11434";
+  const calls = [];
+  t.mock.method(global, "fetch", async (_, options) => {
+    const request = JSON.parse(options.body);
+    const tool = request.tools[0].function;
+    calls.push(request.messages[0].content);
+    if (calls.length === 3) {
+      assert.equal(tool.name, "submit_app_title");
+      return Response.json({ message: { tool_calls: [{ function: { name: tool.name, arguments: { title: "Clock" } } }] } });
+    }
+    assert.equal(tool.name, "submit_app_action");
+    assert.ok(!tool.parameters.properties.action.enum.includes("readDeviceApi"));
+    const action = { action: "publishApp", html };
+    if (calls.length === 1) return Response.json({ message: { content: JSON.stringify(action) } });
+    return Response.json({ message: { tool_calls: [{ function: { name: tool.name, arguments: action } }] } });
+  });
+  const studio = new AppStudio("ollama", tempApps(t));
+  await studio.generate(id, "Show the current time", device, new AbortController().signal, () => {}, {});
+  assert.equal(studio.html(id), html);
+  assert.equal(studio.session(id).title, "Clock");
+  assert.equal(calls.length, 3);
+  assert.match(calls[0], /system\.cpuCorePercents/);
+  assert.doesNotMatch(calls[0], /readDeviceApi/);
+  assert.match(calls[1], /complete publishApp action/);
+});

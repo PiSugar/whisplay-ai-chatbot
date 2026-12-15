@@ -376,7 +376,9 @@ between pages. The app launcher displays the configured coding model and
 its creation tile follows the installed app tiles. Its
 voice composer reserves the existing microphone and ASR without entering the
 ordinary chat conversation. `CODING_LLM_PROVIDER` selects a separate model
-client. Per-app source and dialogue are saved atomically in `.whisplay-apps/`.
+client. App Studio loads the bundled `skills/whisplay-app-studio` workflow by stage.
+`CODING_LLM_MODE=prompt` selects the full guide for smaller offline models. Both modes require function calling.
+Per-app source and dialogue are saved atomically in `.whisplay-apps/`.
 Generated apps run in an opaque iframe with an index.html entry point and
 optional revision-scoped assets. They can request battery, connectivity and
 system status through the host. An optional backend.js runs per app lease in

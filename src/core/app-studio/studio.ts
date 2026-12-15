@@ -7,7 +7,8 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
 import type { CodingTool, CodingMessage, CodingModel } from "./coding-model";
-import { codingModelName } from "./coding-model-config";
+import { appSkillInstructions, deviceApiGuide } from "./skill";
+import { codingMode, codingModelName } from "./coding-model-config";
 import { appApiOrigins, appFiles, maxAppLength } from "./app-files";
 import type { PiSugarBatteryInfo } from "../../device/battery";
 
@@ -80,6 +81,7 @@ type StoredApp = z.infer<typeof storedApp>;
 
 const modelAction = z.discriminatedUnion("action", [
   z.object({ action: z.literal("inspectHardware") }),
+  z.object({ action: z.literal("readDeviceApi") }),
   z.object({
     action: z.literal("reply"),
     reply: z.string().trim().min(1).max(maxMessageLength),
@@ -420,12 +422,14 @@ export class AppStudio {
         ? `Current app title: ${JSON.stringify(app.title)}\nCurrent app source:\n${appSource}`
         : `Current app: ${JSON.stringify({ title: app.title, html: app.html })}`;
       const context = `App interface: web\nDevice: ${JSON.stringify(hardware)}\n${source}${app.files ? "\nApp asset files: " + JSON.stringify(app.files) : ""}`;
-      const system = `${systemPrompt}\n${actionInstructions}${app.html ? "\n" + editInstructions : ""}\n${context}`;
+      const mode = codingMode();
       const readResponse = async (tool: CodingTool, repairHint?: string) => {
-        const prompt = tool === "full"
-          ? [system, recoveryPrompt, repairHint].filter(Boolean).join("\n")
-          : system;
-        const input = await waitForCodingStep(signal, () => model(prompt, messages, signal, tool));
+        const instructions = mode === "skill"
+          ? appSkillInstructions(!!appSource, tool === "full")
+          : [systemPrompt, actionInstructions, appSource && editInstructions, tool === "full" && recoveryPrompt]
+            .filter(Boolean).join("\n");
+        const prompt = [instructions, context, repairHint].filter(Boolean).join("\n");
+        const input = await waitForCodingStep(signal, () => model(prompt, messages, signal, tool, mode));
         signal.throwIfAborted();
         onProgress("reading_response");
         const action = readAppAction(input, appSource, app.files ?? {});
@@ -436,7 +440,9 @@ export class AppStudio {
         return action;
       };
       let triedResponseRecovery = false;
-      for (let round = 0; round < 2; round++) {
+      let inspectedHardware = false;
+      let readGuide = false;
+      for (let round = 0; round < 3; round++) {
         signal.throwIfAborted();
         onProgress(round === 0 ? "generating" : "refining");
         let action;
@@ -450,8 +456,18 @@ export class AppStudio {
           onProgress("recovering");
           action = await readResponse("full", error.repairHint);
         }
+        if (action.action === "readDeviceApi") {
+          if (readGuide || mode !== "skill") break;
+          readGuide = true;
+          messages.push(
+            { role: "assistant", content: '{"action":"readDeviceApi"}' },
+            { role: "user", content: deviceApiGuide() },
+          );
+          continue;
+        }
         if (action.action === "inspectHardware") {
-          if (round > 0) break;
+          if (inspectedHardware) break;
+          inspectedHardware = true;
           onProgress("diagnostics");
           messages.push(
             { role: "assistant", content: '{"action":"inspectHardware"}' },
@@ -472,7 +488,7 @@ export class AppStudio {
           try {
             const namingSignal = AbortSignal.any([signal, AbortSignal.timeout(20_000)]);
             const titleInput = await waitForCodingStep(namingSignal, () =>
-              model(titlePrompt, [{ role: "user", content: firstRequest }], namingSignal, "title"));
+              model(titlePrompt, [{ role: "user", content: firstRequest }], namingSignal, "title", mode));
             namingSignal.throwIfAborted();
             const name = z.object({ title: appTitle }).safeParse(titleInput);
             if (name.success) suggestedTitle = generatedTitle(name.data.title, firstRequest);
