@@ -102,11 +102,25 @@ const messages: Message[] = [
 // The photo captured for the current turn, re-sent with every request of that
 // turn (tool follow-ups included) so the model can still see it.
 let turnImage: { message: Message; dataUrl: string } | null = null;
-// The first message of the current turn. Trimming to ATLARA_MAX_MESSAGES_LENGTH
+// The first message of the current prompt. Trimming to ATLARA_MAX_MESSAGES_LENGTH
 // only removes history before it, so a tool follow-up keeps the user's question.
 let turnStart: Message | null = null;
+// Changes with every new turn and reset. A tool exchange that finishes after
+// its turn was replaced is dropped instead of being written into newer history.
+let historyGeneration = 0;
+
+// The current prompt is the last user message plus the context (memory, RAG)
+// sent just before it. Anything earlier in the input, such as a conversation
+// restored on a HAT+ session switch, is history and may be trimmed.
+const currentPromptStart = (input: Message[]): Message | null => {
+  let start = input.map((msg) => msg.role).lastIndexOf("user");
+  if (start < 0) return input[0] ?? null;
+  while (start > 0 && input[start - 1].role === "system") start--;
+  return input[start];
+};
 
 const resetChatHistory = (): void => {
+  historyGeneration++;
   turnImage = null;
   turnStart = null;
   messages.length = 0;
@@ -136,6 +150,9 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
   if (isNewTurn && shouldResetChatHistory()) {
     resetChatHistory();
   }
+  if (isNewTurn) historyGeneration++;
+  const generation = historyGeneration;
+  const isStale = (): boolean => generation !== historyGeneration;
   updateLastMessageTime();
   // Set while a voice turn is active; aborted when the user interrupts it.
   const signal = chatTurn.getStore();
@@ -149,7 +166,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
     );
   });
   if (isNewTurn) {
-    turnStart = inputMessages[0] ?? null;
+    turnStart = currentPromptStart(inputMessages);
   }
   messages.push(...inputMessages);
   // Trim messages to max length (keep first system prompt + last N messages),
@@ -210,9 +227,10 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
     };
   });
 
-  // A cancelled turn ends here: nothing more is recorded, run or requested.
+  // A cancelled or replaced turn ends here: nothing more is recorded, run or
+  // requested.
   const endIfCancelled = (): boolean => {
-    if (!signal?.aborted) return false;
+    if (!signal?.aborted && !isStale()) return false;
     console.log("[Atlara] Turn cancelled; skipping the rest of it.");
     endResolve();
     endCallback();
@@ -271,19 +289,21 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
   }
   if (endIfCancelled()) return promise;
   if (!atlaraEnableTools || !canCallTools) functionCalls = [];
-  messages.push({
+  const assistantMessage: Message = {
     role: "assistant",
     content: answer,
     tool_calls: isEmpty(functionCalls) ? undefined : functionCalls,
-  });
-  if (!isEmpty(functionCalls)) {
+  };
+  if (isEmpty(functionCalls)) {
+    messages.push(assistantMessage);
+  } else {
     const results = await Promise.all(
       functionCalls.map(async (call: FunctionCall) => {
         const {
           function: { arguments: argString, name },
           id,
         } = call;
-        if (signal?.aborted) {
+        if (signal?.aborted || isStale()) {
           return [id, `The turn was cancelled; ${name} was not run.`];
         }
         let args: Record<string, any> = {};
@@ -338,15 +358,18 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
     const responseContent = extractToolResponse(
       describeMessage?.content || "",
     );
-    if (endIfCancelled()) {
-      // Keep the call answered in history so the next request stays valid.
-      messages.push(...newMessages);
+    // The tool call stays out of shared history until its results are ready,
+    // so another turn never sees a call without its results.
+    if (isStale()) {
+      console.log("[Atlara] A newer turn started; dropping this tool exchange.");
+      endResolve();
+      endCallback();
       return promise;
     }
+    messages.push(assistantMessage, ...newMessages);
+    if (endIfCancelled()) return promise;
     if (responseContent) {
-      newMessages.push({ role: "assistant", content: responseContent });
-      // Keep the tool call, its results and the final reply together in history.
-      messages.push(...newMessages);
+      messages.push({ role: "assistant", content: responseContent });
       await stimulateStreamResponse({
         content: responseContent,
         partialCallback,
@@ -356,8 +379,9 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
       return;
     }
 
+    // The call and its results are already in history.
     await chatWithLLMStream(
-      newMessages,
+      [],
       partialCallback,
       () => {
         endResolve();
@@ -368,10 +392,9 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
       toolCallRounds + 1,
     );
     return;
-  } else {
-    endResolve();
-    endCallback();
   }
+  endResolve();
+  endCallback();
   return promise;
 };
 

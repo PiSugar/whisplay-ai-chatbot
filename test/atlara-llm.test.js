@@ -314,3 +314,149 @@ for (const useStream of [false, true]) {
     assert.ok(!requests[1].messages.some((m) => m.tool_calls || m.role === "tool"));
   });
 }
+
+// Every assistant tool call must be followed directly by one result per call id.
+const assertValidToolOrder = (history) => {
+  history.forEach((msg, i) => {
+    if (msg.role === "tool") {
+      let j = i - 1;
+      while (history[j]?.role === "tool") j--;
+      assert.ok(
+        history[j]?.tool_calls?.some((c) => c.id === msg.tool_call_id),
+        `tool result ${msg.tool_call_id} does not follow its call`,
+      );
+    }
+    if (!msg.tool_calls) return;
+    const ids = msg.tool_calls.map((c) => c.id);
+    const results = history.slice(i + 1, i + 1 + ids.length);
+    assert.deepEqual(results.map((m) => m.role), ids.map(() => "tool"));
+    assert.deepEqual(results.map((m) => m.tool_call_id).sort(), [...ids].sort());
+  });
+};
+
+for (const useStream of [false, true]) {
+  test(`a tool that finishes after its turn was replaced stays out of history (${useStream ? "streaming" : "non-streaming"})`, async () => {
+    const provider = loadProvider(useStream);
+    let releaseTool = () => {};
+    let toolStarted = () => {};
+    const started = new Promise((resolve) => { toolStarted = resolve; });
+    llmFuncMap.atlaraTestBlocked = async () => {
+      toolStarted();
+      await new Promise((resolve) => { releaseTool = resolve; });
+      return "[success]volume changed";
+    };
+    const toolCall = call("call_blocked", "atlaraTestBlocked", { volume: 5 });
+    const reply = (content) =>
+      useStream
+        ? (async function* () { yield { choices: [{ delta: { content } }] }; })()
+        : completion({ content });
+    respond = async (_params, n) => {
+      if (n === 1) {
+        if (!useStream) return completion({ content: "", tool_calls: [toolCall] });
+        return (async function* () {
+          yield { choices: [{ delta: { tool_calls: [{ index: 0, ...toolCall }] } }] };
+        })();
+      }
+      return reply(`Answer ${n}.`);
+    };
+
+    try {
+      const first = new AbortController();
+      const oldTurn = runTurn(provider, "turn it up", first.signal);
+      await started;
+      // The user interrupts and asks something else while the tool still runs.
+      first.abort();
+      const next = await runTurn(provider, "what time is it", new AbortController().signal);
+      assert.equal(next.text, "Answer 2.");
+      // The new request never sees the unfinished call.
+      assert.ok(!requests[1].messages.some((m) => m.tool_calls || m.role === "tool"));
+
+      releaseTool();
+      const old = await oldTurn;
+      assert.equal(old.ends, 1);
+      assert.equal(requests.length, 2);
+
+      await runTurn(provider, "thanks");
+      const history = requests[2].messages;
+      assertValidToolOrder(history);
+      assert.ok(!history.some((m) => m.tool_calls || m.role === "tool"));
+      assert.deepEqual(history.slice(-3), [
+        { role: "user", content: "what time is it" },
+        { role: "assistant", content: "Answer 2." },
+        { role: "user", content: "thanks" },
+      ]);
+    } finally {
+      delete llmFuncMap.atlaraTestBlocked;
+    }
+  });
+}
+
+test("a tool that finishes after its turn was cancelled, before the next turn, is recorded with its result", async () => {
+  const provider = loadProvider(false);
+  const controller = new AbortController();
+  llmFuncMap.atlaraTestAbortMidway = async () => {
+    controller.abort();
+    return "[success]done";
+  };
+  respond = async (_params, n) =>
+    n === 1
+      ? completion({ content: "", tool_calls: [call("call_mid", "atlaraTestAbortMidway")] })
+      : completion({ content: `Answer ${n}.` });
+
+  try {
+    const cancelled = await runTurn(provider, "do it", controller.signal);
+    assert.equal(cancelled.ends, 1);
+    assert.equal(requests.length, 1);
+    await runTurn(provider, "next");
+  } finally {
+    delete llmFuncMap.atlaraTestAbortMidway;
+  }
+  const history = requests[1].messages;
+  assertValidToolOrder(history);
+  assert.deepEqual(
+    history.map((m) => m.role),
+    ["system", "user", "assistant", "tool", "user"],
+  );
+});
+
+test("restoring a HAT+ conversation applies the message limit to the replayed history", async () => {
+  const { createPlusSessionProvider } = require("../dist/cloud-api/plus-sessions");
+  const imagePath = path.join(os.tmpdir(), `atlara-switch-${process.pid}.png`);
+  fs.writeFileSync(imagePath, Buffer.from("switch image"));
+  const { setPendingCapturedImgForChat } = require("../dist/utils/image");
+  const sessions = createPlusSessionProvider(loadProvider(false, 1, true));
+  respond = async (_params, n) => completion({ content: `Answer ${n}.` });
+  const ask = (input) => new Promise((resolve) => {
+    sessions.chatWithLLMStream(input, () => {}, resolve);
+  });
+
+  const memory = { role: "system", content: "Memory: the user likes cats." };
+  try {
+    await ask([{ role: "user", content: "old question" }]);
+    sessions.conversations.change({ action: "create" });
+    await ask([{ role: "user", content: "other conversation" }]);
+    sessions.conversations.change({ action: "switch", id: "1" });
+    setPendingCapturedImgForChat(imagePath);
+    await ask([memory, { role: "user", content: "current question" }]);
+  } finally {
+    fs.unlinkSync(imagePath);
+  }
+
+  const restored = requests[2].messages;
+  // The restored dialogue was sent to the provider but trimmed to the limit,
+  // keeping the current question, its photo and its memory context.
+  assert.deepEqual(restored, [
+    requests[0].messages[0],
+    memory,
+    {
+      role: "user",
+      content: [
+        { type: "text", text: "current question" },
+        {
+          type: "image_url",
+          image_url: { url: `data:image/png;base64,${Buffer.from("switch image").toString("base64")}` },
+        },
+      ],
+    },
+  ]);
+});
