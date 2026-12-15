@@ -14,15 +14,10 @@ import { FunctionCall, Message, ToolReturnTag } from "../../type";
 import { combineFunction, formatToolResultsForLog } from "../../utils";
 import { llmFuncMap, llmTools } from "../../config/llm-tools";
 import {
-  ChatWithLLMStreamFunction,
   SummaryTextWithLLMFunction,
 } from "../interface";
 import { chatHistoryDir } from "../../utils/dir";
-import {
-  consumePendingCapturedImgForChat,
-  hasPendingCapturedImgForChat,
-  getImageMimeType,
-} from "../../utils/image";
+import { captureTurnPhoto, messagesWithTurnPhoto, TurnPhoto } from "../turn-photo";
 import { proxyFetch } from "../proxy-fetch";
 import {
   extractToolResponse,
@@ -85,12 +80,6 @@ const resolveRequestyContextWindow = async (): Promise<number | undefined> => {
   return requestyModelContextCache[requestyModel];
 };
 
-const buildImageDataUrl = (imagePath: string): string => {
-  const mimeType = getImageMimeType(imagePath) || "image/jpeg";
-  const base64 = fs.readFileSync(imagePath).toString("base64");
-  return `data:${mimeType};base64,${base64}`;
-};
-
 const chatHistoryFileName = `requesty_chat_history_${moment().format(
   "YYYY-MM-DD_HH-mm-ss",
 )}.json`;
@@ -110,13 +99,14 @@ const resetChatHistory = (): void => {
   });
 };
 
-const chatWithLLMStream: ChatWithLLMStreamFunction = async (
+const chatWithLLMStream = async (
   inputMessages: Message[] = [],
   partialCallback: (partial: string) => void,
   endCallback: () => void,
   partialThinkingCallback?: (partialThinking: string) => void,
   invokeFunctionCallback?: (functionName: string, result?: string) => void,
   toolCallRounds = 0,
+  turnPhoto?: TurnPhoto,
 ): Promise<void> => {
   const canCallTools = toolCallRounds < maxToolRounds;
   if (!requesty) {
@@ -124,7 +114,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
     endCallback();
     return;
   }
-  if (shouldResetChatHistory()) {
+  if (toolCallRounds === 0 && shouldResetChatHistory()) {
     resetChatHistory();
   }
   updateLastMessageTime();
@@ -140,6 +130,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
   messages.push(...inputMessages);
   // Trim messages to max length (keep first system prompt + last N messages)
   if (
+    toolCallRounds === 0 &&
     requestyMaxMessagesLength > 0 &&
     messages.length > requestyMaxMessagesLength + 1
   ) {
@@ -159,58 +150,10 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
     invokeFunctionCallback,
   });
 
-  const lastUserMessage = [...inputMessages]
-    .reverse()
-    .find((msg) => msg.role === "user");
-  const capturedImagePath =
-    useCapturedImageInChat && lastUserMessage && hasPendingCapturedImgForChat()
-      ? consumePendingCapturedImgForChat()
-      : "";
-  const multimodalLastUserContent = capturedImagePath
-    ? [
-        {
-          type: "text",
-          text: lastUserMessage?.content || "",
-        },
-        {
-          type: "image_url",
-          image_url: {
-            url: buildImageDataUrl(capturedImagePath),
-          },
-        },
-      ]
-    : [
-        {
-          type: "text",
-          text: lastUserMessage?.content || "",
-        },
-      ];
-
-  const lastUserMessageIndex = messages
-    .map((msg, index) => ({ msg, index }))
-    .filter(({ msg }) => msg.role === "user")
-    .map(({ index }) => index)
-    .pop();
-
-  const requestMessages = messages.map((msg, index) => {
-    if (
-      capturedImagePath &&
-      msg.role === "user" &&
-      lastUserMessageIndex !== undefined &&
-      index === lastUserMessageIndex
-    ) {
-      return {
-        role: "user",
-        content: multimodalLastUserContent,
-      };
-    }
-    return {
-      role: msg.role,
-      content: msg.content,
-      ...(msg.tool_call_id ? { tool_call_id: msg.tool_call_id } : {}),
-      ...(msg.tool_calls ? { tool_calls: msg.tool_calls } : {}),
-    };
-  });
+  if (toolCallRounds === 0 && useCapturedImageInChat) {
+    turnPhoto = captureTurnPhoto(inputMessages);
+  }
+  const requestMessages = messagesWithTurnPhoto(messages, turnPhoto);
 
   let answer = "";
   let functionCalls: FunctionCall[] = [];
@@ -271,14 +214,15 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
           function: { arguments: argString, name },
           id,
         } = call;
-        let args: Record<string, any> = {};
+        let args: Record<string, any>;
         try {
-          args = JSON.parse(argString || "{}");
+          args = JSON.parse(argString);
         } catch {
           console.error(
             `[Requesty] Error parsing arguments for function ${name}:`,
             argString,
           );
+          return [id, `Invalid JSON arguments for ${name}. The tool was not run.`];
         }
         const func = llmFuncMap[name! as string];
         invokeFunctionCallback?.(name! as string);
@@ -341,6 +285,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
       partialThinkingCallback,
       invokeFunctionCallback,
       toolCallRounds + 1,
+      turnPhoto,
     );
     return;
   } else {

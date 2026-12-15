@@ -115,7 +115,7 @@ for (const ids of [["call_a"], ["call_a", "call_b"]]) {
       toolCalls,
       ids.map((_, i) => ["requestyTestSuccess", { i }]),
     );
-    const assistant = requests[1].messages[1];
+    const assistant = requests[1].messages.find((m) => m.role === "assistant");
     assert.equal(assistant.role, "assistant");
     assert.deepEqual(assistant.tool_calls.map((call) => call.id), ids);
     const toolMessages = requests[1].messages.filter((m) => m.role === "tool");
