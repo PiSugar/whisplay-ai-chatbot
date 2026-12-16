@@ -1,0 +1,77 @@
+const assert = require("node:assert/strict");
+const { test } = require("node:test");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), "webrouter-test-"));
+const seen = path.join(dir, "seen.json");
+const stub = path.join(dir, "uvx");
+fs.writeFileSync(
+  stub,
+  `#!${process.execPath}
+const fs = require("fs");
+fs.writeFileSync(${JSON.stringify(seen)}, JSON.stringify({ args: process.argv.slice(2), env: process.env }));
+if (process.argv.includes("fail")) {
+  process.stderr.write(JSON.stringify({ error: { type: "AllProvidersFailed", message: "every backend failed" } }));
+  process.exit(1);
+}
+process.stdout.write(JSON.stringify({
+  provider: "nimble",
+  results: [
+    { title: "First", url: "https://a.example/1", description: "x".repeat(400), published_date: "2026-12-01" },
+    { title: "Second", url: "https://b.example/2", description: "", content: "page text" },
+    { title: "No URL", url: "" },
+  ],
+}));
+`,
+  { mode: 0o755 },
+);
+
+process.env.WEB_SEARCH_ENABLED = "true";
+process.env.WEB_SEARCH_PROVIDER = "webrouter";
+process.env.WEB_SEARCH_INCLUDE_IMAGES = "true";
+process.env.WEBROUTER_UVX_PATH = stub;
+process.env.TAVILY_API_KEY = "tvly-must-not-leak";
+process.env.OPENAI_API_KEY = "sk-must-not-leak";
+delete process.env.KEENABLE_API_KEY;
+
+const { webSearchTools, webRouterEnv, formatWebRouterResults } = require("../dist/config/web-search");
+
+const webSearch = webSearchTools.find((tool) => tool.function.name === "webSearch");
+
+test("webSearch is registered for webrouter without any API key", () => {
+  assert.ok(webSearch, "webSearch tool should be registered");
+});
+
+test("webSearch runs the WebRouter CLI keyless and formats its results", async () => {
+  const result = await webSearch.func({ query: "pi zero news" });
+
+  const { args, env } = JSON.parse(fs.readFileSync(seen, "utf8"));
+  assert.deepEqual(args.slice(0, 7), ["--python", ">=3.11", "--from", "webrouter>=0.18,<0.19", "webrouter", "search", "pi zero news"]);
+  assert.ok(args.includes("--no-data-apis"));
+  assert.equal(args[args.indexOf("-n") + 1], "5");
+  assert.equal(env.TAVILY_API_KEY, undefined);
+  assert.equal(env.OPENAI_API_KEY, undefined);
+  assert.match(result, /^\[success\]Search Results:/);
+  assert.match(result, /\[1\] First\nURL: https:\/\/a\.example\/1\nContent: x{300}\.\.\.\nPublished: 2026-12-01/);
+  assert.match(result, /\[2\] Second\nURL: https:\/\/b\.example\/2\nContent: page text/);
+  assert.doesNotMatch(result, /No URL/);
+});
+
+test("webSearch reports the CLI's error message", async () => {
+  assert.match(await webSearch.func({ query: "fail" }), /^\[error\].*WebRouter search failed: every backend failed/);
+});
+
+test("webRouterEnv keeps only the allowlist", () => {
+  const env = webRouterEnv({ PATH: "/bin", HOME: "/h", HTTPS_PROXY: "http://p", TAVILY_API_KEY: "k", NIMBLE_API_KEY: "k" });
+  assert.deepEqual(env, { PATH: "/bin", HOME: "/h", HTTPS_PROXY: "http://p" });
+});
+
+test("image search is not registered for WebRouter", () => {
+  assert.equal(webSearchTools.some((tool) => tool.function.name === "webImageSearch"), false);
+});
+
+test("formatWebRouterResults handles an empty result list", () => {
+  assert.equal(formatWebRouterResults({ results: [] }), "No detailed results found.");
+});

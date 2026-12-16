@@ -2,6 +2,7 @@ import { LLMTool, ToolReturnTag } from "../type";
 import dotenv from "dotenv";
 import { proxyFetch } from "../cloud-api/proxy-fetch";
 import { buildGoogleSearchUrl } from "./google-search-url";
+import { execFile } from "child_process";
 
 dotenv.config();
 
@@ -28,6 +29,7 @@ const deepseekSearchBaseUrl = (
 const googleSearchBaseUrl = (process.env.GOOGLE_SEARCH_BASE_URL || "").trim();
 const legacyWebSearchEnabled =
   process.env.WEB_SEARCH_LEGACY_ENABLED === "true" ||
+  webSearchProvider === "webrouter" ||
   isConfiguredValue(tavilyApiKey) ||
   isConfiguredValue(keenableApiKey) ||
   isConfiguredValue(serpApiKey) ||
@@ -162,6 +164,10 @@ if (webSearchEnabled && legacyWebSearchEnabled) {
     case "deepseek":
       hasValidConfig = isConfiguredValue(deepseekSearchApiKey);
       break;
+    case "webrouter":
+      // Keyless: needs only uv (uvx) on the PATH, checked when a search runs.
+      hasValidConfig = true;
+      break;
     default:
       console.warn(`[WebSearch] Unknown provider: ${webSearchProvider}`);
   }
@@ -200,7 +206,7 @@ if (webSearchEnabled && legacyWebSearchEnabled) {
       },
     });
 
-    if (includeImages && webSearchProvider !== "keenable") {
+    if (includeImages && webSearchProvider !== "keenable" && webSearchProvider !== "webrouter") {
       webSearchTools.push({
         type: "function",
         function: {
@@ -252,6 +258,8 @@ async function performWebSearch(query: string): Promise<string> {
       return performGoogleSearch(query);
     case "deepseek":
       return performDeepseekSearch(query);
+    case "webrouter":
+      return performWebRouterSearch(query);
     default:
       throw new Error(`Unsupported web search provider: ${webSearchProvider}`);
   }
@@ -920,6 +928,88 @@ export function formatKeenableResults(data: any): string {
     result += `Content: ${snippet.substring(0, 300)}${snippet.length > 300 ? "..." : ""}\n`;
     if (item.published_at) {
       result += `Published: ${item.published_at}\n`;
+    }
+    result += "\n";
+  });
+
+  return result.trim();
+}
+
+// WebRouter Implementation (https://github.com/Nimbleway/webrouter)
+// Keyless: runs the WebRouter CLI through uvx with only a small allowlist of
+// environment variables, so no provider API key from .env reaches it and
+// nothing is billed. Searches go to Nimble first, then to the next keyless
+// backend in WebRouter's order when one fails or returns nothing.
+const webRouterSpec = process.env.WEBROUTER_PACKAGE || "webrouter>=0.18,<0.19";
+const WEBROUTER_ENV_ALLOWLIST = [
+  "PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "SYSTEMROOT",
+  "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy",
+  "NO_PROXY", "no_proxy", "SSL_CERT_FILE", "UV_CACHE_DIR", "UV_PYTHON_INSTALL_DIR",
+];
+
+export function webRouterEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {};
+  for (const name of WEBROUTER_ENV_ALLOWLIST) {
+    if (source[name] !== undefined) env[name] = source[name];
+  }
+  return env;
+}
+
+export function webRouterArgs(query: string): string[] {
+  const seconds = Math.max(1, Math.floor(webToolTimeoutMs / 1000) - 2);
+  return [
+    "--python", ">=3.11", "--from", webRouterSpec,
+    "webrouter", "search", query,
+    "-n", String(maxResults), "--no-data-apis", "--timeout", String(seconds),
+  ];
+}
+
+function performWebRouterSearch(query: string): Promise<string> {
+  const uvx = process.env.WEBROUTER_UVX_PATH || "uvx";
+  return new Promise((resolve, reject) => {
+    execFile(
+      uvx,
+      webRouterArgs(query),
+      { env: webRouterEnv(), timeout: webToolTimeoutMs, maxBuffer: 4 * 1024 * 1024 },
+      (error, stdout, stderr) => {
+        if (error) {
+          if ((error as any).code === "ENOENT") {
+            reject(new Error("WebRouter needs uv: install it from https://docs.astral.sh/uv/ or set WEBROUTER_UVX_PATH."));
+            return;
+          }
+          let message = `${stderr || error.message}`.trim();
+          try {
+            message = JSON.parse(stderr).error?.message || message;
+          } catch {}
+          reject(new Error(`WebRouter search failed: ${message.substring(0, 300)}`));
+          return;
+        }
+        try {
+          resolve(formatWebRouterResults(JSON.parse(stdout)));
+        } catch (parseError: any) {
+          reject(new Error(`WebRouter returned invalid JSON: ${parseError.message}`));
+        }
+      },
+    );
+  });
+}
+
+export function formatWebRouterResults(data: any): string {
+  const items = (data?.results || []).filter(
+    (item: any) => item && typeof item.url === "string" && item.url,
+  );
+  if (items.length === 0) {
+    return "No detailed results found.";
+  }
+
+  let result = "Search Results:\n\n";
+  items.forEach((item: any, index: number) => {
+    const snippet = `${item.description || item.content || ""}`;
+    result += `[${index + 1}] ${item.title || item.url}\n`;
+    result += `URL: ${item.url}\n`;
+    result += `Content: ${snippet.substring(0, 300)}${snippet.length > 300 ? "..." : ""}\n`;
+    if (item.published_date) {
+      result += `Published: ${item.published_date}\n`;
     }
     result += "\n";
   });
