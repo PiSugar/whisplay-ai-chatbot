@@ -132,6 +132,7 @@ const topLevelGroups: TopLevelGroup[] = [
         "Web Search",
         "Tavily Search API",
         "Keenable Search API",
+        "WebRouter (keyless)",
         "SerpAPI (Google Search via SerpAPI)",
         "Bing Search API",
         "Google Custom Search API",
@@ -542,6 +543,7 @@ function buildSectionMenuNodes(
   const isWebSearchProviderSection = (title: string): boolean =>
     title.startsWith("Tavily Search API") ||
     title.startsWith("Keenable Search API") ||
+    title.startsWith("WebRouter") ||
     title.startsWith("SerpAPI") ||
     title.startsWith("Bing Search API") ||
     title.startsWith("Google Custom Search API") ||
