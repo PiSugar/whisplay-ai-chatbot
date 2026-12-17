@@ -415,6 +415,17 @@ static void scene(json_object *spec) {
                 lv_obj_set_style_transform_scale(o,236,LV_STATE_PRESSED);
             }
         }
+        else if (!strcmp(type, "spinner")) {
+            o = lv_spinner_create(parent);
+            lv_spinner_set_anim_params(o, 900, 160);
+            lv_obj_set_style_arc_width(o, 2, LV_PART_MAIN);
+            lv_obj_set_style_arc_width(o, 2, LV_PART_INDICATOR);
+            lv_obj_set_style_arc_color(o, color(item, "color", 0x92ead5), LV_PART_MAIN);
+            lv_obj_set_style_arc_opa(o, LV_OPA_20, LV_PART_MAIN);
+            lv_obj_set_style_arc_color(o, color(item, "color", 0x92ead5), LV_PART_INDICATOR);
+            lv_obj_set_style_arc_rounded(o, true, LV_PART_INDICATOR);
+            lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+        }
         else if (!strcmp(type, "label")) { o = lv_label_create(parent); lv_label_set_long_mode(o, LV_LABEL_LONG_WRAP); }
         else if (!strcmp(type, "scrolltext")) {
             o=lv_obj_create(parent);

@@ -257,9 +257,12 @@ and time64 calls and subtracts the offset from absolute monotonic condition
 waits and sleeps. Relative waits and wall-clock time stay unchanged.
 The host [time service](luckfox.md) is still needed for TLS.
 
-The helper verifies a color change on the virtual display before reporting Ready. If the renderer responds without painting,
-the launcher falls back to ordinary prewarming. Chat stays in LVGL. Only opening an HTML app attaches the
-viewer and connects to the current chatbot. The snapshot excludes chatbot
+After the restore probe repaints, LVGL connects the browser to the local
+kiosk in the background. **Chromium · Ready** requires both registration
+with the current chatbot and a repaint of the kiosk. Only selecting an app
+loads its document. LVGL stays in front until that document reports ready.
+If the checks fail, the loading timer restarts for ordinary prewarming.
+The snapshot excludes chatbot
 state, Wi-Fi and the physical display. Web UI mode and on-demand launches
 skip checkpointing entirely.
 

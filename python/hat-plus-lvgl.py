@@ -68,11 +68,11 @@ class Interface:
         )
         self.browser_request = None
         self.browser_foreground = False
-        self.checkpoint_ready = False
         self.awaiting_paint = False
         self.pending_foreground = None
         self.browser_warm = False
         self.browser_deadline = 0
+        self.prewarm_paused = False
         self.browser_start_at = None
         self.browser_started_at = None
         self.chromium_footer_text = None
@@ -150,7 +150,6 @@ class Interface:
         if self.browser is None:
             return
         browser, self.browser = self.browser, None
-        self.checkpoint_ready = False
         self.awaiting_paint = False
         self.pending_foreground = None
         self.browser_warm = False
@@ -202,8 +201,10 @@ class Interface:
         self.widget("browser_loading", "box", x, y, card, 216, background="#131c2a", radius=16)
         self.label("browser_loading_title", "Opening app…", x + 16, y + 28, card - 32, 38,
                    font=26, weight=700, align="center")
-        self.label("browser_loading_help", "Chromium may take a few minutes on the first launch.",
-                   x + 24, y + 78, card - 48, 46, font=16, color="#a9b7ca", align="center")
+        status = self.chromium_status()
+        self.chromium_footer_text = status["text"]
+        self.widget("chromium_status", "label", x + 16, y + 84, card - 32, 32,
+                    font=18, align="center", **status)
         self.button("browser_loading_cancel", "‹ Back", x + (card - 140) // 2, y + 146, 140,
                     self.click(self.cancel_browser_launch), h=48, align="center",
                     color="#e4ecf4", background="#24364b", radius=11)
@@ -733,12 +734,44 @@ class Interface:
     def draw_app_icon(self, ident, name, icon, x,y,size,**props):
         self.widget(ident,"image",x,y,size,size,path=self.icon_path(name,icon),**props)
 
+    def studio_title(self, title, width):
+        # Match the native 20px bold label, including its CJK fallback.
+        from PIL import ImageFont
+        import math
+        import unicodedata
+
+        cjk = self.text_renderer.face(20, True)
+        if not hasattr(self, "title_latin"):
+            path = Path("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf")
+            self.title_latin = ImageFont.truetype(str(path), 20) if path.is_file() else cjk
+
+        def advance(char):
+            face = cjk if unicodedata.east_asian_width(char) in "WF" else self.title_latin
+            return math.ceil(face.getlength(char))
+
+        text = " ".join(title.splitlines())
+        remaining = width - 4
+        ellipsis = advance("…")
+        cut = 0
+        for index, char in enumerate(text):
+            remaining -= advance(char)
+            if remaining < 0:
+                return text[:cut].rstrip() + "…"
+            if remaining >= ellipsis:
+                cut = index + 1
+        return text
+
     def studio_header(self, page):
         title=self.session.get("title","New app")
         icon_rect=self.rect("studioTitleIcon",page)
-        self.web("session_title","label","studioTitleText",page,text=title,weight=600,font=20,
-                 y=icon_rect["y"]+3,h=24)
-        self.draw_app_icon("title_icon",title,self.session.get("icon"),round(icon_rect["x"]),round(icon_rect["y"]-self.parent_panel[1]),30,parent="panel")
+        # The captured web rectangle only spans the sample text "New app".
+        left = round(self.rect("studioTitleText", page)["x"])
+        control = "studioSettingsButton" if page == "session" else "studioClose"
+        width = round(self.rect(control, page)["x"]) - left - 12
+        self.web("session_title", "label", "studioTitleText", page,
+                 text=self.studio_title(title, width), weight=600, font=20,
+                 y=icon_rect["y"] + 3, w=width, h=24)
+        self.draw_app_icon("title_icon",title,self.session.get("icon"),round(icon_rect["x"])-self.parent_panel[0],round(icon_rect["y"]-self.parent_panel[1]),30,parent="panel")
         controls=[("session_close","studioClose","close",lambda:self.navigate("apps"))]
         controls.append(("settings_back","studioSettingsBack","back",lambda:self.change_page("session")) if page=="app_settings" else
                         ("app_settings","studioSettingsButton","settings",lambda:self.change_page("app_settings")))
@@ -766,8 +799,8 @@ class Interface:
             active = last and not failed
             marker = f"build_marker_{i}"
             if active:
-                self.widget(marker, "box", 14, row_y + 4, 11, 11, parent="build_progress",
-                            opacity=0, border="#92ead5", borderWidth=2, radius=6)
+                self.widget(marker, "spinner", 13, row_y + 3, 14, 14,
+                            parent="build_progress", color="#92ead5")
             else:
                 self.label(marker, "×" if failed else "✓", 12, row_y, 15, 20,
                            parent="build_progress", align="center", font=14,
@@ -939,8 +972,10 @@ class Interface:
             self.send("studio_settings",id=self.app_id,settings=settings)
 
     def chromium_status(self):
-        if self.browser_warm or getattr(self, "checkpoint_ready", False):
+        if self.browser_warm and not getattr(self, "awaiting_paint", False):
             return {"text": "Chromium · Ready", "color": "#92ead5"}
+        if getattr(self, "prewarm_paused", False):
+            return {"text": "Chromium · On demand", "color": "#a9b7ca"}
         if not self.browser_prewarm and self.browser_started_at is None:
             return {"text": "Chromium · Idle", "color": "#a9b7ca"}
         elapsed = int(time.monotonic() - self.browser_started_at) if self.browser_started_at is not None else 0
@@ -948,7 +983,7 @@ class Interface:
         return {"text": f"Chromium · Loading {minutes:02d}:{seconds:02d}", "color": "#a9b7ca"}
 
     def refresh_chromium_footer(self):
-        if self.native is None or self.browser_request or self.page not in ("chat", "apps"):
+        if self.native is None or (not self.browser_request and self.page not in ("chat", "apps")):
             return
         status = self.chromium_status()
         if status["text"] != self.chromium_footer_text:
@@ -962,10 +997,13 @@ class Interface:
         return None
 
     def schedule_browser_start(self, delay):
+        if getattr(self, "prewarm_paused", False):
+            return
         if self.browser_prewarm and self.browser is None and self.browser_start_at is None and self.browser_root():
             self.browser_start_at = time.monotonic() + delay
 
     def start_browser(self, root):
+        self.prewarm_paused = False
         self.browser_start_at = None
         self.browser_started_at = time.monotonic()
         port = int(os.getenv("WHISPLAY_HAT_PLUS_PORT", "17881"))
@@ -988,8 +1026,8 @@ class Interface:
             print(f"[LVGL] Chromium startup failed: {error}", file=sys.stderr, flush=True)
             if self.browser_request:
                 self.send("studio_browser_cancel", id=self.browser_request)
-            self.resume_native("Chromium could not be started.")
-            self.schedule_browser_start(15)
+            self.prewarm_paused = self.browser_prewarm
+            self.resume_native("Chromium could not be started." if self.browser_request else "")
 
     def checkpoint_command(self, command):
         stream = self.browser.stdin if self.browser else None
@@ -1010,12 +1048,14 @@ class Interface:
             self.switch_vt(1)
             self.start_native()
         elif event.get("event") == "checkpoint_ready":
-            self.checkpoint_ready = True
+            # Connect only the local kiosk shell. App selection remains in LVGL.
             self.awaiting_paint = True
-            self.clear_browser_error()
+            self.checkpoint_command("open")
             self.refresh_chromium_footer()
         elif event.get("event") == "checkpoint_painted":
             self.awaiting_paint = False
+            self.clear_browser_error()
+            self.refresh_chromium_footer()
             pending, self.pending_foreground = self.pending_foreground, None
             if pending:
                 self.host(pending)
@@ -1023,7 +1063,6 @@ class Interface:
             self.awaiting_paint = False
             self.pending_foreground = None
             self.browser_warm = False
-            self.checkpoint_ready = False
             self.browser_started_at = time.monotonic()
             if self.browser_request:
                 self.browser_deadline = self.browser_started_at + 480
@@ -1044,8 +1083,6 @@ class Interface:
         self.send("studio_browser_prepare", id=ident, rotation=self.rotation)
         if self.browser is None:
             self.start_browser(root)
-        elif not self.browser_warm:
-            self.checkpoint_command("open")
 
     def host(self, message):
         kind = message.get("type")
@@ -1148,9 +1185,10 @@ class Interface:
                 self.browser_started_at = time.monotonic()
             self.browser_warm = ready
             if ready:
-                self.checkpoint_ready = False
-                self.checkpoint_command("ready")
-                self.clear_browser_error()
+                if self.awaiting_paint:
+                    self.checkpoint_command("ready")
+                else:
+                    self.clear_browser_error()
             self.refresh_chromium_footer()
         elif kind == "studio_browser_ready" and self.browser_request and message.get("id") == self.browser_request:
             if self.awaiting_paint:
@@ -1214,6 +1252,9 @@ class Interface:
         try:
             while self.browser is not None or (self.native is not None and self.native.poll() is None):
                 if self.browser is not None and self.browser.poll() is not None:
+                    # Starting X releases LVGL's display. Never loop through
+                    # black screens when startup fails before reaching Ready.
+                    self.prewarm_paused = self.browser_prewarm and not self.browser_warm
                     self.stop_browser()
                     if self.browser_request:
                         self.send("studio_browser_cancel", id=self.browser_request)
@@ -1251,7 +1292,7 @@ class Interface:
                     callback = self.handlers.get(event.get("id"))
                     if callback:
                         callback(event)
-                if self.page == "apps" and not self.browser_warm:
+                if (self.browser_request or self.page == "apps") and (not self.browser_warm or self.awaiting_paint):
                     self.refresh_chromium_footer()
                 if self.page == "chat":
                     self.media()
