@@ -958,7 +958,7 @@ export function webRouterEnv(source: NodeJS.ProcessEnv = process.env): NodeJS.Pr
 export function webRouterArgs(query: string): string[] {
   const seconds = Math.max(1, Math.floor(webToolTimeoutMs / 1000) - 2);
   return [
-    "--python", ">=3.11", "--from", webRouterSpec,
+    "--python", ">=3.11", "--from", webRouterSpec, "--with", "httpx[socks]",
     "webrouter", "search",
     "-n", String(maxResults), "--no-data-apis", "--timeout", String(seconds),
     "--", query,
@@ -976,6 +976,10 @@ function performWebRouterSearch(query: string): Promise<string> {
         if (error) {
           if ((error as any).code === "ENOENT") {
             reject(new Error("WebRouter needs uv: install it from https://docs.astral.sh/uv/ or set WEBROUTER_UVX_PATH."));
+            return;
+          }
+          if (error.killed && error.signal === "SIGTERM") {
+            reject(new Error("WebRouter timed out. For first-time setup, run the uvx command in .env.template as the chatbot user to download the dependencies."));
             return;
           }
           let message = `${stderr || error.message}`.trim();

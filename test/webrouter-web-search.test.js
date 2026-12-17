@@ -1,4 +1,5 @@
 const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
 const { test } = require("node:test");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -41,14 +42,21 @@ const { webSearchTools, webRouterEnv, webRouterArgs, formatWebRouterResults } = 
 const webSearch = webSearchTools.find((tool) => tool.function.name === "webSearch");
 
 test("webSearch is registered for webrouter without any API key", () => {
-  assert.ok(webSearch, "webSearch tool should be registered");
+  const modulePath = require.resolve("../dist/config/web-search");
+  execFileSync(process.execPath, ["-e", `
+    const { webSearchTools } = require(process.argv[1]);
+    require("node:assert/strict").ok(webSearchTools.some(tool => tool.function.name === "webSearch"));
+  `, modulePath], {
+    cwd: dir,
+    env: { WEB_SEARCH_ENABLED: "true", WEB_SEARCH_PROVIDER: "webrouter" },
+  });
 });
 
 test("webSearch runs the WebRouter CLI keyless and formats its results", async () => {
   const result = await webSearch.func({ query: "pi zero news" });
 
   const { args, env } = JSON.parse(fs.readFileSync(seen, "utf8"));
-  assert.deepEqual(args.slice(0, 6), ["--python", ">=3.11", "--from", "webrouter>=0.19,<0.20", "webrouter", "search"]);
+  assert.deepEqual(args.slice(0, 8), ["--python", ">=3.11", "--from", "webrouter>=0.19,<0.20", "--with", "httpx[socks]", "webrouter", "search"]);
   assert.deepEqual(args.slice(-2), ["--", "pi zero news"]);
   assert.ok(args.includes("--no-data-apis"));
   assert.equal(args[args.indexOf("-n") + 1], "5");
