@@ -9,7 +9,7 @@ const modelSettings = new Map<string, [envKey: string, fallback: string]>([
   ["kimi", ["KIMI_LLM_MODEL", "moonshot-v1-8k"]],
   ["minimax", ["MINIMAX_LLM_MODEL", "MiniMax-Text-01"]],
   ["qwen", ["QWEN_LLM_MODEL", "qwen-plus"]],
-  ["volcengine", ["VOLCENGINE_DOUBAO_LLM_MODEL", "doubao-1-5-lite-32k-250115"]],
+  ["volcengine", ["VOLCENGINE_DOUBAO_LLM_MODEL", "doubao-seed-2-1-lite-260915"]],
   ["openrouter", ["OPENROUTER_LLM_MODEL", "openai/gpt-4o"]],
   ["atlascloud", ["ATLASCLOUD_LLM_MODEL", "deepseek-ai/deepseek-v4-flash"]],
   ["requesty", ["REQUESTY_LLM_MODEL", "openai/gpt-4o"]],

@@ -1,4 +1,5 @@
 import axios from "axios";
+import { finished } from "node:stream/promises";
 import * as fs from "fs";
 import * as path from "path";
 import moment from "moment";
@@ -25,7 +26,7 @@ dotenv.config();
 // Doubao LLM
 const doubaoAccessToken = process.env.VOLCENGINE_DOUBAO_ACCESS_TOKEN || "";
 const doubaoLLMModel =
-  process.env.VOLCENGINE_DOUBAO_LLM_MODEL || "doubao-1-5-lite-32k-250115"; // Default model
+  process.env.VOLCENGINE_DOUBAO_LLM_MODEL || "doubao-seed-2-1-lite-260915"; // Default model
 const enableThinking = process.env.ENABLE_THINKING === "true";
 
 const chatHistoryFileName = `doubao_chat_history_${moment().format(
@@ -57,8 +58,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
 ): Promise<void> => {
   const canCallTools = toolCallRounds < maxToolRounds;
   if (!doubaoAccessToken) {
-    console.error("Doubao access token is not set.");
-    return;
+    throw new Error("Doubao access token is not set.");
   }
   if (shouldResetChatHistory()) {
     resetChatHistory();
@@ -71,15 +71,6 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
     messages,
     tools: canCallTools ? llmTools : undefined,
     invokeFunctionCallback,
-  });
-  let endResolve: () => void = () => {};
-  const promise = new Promise<void>((resolve) => {
-    endResolve = resolve;
-  }).finally(() => {
-    fs.writeFileSync(
-      path.join(chatHistoryDir, chatHistoryFileName),
-      JSON.stringify(messages, null, 2),
-    );
   });
   let partialAnswer = "";
   let partialThinking = "";
@@ -145,83 +136,84 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
       }
     });
 
-    response.data.on("end", async () => {
-      console.log("Stream ended");
-      const functionCalls = canCallTools ? combineFunction(functionCallsPackages) : [];
-      console.log("functionCalls: ", JSON.stringify(functionCalls));
-      messages.push({
-        role: "assistant",
-        content: partialAnswer,
-        tool_calls: functionCalls.length ? functionCalls : undefined,
-      });
-
-      if (!isEmpty(functionCalls)) {
-        const results = await Promise.all(
-          functionCalls.map(async (call: FunctionCall) => {
-            const {
-              function: { arguments: argString, name },
-              id,
-            } = call;
-            let args: Record<string, any> = {};
-            try {
-              args = JSON.parse(argString || "{}");
-            } catch {
-              console.error(
-                `Error parsing arguments for function ${name}:`,
-                argString,
-              );
-            }
-            const func = llmFuncMap[name! as string];
-            invokeFunctionCallback?.(name! as string);
-            if (func) {
-              return [
-                id,
-                await func(args)
-                  .then((res) => {
-                    invokeFunctionCallback?.(name! as string, res);
-                    return res;
-                  })
-                  .catch((err) => {
-                    console.error(`Error executing function ${name}:`, err);
-                    return `Error executing function ${name}: ${err.message}`;
-                  }),
-              ];
-            } else {
-              console.error(`Function ${name} not found`);
-              return [id, `Function ${name} not found`];
-            }
-          }),
-        );
-
-        console.log("call results: ", formatToolResultsForLog(results, functionCalls));
-        const newMessages: Message[] = results.map(([id, result]: any) => ({
-          role: "tool",
-          content: result as string,
-          tool_call_id: id as string,
-        }));
-
-        await chatWithLLMStream(
-          newMessages,
-          partialCallback,
-          () => {
-            endResolve();
-            endCallback();
-          },
-          partialThinkingCallback,
-          invokeFunctionCallback,
-          toolCallRounds + 1,
-        );
-        return;
-      } else {
-        endResolve();
-        endCallback();
-      }
+    await finished(response.data);
+    console.log("Stream ended");
+    const functionCalls = canCallTools ? combineFunction(functionCallsPackages) : [];
+    console.log("functionCalls: ", JSON.stringify(functionCalls));
+    messages.push({
+      role: "assistant",
+      content: partialAnswer,
+      tool_calls: functionCalls.length ? functionCalls : undefined,
     });
-  } catch (error: any) {
-    console.error("Error:", error.message);
-  }
 
-  return promise;
+    if (!isEmpty(functionCalls)) {
+      const results = await Promise.all(
+        functionCalls.map(async (call: FunctionCall) => {
+          const {
+            function: { arguments: argString, name },
+            id,
+          } = call;
+          let args: Record<string, any> = {};
+          try {
+            args = JSON.parse(argString || "{}");
+          } catch {
+            console.error(
+              `Error parsing arguments for function ${name}:`,
+              argString,
+            );
+          }
+          const func = llmFuncMap[name! as string];
+          invokeFunctionCallback?.(name! as string);
+          if (func) {
+            return [
+              id,
+              await func(args)
+                .then((res) => {
+                  invokeFunctionCallback?.(name! as string, res);
+                  return res;
+                })
+                .catch((err) => {
+                  console.error(`Error executing function ${name}:`, err);
+                  return `Error executing function ${name}: ${err.message}`;
+                }),
+            ];
+          } else {
+            console.error(`Function ${name} not found`);
+            return [id, `Function ${name} not found`];
+          }
+        }),
+      );
+
+      console.log("call results: ", formatToolResultsForLog(results, functionCalls));
+      const newMessages: Message[] = results.map(([id, result]: any) => ({
+        role: "tool",
+        content: result as string,
+        tool_call_id: id as string,
+      }));
+
+      await chatWithLLMStream(
+        newMessages,
+        partialCallback,
+        endCallback,
+        partialThinkingCallback,
+        invokeFunctionCallback,
+        toolCallRounds + 1,
+      );
+    } else {
+      endCallback();
+    }
+  } catch (error: any) {
+    // Reject the turn so ChatFlow releases the answer state and the HAT+
+    // session queue. Never log the Axios request (it contains credentials).
+    error.response?.data?.destroy?.();
+    const status = error.response?.status;
+    throw new Error(status ? `Doubao request failed (HTTP ${status})` : "Doubao stream failed");
+  } finally {
+    fs.writeFileSync(
+      path.join(chatHistoryDir, chatHistoryFileName),
+      JSON.stringify(messages, null, 2),
+    );
+  }
 };
 
 const summaryTextWithLLM: SummaryTextWithLLMFunction = async (

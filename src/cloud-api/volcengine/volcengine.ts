@@ -12,7 +12,7 @@ export const byteDanceVoiceType =
 export const doubaoAccessToken =
   process.env.VOLCENGINE_DOUBAO_ACCESS_TOKEN || "";
 export const doubaoLLMModel =
-  process.env.VOLCENGINE_DOUBAO_LLM_MODEL || "doubao-1-5-lite-32k-250115"; // Default model
+  process.env.VOLCENGINE_DOUBAO_LLM_MODEL || "doubao-seed-2-1-lite-260915"; // Default model
 export const enableThinking = process.env.ENABLE_THINKING === "true";
 
 // Vision Model
