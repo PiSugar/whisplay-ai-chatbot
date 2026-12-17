@@ -940,7 +940,7 @@ export function formatKeenableResults(data: any): string {
 // environment variables, so no provider API key from .env reaches it and
 // nothing is billed. Searches go to Nimble first, then to the next keyless
 // backend in WebRouter's order when one fails or returns nothing.
-const webRouterSpec = process.env.WEBROUTER_PACKAGE || "webrouter>=0.18,<0.19";
+const webRouterSpec = process.env.WEBROUTER_PACKAGE || "webrouter>=0.19,<0.20";
 const WEBROUTER_ENV_ALLOWLIST = [
   "PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "SYSTEMROOT",
   "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy",

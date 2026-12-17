@@ -48,7 +48,7 @@ test("webSearch runs the WebRouter CLI keyless and formats its results", async (
   const result = await webSearch.func({ query: "pi zero news" });
 
   const { args, env } = JSON.parse(fs.readFileSync(seen, "utf8"));
-  assert.deepEqual(args.slice(0, 6), ["--python", ">=3.11", "--from", "webrouter>=0.18,<0.19", "webrouter", "search"]);
+  assert.deepEqual(args.slice(0, 6), ["--python", ">=3.11", "--from", "webrouter>=0.19,<0.20", "webrouter", "search"]);
   assert.deepEqual(args.slice(-2), ["--", "pi zero news"]);
   assert.ok(args.includes("--no-data-apis"));
   assert.equal(args[args.indexOf("-n") + 1], "5");
