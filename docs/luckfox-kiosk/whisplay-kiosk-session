@@ -14,8 +14,34 @@ export XAUTHORITY=/run/whisplay-xorg/Xauthority
 umask 077
 python3 - <<'COOKIE'
 import os
+import stat
 import struct
+import sys
 from pathlib import Path
+
+# The chroot persists /tmp across boots. A recycled PID fools Xorg's
+# kill(pid, 0) check. Hold session.lock and protect both live and starting X.
+lock = Path("/tmp/.X0-lock")
+sock = Path("/tmp/.X11-unix/X0")
+if lock.exists():
+    info = lock.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != 0:
+        raise SystemExit("Unexpected X lock owner or type")
+    pid = int(lock.read_bytes().strip())
+    try:
+        owner = Path(f"/proc/{pid}/comm").read_bytes().strip()
+    except FileNotFoundError:
+        owner = b""
+    endpoints = {line.split()[-1] for line in Path("/proc/net/unix").read_bytes().splitlines() if line}
+    if owner in (b"X", b"Xorg", b"Xwayland", b"Xvfb", b"Xtigervnc") or endpoints.intersection(
+            {b"/tmp/.X11-unix/X0", b"@/tmp/.X11-unix/X0"}):
+        raise SystemExit("X display :0 already in use")
+    if lock.lstat().st_ino != info.st_ino:
+        raise SystemExit("X lock changed during startup")
+    if sock.is_socket() and not sock.is_symlink():
+        sock.unlink()
+    lock.unlink()
+    print(f"Removed stale X display :0 lock (PID {pid})", file=sys.stderr)
 
 def field(value):
     return struct.pack(">H", len(value)) + value
