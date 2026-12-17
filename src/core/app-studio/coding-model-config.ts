@@ -13,6 +13,7 @@ const modelSettings = new Map<string, [envKey: string, fallback: string]>([
   ["openrouter", ["OPENROUTER_LLM_MODEL", "openai/gpt-4o"]],
   ["atlascloud", ["ATLASCLOUD_LLM_MODEL", "deepseek-ai/deepseek-v4-flash"]],
   ["requesty", ["REQUESTY_LLM_MODEL", "openai/gpt-4o"]],
+  ["atlara", ["ATLARA_LLM_MODEL", "DeepSeek-V4.1-Flash"]],
 ]);
 
 export const compatibleProviders = new Map<string, [secretKey: string, defaultEndpoint: string, endpointKey?: string]>([
@@ -24,6 +25,7 @@ export const compatibleProviders = new Map<string, [secretKey: string, defaultEn
   ["openrouter", ["OPENROUTER_API_KEY", "https://openrouter.ai/api/v1"]],
   ["atlascloud", ["ATLASCLOUD_API_KEY", "https://api.atlascloud.ai/v1"]],
   ["requesty", ["REQUESTY_API_KEY", "https://router.requesty.ai/v1"]],
+  ["atlara", ["ATLARA_API_KEY", "https://api.atlara.ai/v1"]],
 ]);
 
 export function codingModelName(provider: string): string | undefined {
