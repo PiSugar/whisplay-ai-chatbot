@@ -959,8 +959,9 @@ export function webRouterArgs(query: string): string[] {
   const seconds = Math.max(1, Math.floor(webToolTimeoutMs / 1000) - 2);
   return [
     "--python", ">=3.11", "--from", webRouterSpec,
-    "webrouter", "search", query,
+    "webrouter", "search",
     "-n", String(maxResults), "--no-data-apis", "--timeout", String(seconds),
+    "--", query,
   ];
 }
 
@@ -996,7 +997,7 @@ function performWebRouterSearch(query: string): Promise<string> {
 
 export function formatWebRouterResults(data: any): string {
   const items = (data?.results || []).filter(
-    (item: any) => item && typeof item.url === "string" && item.url,
+    (item: any) => item && typeof item.url === "string" && /^https?:\/\//.test(item.url),
   );
   if (items.length === 0) {
     return "No detailed results found.";

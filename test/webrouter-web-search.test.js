@@ -36,7 +36,7 @@ process.env.TAVILY_API_KEY = "tvly-must-not-leak";
 process.env.OPENAI_API_KEY = "sk-must-not-leak";
 delete process.env.KEENABLE_API_KEY;
 
-const { webSearchTools, webRouterEnv, formatWebRouterResults } = require("../dist/config/web-search");
+const { webSearchTools, webRouterEnv, webRouterArgs, formatWebRouterResults } = require("../dist/config/web-search");
 
 const webSearch = webSearchTools.find((tool) => tool.function.name === "webSearch");
 
@@ -48,7 +48,8 @@ test("webSearch runs the WebRouter CLI keyless and formats its results", async (
   const result = await webSearch.func({ query: "pi zero news" });
 
   const { args, env } = JSON.parse(fs.readFileSync(seen, "utf8"));
-  assert.deepEqual(args.slice(0, 7), ["--python", ">=3.11", "--from", "webrouter>=0.18,<0.19", "webrouter", "search", "pi zero news"]);
+  assert.deepEqual(args.slice(0, 6), ["--python", ">=3.11", "--from", "webrouter>=0.18,<0.19", "webrouter", "search"]);
+  assert.deepEqual(args.slice(-2), ["--", "pi zero news"]);
   assert.ok(args.includes("--no-data-apis"));
   assert.equal(args[args.indexOf("-n") + 1], "5");
   assert.equal(env.TAVILY_API_KEY, undefined);
@@ -61,6 +62,21 @@ test("webSearch runs the WebRouter CLI keyless and formats its results", async (
 
 test("webSearch reports the CLI's error message", async () => {
   assert.match(await webSearch.func({ query: "fail" }), /^\[error\].*WebRouter search failed: every backend failed/);
+});
+
+test("a query starting with a dash is passed after --, not as a flag", () => {
+  const args = webRouterArgs("-n 2 python");
+  assert.deepEqual(args.slice(-2), ["--", "-n 2 python"]);
+  assert.equal(args.indexOf("-n 2 python"), args.length - 1);
+});
+
+test("formatWebRouterResults keeps only http(s) links", () => {
+  const out = formatWebRouterResults({ results: [
+    { title: "rel", url: "/go/v1/x", description: "relative" },
+    { title: "ok", url: "https://ok.example", description: "fine" },
+  ] });
+  assert.match(out, /\[1\] ok\nURL: https:\/\/ok\.example/);
+  assert.doesNotMatch(out, /go\/v1/);
 });
 
 test("webRouterEnv keeps only the allowlist", () => {
