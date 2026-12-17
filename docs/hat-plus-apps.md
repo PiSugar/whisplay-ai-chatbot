@@ -5,7 +5,7 @@ credentials and model setting. Set `CODING_LLM_MODEL` to use a separate model fo
 app generation. The configured `ASR_SERVER` transcribes app requests.
 
 Supported providers are OpenAI, Anthropic, Gemini, DeepSeek, Qwen, Kimi, MiniMax,
-Grok, Volcengine Doubao, OpenRouter, Atlas Cloud, Requesty, Atlara, Ollama, and EAI182X. Choose a
+Grok, Volcengine Doubao, OpenRouter, Atlas Cloud, Requesty, Atlara, Hopscotch, Ollama, and EAI182X. Choose a
 coding-capable model with enough context and
 output capacity for complete app packages. The chatbot passes recent app messages, device capabilities, and
 the current app source to the selected provider.
