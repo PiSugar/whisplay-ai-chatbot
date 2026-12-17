@@ -460,3 +460,73 @@ test("restoring a HAT+ conversation applies the message limit to the replayed hi
     },
   ]);
 });
+
+function queueTestPhoto(t) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "atlara-photo-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const photo = path.join(dir, "photo.png");
+  fs.writeFileSync(photo, "test photo");
+  require("../dist/utils/image").setPendingCapturedImgForChat(photo);
+}
+
+function assertPhotoOnBothRequests(question) {
+  assert.equal(requests.length, 2);
+  for (const { messages } of requests) {
+    const user = messages.find(m => m.role === "user" && Array.isArray(m.content));
+    assert.deepEqual(user?.content, [
+      { type: "text", text: question },
+      { type: "image_url", image_url: { url: "data:image/png;base64,dGVzdCBwaG90bw==" } },
+    ]);
+  }
+}
+
+test("context compaction keeps the current photo with its tool follow-up", async t => {
+  const provider = loadProvider(false, 0, true);
+  queueTestPhoto(t);
+  const context = require("../dist/cloud-api/context-window");
+  await context.getModelContextWindow("atlara", process.env.ATLARA_LLM_MODEL, async () => 8192);
+  process.env.CONTEXT_AUTO_COMPACT_ENABLED = "true";
+  t.after(() => { process.env.CONTEXT_AUTO_COMPACT_ENABLED = "false"; });
+  llmFuncMap.atlaraLargeResult = async () => "x".repeat(26000);
+  t.after(() => { delete llmFuncMap.atlaraLargeResult; });
+  respond = async (_, n) => n === 1
+    ? completion({ tool_calls: [call("large", "atlaraLargeResult")] })
+    : completion({ content: "Done." });
+
+  await runTurn(provider, "inspect this photo");
+  assertPhotoOnBothRequests("inspect this photo");
+  assertValidToolOrder(requests[1].messages);
+});
+
+test("a cancelled turn resuming after compaction cannot clear the next turn's photo", async t => {
+  const provider = loadProvider(false, 0, true);
+  const old = new AbortController();
+  const compactStarted = Promise.withResolvers();
+  const resumeCompact = Promise.withResolvers();
+  const requestStarted = Promise.withResolvers();
+  const resumeRequest = Promise.withResolvers();
+  const context = require("../dist/cloud-api/context-window");
+  const compact = t.mock.method(context, "compactMessagesForContextWindow", async () => {});
+  compact.mock.mockImplementationOnce(async () => {
+    compactStarted.resolve();
+    await resumeCompact.promise;
+  });
+  respond = async (_, n) => {
+    if (n > 1) return completion({ content: "Done." });
+    requestStarted.resolve();
+    await resumeRequest.promise;
+    return completion({ tool_calls: [call("photo", "atlaraTestSuccess")] });
+  };
+
+  const oldTurn = runTurn(provider, "previous question", old.signal);
+  await compactStarted.promise;
+  old.abort();
+  queueTestPhoto(t);
+  const newTurn = runTurn(provider, "inspect this photo");
+  await requestStarted.promise;
+  resumeCompact.resolve();
+  await oldTurn;
+  resumeRequest.resolve();
+  await newTurn;
+  assertPhotoOnBothRequests("inspect this photo");
+});

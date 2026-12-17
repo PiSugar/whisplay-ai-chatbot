@@ -18,11 +18,7 @@ import {
   SummaryTextWithLLMFunction,
 } from "../interface";
 import { chatHistoryDir } from "../../utils/dir";
-import {
-  consumePendingCapturedImgForChat,
-  hasPendingCapturedImgForChat,
-  getImageMimeType,
-} from "../../utils/image";
+import { captureTurnPhoto, messagesWithTurnPhoto, TurnPhoto } from "../turn-photo";
 import { proxyFetch } from "../proxy-fetch";
 import {
   extractToolResponse,
@@ -82,12 +78,6 @@ const resolveAtlaraContextWindow = async (): Promise<number | undefined> => {
   return atlaraModelContextCache[atlaraModel];
 };
 
-const buildImageDataUrl = (imagePath: string): string => {
-  const mimeType = getImageMimeType(imagePath) || "image/jpeg";
-  const base64 = fs.readFileSync(imagePath).toString("base64");
-  return `data:${mimeType};base64,${base64}`;
-};
-
 const chatHistoryFileName = `atlara_chat_history_${moment().format(
   "YYYY-MM-DD_HH-mm-ss",
 )}.json`;
@@ -99,9 +89,6 @@ const messages: Message[] = [
   },
 ];
 
-// The photo captured for the current turn, re-sent with every request of that
-// turn (tool follow-ups included) so the model can still see it.
-let turnImage: { message: Message; dataUrl: string } | null = null;
 // The first message of the current prompt. Trimming to ATLARA_MAX_MESSAGES_LENGTH
 // only removes history before it, so a tool follow-up keeps the user's question.
 let turnStart: Message | null = null;
@@ -121,7 +108,6 @@ const currentPromptStart = (input: Message[]): Message | null => {
 
 const resetChatHistory = (): void => {
   historyGeneration++;
-  turnImage = null;
   turnStart = null;
   messages.length = 0;
   messages.push({
@@ -130,13 +116,14 @@ const resetChatHistory = (): void => {
   });
 };
 
-const chatWithLLMStream: ChatWithLLMStreamFunction = async (
+const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
   inputMessages: Message[] = [],
   partialCallback: (partial: string) => void,
   endCallback: () => void,
   partialThinkingCallback?: (partialThinking: string) => void,
   invokeFunctionCallback?: (functionName: string, result?: string) => void,
   toolCallRounds = 0,
+  turnPhoto?: TurnPhoto,
 ): Promise<void> => {
   const canCallTools = toolCallRounds < maxToolRounds;
   if (!atlara) {
@@ -195,38 +182,6 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
     invokeFunctionCallback,
   });
 
-  if (isNewTurn) {
-    const lastUserMessage = [...inputMessages]
-      .reverse()
-      .find((msg) => msg.role === "user");
-    const capturedImagePath =
-      useCapturedImageInChat && lastUserMessage && hasPendingCapturedImgForChat()
-        ? consumePendingCapturedImgForChat()
-        : "";
-    turnImage =
-      capturedImagePath && lastUserMessage
-        ? { message: lastUserMessage, dataUrl: buildImageDataUrl(capturedImagePath) }
-        : null;
-  }
-
-  const requestMessages = messages.map((msg) => {
-    if (turnImage && msg === turnImage.message) {
-      return {
-        role: "user",
-        content: [
-          { type: "text", text: msg.content || "" },
-          { type: "image_url", image_url: { url: turnImage.dataUrl } },
-        ],
-      };
-    }
-    return {
-      role: msg.role,
-      content: msg.content,
-      ...(msg.tool_call_id ? { tool_call_id: msg.tool_call_id } : {}),
-      ...(msg.tool_calls ? { tool_calls: msg.tool_calls } : {}),
-    };
-  });
-
   // A cancelled or replaced turn ends here: nothing more is recorded, run or
   // requested.
   const endIfCancelled = (): boolean => {
@@ -238,6 +193,10 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
   };
   if (endIfCancelled()) return promise;
 
+  if (isNewTurn && useCapturedImageInChat) {
+    turnPhoto = captureTurnPhoto(inputMessages);
+  }
+  const requestMessages = messagesWithTurnPhoto(messages, turnPhoto);
   const requestOptions = signal ? { signal } : undefined;
   let answer = "";
   let functionCalls: FunctionCall[] = [];
@@ -390,6 +349,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
       partialThinkingCallback,
       invokeFunctionCallback,
       toolCallRounds + 1,
+      turnPhoto,
     );
     return;
   }
