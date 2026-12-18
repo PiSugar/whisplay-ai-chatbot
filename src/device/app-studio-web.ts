@@ -27,6 +27,7 @@ type StudioOptions = {
   device: () => AppStudioDevice;
   hardware?: AppHardware;
   onChatActiveChange?: (active: boolean) => void;
+  onBrowserRegistered?: (socket: WebSocket) => void;
 };
 
 type AppStudioProgress = {
@@ -239,6 +240,7 @@ export class AppStudioWeb {
       case "studio_browser_register":
         if (hatPlusUiMode() === "lvgl" && !this.browserClient) {
           this.browserClient = socket;
+          this.options.onBrowserRegistered?.(socket);
           this.broadcast({ type: "studio_browser_status", ready: true });
           this.deliverBrowserRequest();
         }
@@ -478,8 +480,11 @@ export class AppStudioWeb {
     };
   }
 
-  private broadcast(data: object): void {
-    for (const socket of this.clients) this.send(socket, data);
+  private broadcast(data: { type: string; [key: string]: unknown }): void {
+    for (const socket of this.clients) {
+      if (socket === this.browserClient && (data.type === "studio_list" || data.type === "studio_session")) continue;
+      this.send(socket, data);
+    }
   }
 
   private send(socket: WebSocket, data: object): void {

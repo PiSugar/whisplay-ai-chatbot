@@ -386,6 +386,8 @@ Generated apps run in an opaque iframe with an index.html entry point and
 optional revision-scoped assets. They can request battery, connectivity and
 system status through the host. An optional backend.js runs per app lease in
 a QuickJS WebAssembly sandbox and receives a system snapshot on each request.
+In LVGL mode, the registered Chromium app host receives runtime and hardware
+events while LVGL handles chat display updates and App Studio editor updates.
 The prompt and runtime expose PiSugar 2/3 model, percent and charging state
 from the kernel power supply or PiSugar Power Manager.
 The kiosk supplies default drag scrolling and dark scrollbars. `WHISPLAY_APP_API_ORIGINS` authorizes direct

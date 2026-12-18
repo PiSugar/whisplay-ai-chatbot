@@ -519,6 +519,10 @@ function connectWebSocket() {
   ws = new WebSocket(url);
 
   ws.addEventListener("open", () => {
+    if (isAppKiosk) {
+      window.whisplayStudio?.connected();
+      return;
+    }
     lastChatActive = undefined;
     syncChatActive();
     // Request current volume when connected
@@ -538,6 +542,8 @@ function connectWebSocket() {
     }
     if (message.type?.startsWith("studio_")) {
       window.whisplayStudio?.receive(message);
+    } else if (isAppKiosk) {
+      return;
     } else if (message.type === "state") {
       applyState(message.payload);
     } else if (message.type === "volume") {
@@ -1146,7 +1152,11 @@ volumeSlider.addEventListener("touchstart", setVolumeFromRotatedTouch, { passive
 volumeSlider.addEventListener("touchmove", setVolumeFromRotatedTouch, { passive: false });
 
 // ── Start ───────────────────────────────────────────────────────────────────
-connectWebSocket();
+if (isAppKiosk && document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", connectWebSocket, { once: true });
+} else {
+  connectWebSocket();
+}
 
 // ── Web Audio Recording ─────────────────────────────────────────────────────
 const FRAME_AUDIO = 0x01;

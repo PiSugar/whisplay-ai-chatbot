@@ -55,7 +55,10 @@ test("the Chromium kiosk handles cancellation and opens the next app on the same
     else process.env.WHISPLAY_HAT_PLUS_UI = previous;
   });
   process.env.WHISPLAY_HAT_PLUS_UI = "lvgl";
-  const studio = new AppStudioWeb({ get() {} }, { device: () => device });
+  let registered;
+  const studio = new AppStudioWeb({ get() {} }, {
+    device: () => device, onBrowserRegistered: socket => { registered = socket; },
+  });
   studio.studio.package = id => ({ id, mode: "web", revision: 1, files: {} });
   const request = { socket: { remoteAddress: "127.0.0.1" },
     headers: { host: "127.0.0.1:17881", origin: "http://127.0.0.1:17881" } };
@@ -65,18 +68,24 @@ test("the Chromium kiosk handles cancellation and opens the next app on the same
     socket.readyState = 1;
     socket.send = raw => messages.push(JSON.parse(raw));
     studio.addClient(socket, request);
-    return { messages, send: (type, id, rotation) => studio.handle(socket, { type, id, rotation }) };
+    return { socket, messages, send: (type, id, rotation) => studio.handle(socket, { type, id, rotation }) };
   }
   const native = client();
   const browser = client();
   native.send("studio_browser_prepare", "first", 90);
   native.send("studio_browser_cancel", "first");
   browser.send("studio_browser_register");
+  assert.equal(registered, browser.socket);
   assert.deepEqual(browser.messages, [{ type: "studio_browser_status", ready: true }]);
   assert.deepEqual(native.messages.slice(-2), [
     { type: "studio_browser_exited", id: "first" },
     { type: "studio_browser_status", ready: true },
   ]);
+  for (const type of ["studio_session", "studio_list"]) {
+    studio.broadcast({ type });
+    assert.equal(native.messages.at(-1).type, type);
+    assert.equal(browser.messages.at(-1).type, "studio_browser_status");
+  }
 
   for (const id of ["first", "second"]) {
     native.send("studio_browser_prepare", id, 90);

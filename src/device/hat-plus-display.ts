@@ -105,6 +105,7 @@ export class HatPlusDisplayServer implements WebAudioBridgeServer {
       startVoice: options.startAppVoice,
       hardware: options.appHardware,
       onChatActiveChange: options.onChatActiveChange,
+      onBrowserRegistered: socket => this.wsClients.delete(socket),
       device: () => {
         const piSugarBattery = getPiSugarBattery();
         return {
