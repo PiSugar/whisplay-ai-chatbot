@@ -346,6 +346,15 @@ export function registerLLMPlugins(): void {
   } as LLMPlugin);
 
   pluginRegistry.register({
+    name: "cheaper-inference",
+    displayName: "Cheaper Inference LLM",
+    version: "1.0.0",
+    type: "llm",
+    description: "Cheaper Inference (OpenAI-compatible)",
+    activate: () => require("../../cloud-api/cheaper-inference/cheaper-inference-llm").default,
+  } as LLMPlugin);
+
+  pluginRegistry.register({
     name: "image-tool-direct",
     displayName: "Image Tool Direct LLM",
     version: "1.0.0",
