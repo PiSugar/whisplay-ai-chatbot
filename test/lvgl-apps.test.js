@@ -21,9 +21,13 @@ test("LVGL and Web editors use the same HTML library and leave legacy native fil
   writeFileSync(legacyPath, legacy);
   process.env.WHISPLAY_HAT_PLUS_UI = "lvgl";
   const { toolDefinition } = require("../dist/core/app-studio/coding-model");
-  const properties = toolDefinition("action").parameters.properties;
-  assert.deepEqual(properties.action.enum, ["editApp", "publishApp", "reply", "inspectHardware"]);
-  assert.equal(properties.scene, undefined);
+  const promptActions = ["editApp", "publishApp", "reply", "inspectHardware"];
+  const promptProperties = toolDefinition("action", "prompt").parameters.properties;
+  const skillProperties = toolDefinition("action", "skill").parameters.properties;
+  assert.deepEqual(promptProperties.action.enum, promptActions);
+  assert.deepEqual(skillProperties.action.enum, [...promptActions, "readDeviceApi"]);
+  assert.equal(promptProperties.scene, undefined);
+  assert.equal(skillProperties.scene, undefined);
   const studio = new AppStudio("mock", root, () => async prompt => {
     assert.match(prompt, /responsive index\.html/);
     return { action: "publishApp", html: "<!doctype html><title>Counter</title>" };
