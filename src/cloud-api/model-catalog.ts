@@ -5,6 +5,7 @@ interface CatalogModel {
   model_id?: string;
   context_length?: number | string;
   context_window?: number | string;
+  uniblock?: { context_window_tokens?: number | string };
   input_modalities?: { supported_inputs?: { max_context_length?: { value?: number | string } } }[];
 }
 

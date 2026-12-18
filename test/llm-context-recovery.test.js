@@ -33,6 +33,7 @@ test("context discovery retries errors and missing limits, then caches success",
 
 const model = "test/catalog-model";
 const catalogs = {
+  hopscotch: { id: model, uniblock: { context_window_tokens: 128000 } },
   atlara: { model_id: model, context_window: 128000 },
   requesty: { id: model, context_window: "128000" },
   openrouter: { id: model, context_length: 128000 },
