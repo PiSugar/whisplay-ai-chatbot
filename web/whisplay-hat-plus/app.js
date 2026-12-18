@@ -49,6 +49,7 @@ const hatPlusShell = document.getElementById("hatPlusShell");
 const menuBtn = document.getElementById("menuBtn");
 const cameraEntryBtn = document.getElementById("cameraEntryBtn");
 const cameraUi = document.getElementById("cameraUi");
+const cameraPreviewError = document.getElementById("cameraPreviewError");
 const cameraRotateBtn = document.getElementById("cameraRotateBtn");
 const cameraBackBtn = document.getElementById("cameraBackBtn");
 const cameraShutterBtn = document.getElementById("cameraShutterBtn");
@@ -458,9 +459,15 @@ function applyState(data) {
   if (cameraModeActive) {
     imageLayer.style.display = "flex";
     const frozen = data.camera_shot === "pending" || data.camera_shot === "saved";
-    cameraShutterBtn.disabled = frozen;
-    cameraRotateBtn.hidden = frozen || !Number.isInteger(data.camera_rotation);
-    if (frozen) {
+    const previewError = data.camera_preview_error || "";
+    cameraPreviewError.textContent = previewError;
+    cameraPreviewError.hidden = !previewError;
+    cameraShutterBtn.disabled = frozen || Boolean(previewError);
+    cameraRotateBtn.hidden = cameraShutterBtn.disabled || !Number.isInteger(data.camera_rotation);
+    if (previewError) {
+      stopCameraFeed();
+      imageDisplay.classList.remove("frame-ready");
+    } else if (frozen) {
       stopCameraFeed();
       if (data.camera_shot === "saved") {
         const still = "/camera?still=1&photo=" + encodeURIComponent(data.capture_image_path);

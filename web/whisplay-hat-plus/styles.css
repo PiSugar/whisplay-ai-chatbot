@@ -563,6 +563,17 @@ body[data-rotation="270"] { transform: rotate(270deg) translateX(-100%); }
   height: 80%;
 }
 
+#cameraPreviewError {
+  position: absolute;
+  top: 50%;
+  left: 10%;
+  right: 10%;
+  transform: translateY(-50%);
+  color: white;
+  text-align: center;
+}
+#cameraPreviewError:not([hidden]) + .camera-hint { display: none; }
+
 .camera-hint {
   position: absolute;
   top: max(calc(var(--corner-control-inset) + 8px), env(safe-area-inset-top, 0px));

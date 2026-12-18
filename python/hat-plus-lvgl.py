@@ -285,6 +285,11 @@ class Interface:
             self.widget("media", "image", 0, 0, width, height, path=path)
             self.button("camera_back", "‹", 10, 10, 58, self.click(lambda: self.send("camera_back")),
                         h=58, font=48, weight=600)
+            if self.status.get("camera_preview_error"):
+                self.label("camera_error", self.status["camera_preview_error"],
+                           16, height // 2 - 48, width - 32, 96, font=18, align="center")
+                self.output({"cmd": "scene", "background": "#000000", "widgets": self.widgets})
+                return
             if self.status.get("camera_rotation") is not None:
                 self.button("camera_rotate", text="↻", callback=self.click(self.rotate_camera),
                             y=10, w=58, h=58, radius=12, font=36, **self.camera_rotation_control())

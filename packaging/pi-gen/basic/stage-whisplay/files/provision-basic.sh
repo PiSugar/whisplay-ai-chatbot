@@ -37,6 +37,7 @@ apt-get install -y \
   curl \
   device-tree-compiler \
   dkms \
+  ffmpeg \
   git \
   i2c-tools \
   jq \

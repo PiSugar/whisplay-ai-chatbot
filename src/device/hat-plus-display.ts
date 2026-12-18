@@ -1,4 +1,5 @@
 import fs from "fs";
+import { spawnSync } from "node:child_process";
 import { HatPlusLvgl } from "./hat-plus-lvgl";
 import { hatPlusUiMode } from "../config/hat-plus-ui";
 import path from "path";
@@ -64,6 +65,7 @@ export class HatPlusDisplayServer implements WebAudioBridgeServer {
   private host: string;
   private port: number;
   private cameraAvailable: boolean;
+  private cameraPreviewError = "";
   private readonly setUsbCameraRotation: HatPlusDisplayOptions["setUsbCameraRotation"];
   private cameraRotation: number;
   private rotationQueue = Promise.resolve();
@@ -173,6 +175,9 @@ export class HatPlusDisplayServer implements WebAudioBridgeServer {
     this.currentStatus = { ...status };
     const nextCameraMode = this.currentStatus.camera_mode;
     if (!prevCameraMode && nextCameraMode) {
+      this.cameraPreviewError = this.setUsbCameraRotation && spawnSync("which", ["ffmpeg"]).status !== 0
+        ? "USB camera preview requires FFmpeg. Install ffmpeg and reopen the camera."
+        : "";
       if (webAudioBridge.isCameraEnabled()) {
         webAudioBridge.notifyCameraStreamState(true);
       } else {
@@ -303,6 +308,7 @@ export class HatPlusDisplayServer implements WebAudioBridgeServer {
       terminal_text: this.currentStatus.terminal_text,
       tool_placeholders: this.currentStatus.tool_placeholders,
       camera_available: this.cameraAvailable,
+      camera_preview_error: this.currentStatus.camera_mode ? this.cameraPreviewError : "",
       scroll_speed: this.currentStatus.scroll_speed,
       scroll_sync: this.currentStatus.scroll_sync,
       brightness: this.currentStatus.brightness,
