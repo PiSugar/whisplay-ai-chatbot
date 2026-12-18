@@ -267,6 +267,10 @@ After the restore probe repaints, LVGL connects the browser to the local
 kiosk in the background. **Chromium · Ready** requires both registration
 with the current chatbot and a repaint of the kiosk. Only selecting an app
 loads its document. LVGL stays in front until that document reports ready.
+The host log records CRIU completion and the time to find each probe window.
+Window queries retry within a 60-second deadline for the saved window and
+a 30-second deadline for the repaint response. A slow query can recover
+while the restored process is still alive.
 If the checks fail, the loading timer restarts for ordinary prewarming.
 The snapshot excludes chatbot
 state, Wi-Fi and the physical display. Web UI mode and on-demand launches

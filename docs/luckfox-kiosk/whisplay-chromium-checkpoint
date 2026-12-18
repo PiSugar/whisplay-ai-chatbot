@@ -135,20 +135,24 @@ def verify_frame(color, comparison="equal"):
         env=dict(os.environ, DISPLAY=":9", XAUTHORITY=str(AUTH)), timeout=12)
 
 
-def wait_window(process, seconds, title="LyraWarm"):
-    deadline = time.monotonic() + seconds
-    while time.monotonic() < deadline:
+def wait_window(process, seconds, title="LyraWarm", root_pid=None):
+    started = time.monotonic()
+    deadline = started + seconds
+    while (remaining := deadline - time.monotonic()) > 0:
         if process and process.poll() is not None:
             raise RuntimeError("browser exited")
+        if root_pid is not None and os.waitpid(root_pid, os.WNOHANG)[0]:
+            raise RuntimeError(f"checkpoint process exited while waiting for {title}")
         if SOCKET.is_socket():
             try:
-                run(*AS_USER, "xdotool", "search", "--onlyvisible", "--name", title,
-                    env=dict(os.environ, DISPLAY=":9", XAUTHORITY=str(AUTH)), timeout=3)
+                run(*AS_USER, "xdotool", "search", "--sync", "--onlyvisible", "--name", title,
+                    env=dict(os.environ, DISPLAY=":9", XAUTHORITY=str(AUTH)), timeout=min(8, remaining))
+                log(f"{title} visible after {time.monotonic() - started:.1f}s")
                 return
-            except sp.CalledProcessError:
+            except (sp.CalledProcessError, sp.TimeoutExpired):
                 pass
-        time.sleep(0.5)
-    raise TimeoutError("renderer not ready")
+        time.sleep(min(.5, max(0, deadline - time.monotonic())))
+    raise TimeoutError(f"{title} not visible after {seconds}s (RFB socket present: {SOCKET.is_socket()})")
 
 
 def generation(url):
@@ -209,14 +213,15 @@ def restore(host, port):
     set_clock_offset(int((CACHE / "monotonic-ns").read_text()))
     log("restoring renderer")
     run("criu", "restore", "-D", CACHE, "-W", BASE, "-o", BASE / "restore.log",
-        "--restore-detached", "--pidfile", BASE / "root.pid", *CRIU, timeout=45)
-    wait_window(None, 12)
+        "--restore-detached", "--pidfile", BASE / "root.pid", *CRIU, timeout=90)
+    root_pid = int((BASE / "root.pid").read_text())
+    log("CRIU restore completed; waiting for the saved window")
+    wait_window(None, 60, root_pid=root_pid)
     key("LyraWarm", "F9")
-    wait_window(None, 8, "LyraResponded")
+    wait_window(None, 30, "LyraResponded", root_pid=root_pid)
     verify_frame("246e51")
     log("renderer repainted, waiting for an HTML app")
     print('{"event":"checkpoint_ready"}', flush=True)
-    root_pid = int((BASE / "root.pid").read_text())
     while not select.select([sys.stdin], [], [], 2)[0]:
         if not Path("/proc", str(root_pid)).exists() or os.waitpid(root_pid, os.WNOHANG)[0]:
             raise RuntimeError("checkpoint process exited")

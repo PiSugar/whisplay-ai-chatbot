@@ -1,12 +1,14 @@
 import runpy
 import struct
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 HELPER = Path(__file__).resolve().parents[1] / "docs/luckfox-kiosk/whisplay-chromium-checkpoint"
-set_offset = runpy.run_path(str(HELPER))["set_clock_offset"]
+helper = runpy.run_path(str(HELPER))
+set_offset = helper["set_clock_offset"]
 
 
 class ClockTests(unittest.TestCase):
@@ -24,6 +26,25 @@ class ClockTests(unittest.TestCase):
     def test_invalid_snapshot_time_is_rejected(self):
         with self.assertRaises(ValueError):
             set_offset(1 << 96)
+
+
+class WindowTests(unittest.TestCase):
+    def test_slow_query_can_recover_within_window_deadline(self):
+        wait = helper["wait_window"]
+        run = Mock(side_effect=[subprocess.TimeoutExpired("xdotool", 8), None])
+        with patch.dict(wait.__globals__, run=run, log=Mock(), SOCKET=Mock(is_socket=lambda: True)), \
+                patch("time.monotonic", side_effect=[0, 0, 8, 8.5, 9]), patch("time.sleep"):
+            wait(None, 12)
+        self.assertEqual([call.kwargs["timeout"] for call in run.call_args_list], [8, 3.5])
+
+    def test_timeout_identifies_window_and_stops_retrying(self):
+        wait = helper["wait_window"]
+        run = Mock(side_effect=subprocess.TimeoutExpired("xdotool", 3))
+        with patch.dict(wait.__globals__, run=run, SOCKET=Mock(is_socket=lambda: True)), \
+                patch("time.monotonic", side_effect=[0, 0, 3, 3]), patch("time.sleep"), \
+                self.assertRaisesRegex(TimeoutError, "LyraResponded not visible after 3s"):
+            wait(None, 3, "LyraResponded")
+        run.assert_called_once()
 
 
 if __name__ == "__main__":
