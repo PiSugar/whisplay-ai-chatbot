@@ -330,6 +330,22 @@ export function registerLLMPlugins(): void {
   } as LLMPlugin);
 
   pluginRegistry.register({
+    name: "straitly",
+    displayName: "Straitly LLM",
+    version: "1.0.0",
+    type: "llm",
+    description: "Straitly AI gateway (OpenAI-compatible)",
+    activate: () => {
+      const mod = require("../../cloud-api/straitly/straitly-llm").default;
+      return {
+        chatWithLLMStream: mod.chatWithLLMStream,
+        resetChatHistory: mod.resetChatHistory,
+        summaryTextWithLLM: mod.summaryTextWithLLM,
+      };
+    },
+  } as LLMPlugin);
+
+  pluginRegistry.register({
     name: "image-tool-direct",
     displayName: "Image Tool Direct LLM",
     version: "1.0.0",

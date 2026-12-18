@@ -15,6 +15,7 @@ const modelSettings = new Map<string, [envKey: string, fallback: string]>([
   ["requesty", ["REQUESTY_LLM_MODEL", "openai/gpt-4o"]],
   ["atlara", ["ATLARA_LLM_MODEL", "DeepSeek-V4.1-Flash"]],
   ["hopscotch", ["HOPSCOTCH_LLM_MODEL", "z-ai/glm-5.3"]],
+  ["straitly", ["STRAITLY_LLM_MODEL", "deepseek/deepseek-v4-1-flash-1017"]],
 ]);
 
 export const compatibleProviders = new Map<string, [secretKey: string, defaultEndpoint: string, endpointKey?: string]>([
@@ -28,6 +29,7 @@ export const compatibleProviders = new Map<string, [secretKey: string, defaultEn
   ["requesty", ["REQUESTY_API_KEY", "https://router.requesty.ai/v1"]],
   ["atlara", ["ATLARA_API_KEY", "https://api.atlara.ai/v1"]],
   ["hopscotch", ["HOPSCOTCH_API_KEY", "https://api.hopscotchlabs.ai/v1"]],
+  ["straitly", ["STRAITLY_API_KEY", "https://api.straitly.ai/v1"]],
 ]);
 
 export function codingModelName(provider: string): string | undefined {

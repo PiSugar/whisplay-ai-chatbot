@@ -33,6 +33,7 @@ test("context discovery retries errors and missing limits, then caches success",
 
 const model = "test/catalog-model";
 const catalogs = {
+  straitly: { id: model, context: 128000 },
   hopscotch: { id: model, uniblock: { context_window_tokens: 128000 } },
   atlara: { model_id: model, context_window: 128000 },
   requesty: { id: model, context_window: "128000" },
@@ -60,9 +61,10 @@ for (const [provider, entry] of Object.entries(catalogs)) {
       // Requesty's managed catalog can be unavailable while its model catalog works.
       if (url.pathname.endsWith("/managed")) return Response.json({}, { status: 503 });
       lookups.push(turn);
-      if (turn === 1) return Response.json({ data: [entry] }, { status: 429 });
-      if (turn === 2) return Response.json({ data: [{ id: "other", model_id: "other" }] });
-      return Response.json({ data: [entry] });
+      const key = provider === "straitly" ? "models" : "data";
+      if (turn === 1) return Response.json({ [key]: [entry] }, { status: 429 });
+      if (turn === 2) return Response.json({ [key]: [{ id: "other", model_id: "other" }] });
+      return Response.json({ [key]: [entry] });
     });
 
     const client = require(`../dist/cloud-api/${provider}/${provider}-llm`).default;
