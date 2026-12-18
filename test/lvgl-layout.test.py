@@ -58,6 +58,31 @@ class LayoutTests(unittest.TestCase):
                 for key in ('type', 'y', 'w', 'h'):
                     self.assertEqual(camera[key], menu[key])
 
+    def test_exit_confirmation_fits_viewport_and_separates_touch_targets(self):
+        ui = module.Interface.__new__(module.Interface)
+        ui.content_parent = None
+        actions = []
+        ui.navigate = ui.send = actions.append
+        for ui.rotation in (0, 90, 180, 270):
+            with self.subTest(rotation=ui.rotation):
+                ui.widgets, ui.handlers = [], {}
+                ui.overlay("exit_confirm")
+                widgets = {w["id"]: w for w in ui.widgets}
+                card = widgets["exit_dialog"]
+                width, height = ui.viewport()
+                self.assertTrue(0 <= card["x"] <= width - card["w"])
+                self.assertTrue(0 <= card["y"] <= height - card["h"])
+                question, cancel, accept = (widgets[k] for k in ("exit_question", "exit_cancel", "exit_accept"))
+                for control in (question, cancel, accept):
+                    self.assertEqual(control["parent"], "exit_dialog")
+                    self.assertTrue(0 <= control["x"] <= card["w"] - control["w"])
+                    self.assertTrue(0 <= control["y"] <= card["h"] - control["h"])
+                self.assertLess(question["y"] + question["h"], min(cancel["y"], accept["y"]))
+                self.assertLess(cancel["x"] + cancel["w"], accept["x"])
+                for key, action in (("exit_cancel", "settings"), ("exit_accept", "exit_app")):
+                    ui.handlers[key]({"event": "click"})
+                    self.assertEqual(actions.pop(), action)
+
     def test_camera_scene_covers_chat_before_and_after_the_first_frame(self):
         ui = module.Interface.__new__(module.Interface)
         ui.native = True

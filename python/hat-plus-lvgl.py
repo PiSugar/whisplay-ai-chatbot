@@ -107,7 +107,6 @@ class Interface:
         self.layout = json.loads((ROOT / "native/whisplay-plus-lvgl/assets/web-layout.json").read_text())
         self.long_press = set()
         self.display_mode = "bubbles"
-        self.exit_confirm = False
         self.delete_confirm = False
         self.configured_mode = "lvgl"
         self.rotation = 0
@@ -520,12 +519,11 @@ class Interface:
                  **header["battery_text"])
 
     def panel_rect(self, page):
-        ref="settings" if page=="exit_confirm" else page
         studio=page in ("session","app_settings")
         key=".menu-panel.studio-panel" if studio else ".menu-panel"
-        anchor=self.rect("studioClose" if studio else "conversationClose" if page=="conversations" else "menuClose",ref)
+        anchor=self.rect("studioClose" if studio else "conversationClose" if page=="conversations" else "menuClose",page)
         size="640x480" if self.rotation in (90,270) else "480x640"
-        candidates=self.layout[size].get(ref,{}).get(key,[])
+        candidates=self.layout[size].get(page,{}).get(key,[])
         if anchor:
             x=anchor["x"]+anchor["w"]/2;y=anchor["y"]+anchor["h"]/2
             return next((r for r in candidates if r["x"]<=x<r["x"]+r["w"] and r["y"]<=y<r["y"]+r["h"]),None)
@@ -534,6 +532,20 @@ class Interface:
     def overlay(self, page):
         self.widget("shade","box",0,0,640 if self.rotation in (90,270) else 480,
                     480 if self.rotation in (90,270) else 640,background="#000000",opacity=179)
+        if page == "exit_confirm":
+            width, height = self.viewport()
+            card_width = min(420, width - 32)
+            card_height = 136
+            self.widget("exit_dialog", "box", (width - card_width) // 2, (height - card_height) // 2,
+                        card_width, card_height, background="#131c2a", radius=14)
+            self.label("exit_question", "Exit Whisplay AI Chatbot?", 16, 20, card_width - 32, 32,
+                       parent="exit_dialog", font=18, align="center")
+            button_width = (card_width - 44) // 2
+            self.button("exit_cancel", "Cancel", 16, 72, button_width,
+                        self.click(lambda: self.navigate("settings")), parent="exit_dialog")
+            self.button("exit_accept", "Exit", 28 + button_width, 72, button_width,
+                        self.click(lambda: self.send("exit_app")), parent="exit_dialog", color="#ff9a9a")
+            return
         # Same bottom sheet as the web Settings, conversations and generation dialogs.
         rect=self.panel_rect(page)
         if not rect:
@@ -541,7 +553,7 @@ class Interface:
         self.widget("panel","container",round(rect["x"]),round(rect["y"]),round(rect["w"]),round(rect["h"]),
                     background="#131c2a",borderWidth=0)
         self.parent_panel=(round(rect["x"]),round(rect["y"]))
-        if page in ("settings","exit_confirm"):
+        if page == "settings":
             self.settings_page()
         elif page=="conversations":
             self.conversations_page()
@@ -588,26 +600,13 @@ class Interface:
                         self.click(lambda a=angle:self.rotate({"event":"change","value":a//90})),h=44,parent="panel",font=16,
                         background="#212a37",color="#44f28a" if self.rotation==angle else FG,
                         border="#44f28a" if self.rotation==angle else "#303b49",radius=10)
-        self.web("exit","button","exitAppBtn","settings",self.click(self.confirm_exit),text="⇥  Exit App",
+        self.web("exit","button","exitAppBtn","settings",self.click(lambda: self.navigate("exit_confirm")),text="⇥  Exit App",
                  color="#ff8b8b",background="#261f2d",border="#3b3f4a",radius=12,align="center")
-        if self.exit_confirm:
-            self.widget("exit_question","label",24,480,420,30,parent="panel",text="Exit Whisplay AI Chatbot?",font=15,align="center")
-            self.button("exit_cancel","Cancel",24,520,200,self.click(self.cancel_exit),parent="panel")
-            self.button("exit_accept","Exit",244,520,200,self.click(lambda:self.send("exit_app")),parent="panel",color="#ff9a9a")
 
     def choose_display(self, mode):
         self.display_mode=mode
         self.persist_preferences()
         self.render()
-
-    def confirm_exit(self):
-        self.exit_confirm=True
-        self.render()
-
-    def cancel_exit(self):
-        self.exit_confirm=False
-        self.render()
-
 
     def persist_preferences(self):
         self.preferences.parent.mkdir(exist_ok=True)
