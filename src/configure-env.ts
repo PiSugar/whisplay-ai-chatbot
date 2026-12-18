@@ -95,6 +95,7 @@ const topLevelGroups: TopLevelGroup[] = [
         "Atlas Cloud",
         "Requesty",
         "Atlara",
+        "Straitly",
         "Perplexity",
       ].includes(section.title),
   },

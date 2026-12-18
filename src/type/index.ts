@@ -59,6 +59,7 @@ export enum LLMServer {
   atlascloud = "atlascloud",
   requesty = "requesty",
   atlara = "atlara",
+  straitly = "straitly",
   deepseek = "deepseek",
 }
 
