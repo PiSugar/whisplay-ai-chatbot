@@ -19,6 +19,7 @@ import {
 } from "../interface";
 import { chatHistoryDir } from "../../utils/dir";
 import { captureTurnPhoto, messagesWithTurnPhoto, TurnPhoto } from "../turn-photo";
+import { fetchModelCatalog } from "../model-catalog";
 import { proxyFetch } from "../proxy-fetch";
 import {
   extractToolResponse,
@@ -52,33 +53,23 @@ const requesty = requestyApiKey
   ? new OpenAI(requestyOptions)
   : null;
 
-let requestyModelContextCache: Record<string, number> | null = null;
-
 const resolveRequestyContextWindow = async (): Promise<number | undefined> => {
-  if (!requestyModelContextCache) {
-    requestyModelContextCache = {};
-    // Managed policy ids (e.g. gpt-5.4) and vendor/model ids live in separate public lists.
-    for (const url of [
-      "https://router.requesty.ai/v1/models/managed",
-      "https://router.requesty.ai/v1/models",
-    ]) {
-      try {
-        const response = await proxyFetch(url, {
-          signal: AbortSignal.timeout(10_000),
-        } as any);
-        const payload = await response.json();
-        for (const modelInfo of payload?.data || []) {
-          const contextLength = Number(modelInfo?.context_window);
-          if (modelInfo?.id && Number.isFinite(contextLength) && contextLength > 0) {
-            requestyModelContextCache[modelInfo.id] = contextLength;
-          }
-        }
-      } catch (error: any) {
-        console.log(`[Requesty] Could not load ${url}:`, error.message);
-      }
+  // Managed policy IDs and vendor/model IDs live in separate catalogs.
+  let limit: number | undefined;
+  for (const url of [
+    "https://router.requesty.ai/v1/models/managed",
+    "https://router.requesty.ai/v1/models",
+  ]) {
+    try {
+      const models = await fetchModelCatalog(url);
+      const model = models.find(item => item?.id === requestyModel);
+      const length = Number(model?.context_window);
+      if (Number.isFinite(length) && length > 0) limit = length;
+    } catch (error: any) {
+      console.log(`[Requesty] Could not load ${url}:`, error.message);
     }
   }
-  return requestyModelContextCache[requestyModel];
+  return limit;
 };
 
 const chatHistoryFileName = `requesty_chat_history_${moment().format(

@@ -19,14 +19,11 @@ export const stimulateStreamResponse = async ({
   endCallback: () => void;
 }) => {
   const words = content.split(" ");
-  let index = 0;
-  while (index < words.length) {
+  for (let index = 0; index < words.length; index += 5) {
+    if (index > 0) await new Promise(resolve => setTimeout(resolve, 1000));
     const chunk = words.slice(index, index + 5).join(" ");
-    partialCallback(chunk);
-    index += 5;
-    await new Promise((res) => setTimeout(res, 1000));
+    partialCallback(index === 0 ? chunk : " " + chunk);
   }
-  partialCallback(content);
   endResolve();
   endCallback();
 };

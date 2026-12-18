@@ -73,14 +73,12 @@ export const getModelContextWindow = async (
       console.log(
         `[ContextWindow] failed to resolve provider context window, using default=${DEFAULT_CONTEXT_WINDOW}: ${error.message}`,
       );
-      contextLimitCache.set(cacheKey, DEFAULT_CONTEXT_WINDOW);
       return DEFAULT_CONTEXT_WINDOW;
     }
-    if (!resolvedLimit) {
+    if (!Number.isFinite(resolvedLimit) || resolvedLimit <= 0) {
       console.log(
         `[ContextWindow] provider context window unavailable, using default=${DEFAULT_CONTEXT_WINDOW}`,
       );
-      contextLimitCache.set(cacheKey, DEFAULT_CONTEXT_WINDOW);
       return DEFAULT_CONTEXT_WINDOW;
     }
   }

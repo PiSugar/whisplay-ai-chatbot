@@ -570,6 +570,11 @@ bash upgrade-env.sh
 4. Add type definitions to `src/type/index.ts`
 5. Document in `.env.template`
 
+For model catalogs with a `data` array, use `fetchModelCatalog` and pass the
+selected model's window to the shared context-window resolver. It caches
+successful limits and retries discovery after a temporary fallback. Direct
+tool replies use `stimulateStreamResponse` to deliver incremental text.
+
 ### Chatbot-managed local speech services
 
 Faster Whisper and Piper HTTP can use dedicated Python environments through

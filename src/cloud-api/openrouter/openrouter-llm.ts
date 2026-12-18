@@ -19,6 +19,7 @@ import {
 } from "../interface";
 import { chatHistoryDir } from "../../utils/dir";
 import { captureTurnPhoto, messagesWithTurnPhoto, TurnPhoto } from "../turn-photo";
+import { fetchModelCatalog } from "../model-catalog";
 import { proxyFetch } from "../proxy-fetch";
 import {
   extractToolResponse,
@@ -52,25 +53,10 @@ const openrouter = openrouterApiKey
   ? new OpenAI(openrouterOptions)
   : null;
 
-let openrouterModelContextCache: Record<string, number> | null = null;
-
 const resolveOpenRouterContextWindow = async (): Promise<number | undefined> => {
-  if (!openrouterModelContextCache) {
-    const response = await proxyFetch("https://openrouter.ai/api/v1/models", {
-      headers: openrouterApiKey
-        ? { Authorization: `Bearer ${openrouterApiKey}` }
-        : undefined,
-    } as any);
-    const payload = await response.json();
-    openrouterModelContextCache = {};
-    for (const modelInfo of payload?.data || []) {
-      const contextLength = Number(modelInfo?.context_length);
-      if (modelInfo?.id && Number.isFinite(contextLength) && contextLength > 0) {
-        openrouterModelContextCache[modelInfo.id] = contextLength;
-      }
-    }
-  }
-  return openrouterModelContextCache[openrouterModel];
+  const models = await fetchModelCatalog("https://openrouter.ai/api/v1/models", openrouterApiKey);
+  const model = models.find(item => item?.id === openrouterModel);
+  return Number(model?.context_length);
 };
 
 const chatHistoryFileName = `openrouter_chat_history_${moment().format(

@@ -23,6 +23,7 @@ import {
   hasPendingCapturedImgForChat,
   getImageMimeType,
 } from "../../utils/image";
+import { fetchModelCatalog } from "../model-catalog";
 import { proxyFetch } from "../proxy-fetch";
 import {
   extractToolResponse,
@@ -56,29 +57,10 @@ const atlascloud = atlascloudApiKey
   ? new OpenAI(atlascloudOptions)
   : null;
 
-let atlascloudModelContextCache: Record<string, number> | null = null;
-
 const resolveAtlasCloudContextWindow = async (): Promise<number | undefined> => {
-  if (!atlascloudModelContextCache) {
-    const response = await proxyFetch("https://api.atlascloud.ai/v1/models", {
-      headers: atlascloudApiKey
-        ? { Authorization: `Bearer ${atlascloudApiKey}` }
-        : undefined,
-    } as any);
-    const payload = await response.json();
-    atlascloudModelContextCache = {};
-    for (const modelInfo of payload?.data || []) {
-      const contextLength = Number(
-        modelInfo?.context_length ??
-          modelInfo?.input_modalities?.[0]?.supported_inputs?.max_context_length
-            ?.value,
-      );
-      if (modelInfo?.id && Number.isFinite(contextLength) && contextLength > 0) {
-        atlascloudModelContextCache[modelInfo.id] = contextLength;
-      }
-    }
-  }
-  return atlascloudModelContextCache[atlascloudModel];
+  const models = await fetchModelCatalog("https://api.atlascloud.ai/v1/models", atlascloudApiKey);
+  const model = models.find(item => item?.id === atlascloudModel);
+  return Number(model?.context_length ?? model?.input_modalities?.[0]?.supported_inputs?.max_context_length?.value);
 };
 
 const buildImageDataUrl = (imagePath: string): string => {

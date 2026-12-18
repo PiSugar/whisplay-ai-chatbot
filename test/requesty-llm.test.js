@@ -84,6 +84,7 @@ test("a direct tool response stays in history for the next turn", async () => {
 
   const first = await runTurn(provider, "set the volume to 3");
   assert.equal(first.ends, 1);
+  assert.equal(first.text, "Volume set.");
   assert.deepEqual(toolCalls, [["requestyTestDirect", { volume: 3 }]]);
 
   await runTurn(provider, "thanks");

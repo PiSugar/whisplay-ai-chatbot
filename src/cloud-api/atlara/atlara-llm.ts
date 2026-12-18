@@ -19,6 +19,7 @@ import {
 } from "../interface";
 import { chatHistoryDir } from "../../utils/dir";
 import { captureTurnPhoto, messagesWithTurnPhoto, TurnPhoto } from "../turn-photo";
+import { fetchModelCatalog } from "../model-catalog";
 import { proxyFetch } from "../proxy-fetch";
 import {
   extractToolResponse,
@@ -53,29 +54,10 @@ const atlara = atlaraApiKey
   ? new OpenAI(atlaraOptions)
   : null;
 
-let atlaraModelContextCache: Record<string, number> | null = null;
-
 const resolveAtlaraContextWindow = async (): Promise<number | undefined> => {
-  if (!atlaraModelContextCache) {
-    atlaraModelContextCache = {};
-    // The public catalogue needs no key; /v1/models does.
-    const url = "https://api.atlara.ai/v1/model-catalogue";
-    try {
-      const response = await proxyFetch(url, {
-        signal: AbortSignal.timeout(10_000),
-      } as any);
-      const payload = await response.json();
-      for (const modelInfo of payload?.data || []) {
-        const contextLength = Number(modelInfo?.context_window);
-        if (modelInfo?.model_id && Number.isFinite(contextLength) && contextLength > 0) {
-          atlaraModelContextCache[modelInfo.model_id] = contextLength;
-        }
-      }
-    } catch (error: any) {
-      console.log(`[Atlara] Could not load ${url}:`, error.message);
-    }
-  }
-  return atlaraModelContextCache[atlaraModel];
+  const models = await fetchModelCatalog("https://api.atlara.ai/v1/model-catalogue");
+  const model = models.find(item => item?.model_id === atlaraModel);
+  return Number(model?.context_window);
 };
 
 const chatHistoryFileName = `atlara_chat_history_${moment().format(
