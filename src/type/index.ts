@@ -61,6 +61,7 @@ export enum LLMServer {
   atlara = "atlara",
   hopscotch = "hopscotch",
   straitly = "straitly",
+  cheaperinference = "cheaper-inference",
   deepseek = "deepseek",
 }
 

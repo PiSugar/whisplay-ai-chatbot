@@ -97,6 +97,7 @@ const topLevelGroups: TopLevelGroup[] = [
         "Atlara",
         "Hopscotch",
         "Straitly",
+        "Cheaper Inference",
         "Perplexity",
       ].includes(section.title),
   },

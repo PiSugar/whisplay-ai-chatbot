@@ -16,6 +16,7 @@ const modelSettings = new Map<string, [envKey: string, fallback: string]>([
   ["atlara", ["ATLARA_LLM_MODEL", "DeepSeek-V4.1-Flash"]],
   ["hopscotch", ["HOPSCOTCH_LLM_MODEL", "z-ai/glm-5.3"]],
   ["straitly", ["STRAITLY_LLM_MODEL", "deepseek/deepseek-v4-1-flash-1017"]],
+  ["cheaper-inference", ["CHEAPER_INFERENCE_LLM_MODEL", "gpt-5.4-mini"]],
 ]);
 
 export const compatibleProviders = new Map<string, [secretKey: string, defaultEndpoint: string, endpointKey?: string]>([
@@ -30,6 +31,7 @@ export const compatibleProviders = new Map<string, [secretKey: string, defaultEn
   ["atlara", ["ATLARA_API_KEY", "https://api.atlara.ai/v1"]],
   ["hopscotch", ["HOPSCOTCH_API_KEY", "https://api.hopscotchlabs.ai/v1"]],
   ["straitly", ["STRAITLY_API_KEY", "https://api.straitly.ai/v1"]],
+  ["cheaper-inference", ["CHEAPER_INFERENCE_API_KEY", "https://api.cheaperinference.com/v1"]],
 ]);
 
 export function codingModelName(provider: string): string | undefined {

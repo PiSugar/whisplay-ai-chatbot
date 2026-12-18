@@ -1,0 +1,220 @@
+import dotenv from "dotenv";
+import { writeFileSync } from "fs";
+import { join } from "path";
+import { OpenAI } from "openai";
+import { extractToolResponse, stimulateStreamResponse } from "../../config/common";
+import {
+  maxToolRounds,
+  shouldResetChatHistory,
+  systemPrompt,
+  updateLastMessageTime,
+} from "../../config/llm-config";
+import { llmFuncMap, llmTools } from "../../config/llm-tools";
+import { FunctionCall, Message, ToolReturnTag } from "../../type";
+import { combineFunction } from "../../utils";
+import { chatHistoryDir } from "../../utils/dir";
+import { chatTurn } from "../chat-turn";
+import { compactMessagesForContextWindow } from "../context-window";
+import { ChatWithLLMStreamFunction, SummaryTextWithLLMFunction } from "../interface";
+import { fetchModelCatalog } from "../model-catalog";
+import { proxyFetch } from "../proxy-fetch";
+import { captureTurnPhoto, messagesWithTurnPhoto } from "../turn-photo";
+
+dotenv.config();
+
+const baseURL = "https://api.cheaperinference.com/v1";
+const apiKey = process.env.CHEAPER_INFERENCE_API_KEY?.trim();
+const model = process.env.CHEAPER_INFERENCE_LLM_MODEL?.trim() || "gpt-5.4-mini";
+const enableTools = (process.env.CHEAPER_INFERENCE_ENABLE_TOOLS || "true").toLowerCase() === "true";
+const useStream = (process.env.CHEAPER_INFERENCE_USE_STREAM || "true").toLowerCase() === "true";
+const usePhoto = process.env.USE_CAPTURED_IMAGE_IN_CHAT?.toLowerCase() === "true";
+const maxMessages = parseInt(process.env.CHEAPER_INFERENCE_MAX_MESSAGES_LENGTH || "0", 10);
+const client = apiKey ? new OpenAI({ apiKey, baseURL, fetch: proxyFetch }) : null;
+
+// Some device tools take no arguments and supply an empty schema. Chat
+// Completions expects an object schema even for these tools.
+const chatTools = llmTools.map(({ type, function: fn }) => ({
+  type,
+  function: {
+    ...fn,
+    parameters: { type: "object", properties: {}, ...fn.parameters },
+  },
+}));
+
+async function resolveContextWindow() {
+  const models = await fetchModelCatalog(`${baseURL}/models`, apiKey);
+  return Number(models.find(item => item.id === model)?.context_length);
+}
+
+const historyPath = join(chatHistoryDir, `cheaper_inference_chat_history_${Date.now()}.json`);
+let history: Message[] = [{ role: "system", content: systemPrompt }];
+let generation = 0;
+
+function resetChatHistory() {
+  generation++;
+  history = [{ role: "system", content: systemPrompt }];
+}
+
+function appendPrompt(input: Message[]): Message[] {
+  const messages = [...history, ...input];
+  if (!(maxMessages > 0) || messages.length <= maxMessages + 1) return messages;
+
+  // A restored HAT+ session can include earlier turns before the new prompt.
+  // Keep the last question, any preceding memory context and whole tool exchanges.
+  let prompt = input.map(m => m.role).lastIndexOf("user");
+  if (prompt < 0) prompt = 0;
+  while (prompt > 0 && input[prompt - 1].role === "system") prompt--;
+  let start = Math.min(history.length + prompt, messages.length - maxMessages);
+  while (start > 1 && messages[start].role === "tool") start--;
+  return [messages[0], ...messages.slice(start)];
+}
+
+async function runTool(
+  call: FunctionCall,
+  invoke?: (name: string, result?: string) => void,
+): Promise<string> {
+  const { name, arguments: raw } = call.function;
+  if (!name || !Object.prototype.hasOwnProperty.call(llmFuncMap, name)) {
+    return `Function ${name} not found`;
+  }
+  let args;
+  try {
+    args = JSON.parse(raw);
+  } catch {
+    return `Error: arguments for ${name} are not valid JSON. The tool was not run.`;
+  }
+  if (!args || typeof args !== "object" || Array.isArray(args)) {
+    return `Error: ${name} expects an object. The tool was not run.`;
+  }
+  try {
+    invoke?.(name);
+    const result = await llmFuncMap[name](args);
+    invoke?.(name, result);
+    return result;
+  } catch (error) {
+    return `Error executing function ${name}: ${String(error)}`;
+  }
+}
+
+const chatWithLLMStream: ChatWithLLMStreamFunction = async (
+  input = [], partial, end, _thinking, invoke, toolRounds = 0,
+) => {
+  if (!client) {
+    console.error("[Cheaper Inference] Set CHEAPER_INFERENCE_API_KEY to enable chat.");
+    end();
+    return;
+  }
+
+  if (shouldResetChatHistory()) resetChatHistory();
+  updateLastMessageTime();
+  const current = ++generation;
+  const signal = chatTurn.getStore();
+  const cancelled = () => signal?.aborted || generation !== current;
+  // Keep in-flight compaction and tool calls separate from any newer turn.
+  const messages = appendPrompt(input);
+  let photo;
+  try {
+    for (let round = toolRounds; !cancelled(); round++) {
+      const tools = enableTools && round < maxToolRounds && chatTools.length ? chatTools : undefined;
+      await compactMessagesForContextWindow({
+        provider: "cheaper-inference",
+        model, messages, tools,
+        contextWindowResolver: resolveContextWindow,
+        invokeFunctionCallback: invoke,
+      });
+      if (cancelled()) return;
+      if (usePhoto && round === toolRounds) photo = captureTurnPhoto(input);
+
+      const request = {
+        model,
+        messages: messagesWithTurnPhoto(messages, photo) as OpenAI.Chat.ChatCompletionMessageParam[],
+        tools,
+      };
+      const options = signal ? { signal } : undefined;
+      let content = "";
+      let calls: FunctionCall[] = [];
+      if (useStream) {
+        const stream = await client.chat.completions.create({ ...request, stream: true }, options);
+        const fragments: FunctionCall[][] = [];
+        for await (const chunk of stream) {
+          if (cancelled()) return;
+          const delta = chunk.choices?.[0]?.delta;
+          if (delta?.content) {
+            content += delta.content;
+            partial(delta.content);
+          }
+          if (delta?.tool_calls) fragments.push(delta.tool_calls as FunctionCall[]);
+        }
+        calls = combineFunction(fragments);
+      } else {
+        const reply = await client.chat.completions.create({ ...request, stream: false }, options);
+        if (cancelled()) return;
+        const message = reply.choices[0]?.message;
+        content = message?.content || "";
+        if (content) partial(content);
+        calls = (message?.tool_calls || []).flatMap((call, index) =>
+          call.type === "function" ? [{ ...call, index }] : [],
+        );
+      }
+      if (cancelled()) return;
+      if (!tools || !calls.length) {
+        if (content) messages.push({ role: "assistant", content });
+        return;
+      }
+
+      // Never dispatch device actions from an incomplete or malformed call.
+      if (Array.from(calls).some(call => !call?.id || !call.function?.name)) {
+        throw new Error("Incomplete tool call.");
+      }
+      const results = await Promise.all(calls.map(async (call): Promise<Message> => ({
+        role: "tool",
+        tool_call_id: call.id,
+        content: cancelled() ? "Turn cancelled." : await runTool(call, invoke),
+      })));
+      if (generation !== current) return;
+      messages.push({ role: "assistant", content, tool_calls: calls }, ...results);
+      if (cancelled()) return;
+      const direct = results.find(result => result.content.startsWith(ToolReturnTag.Response));
+      if (direct) {
+        const response = extractToolResponse(direct.content);
+        messages.push({ role: "assistant", content: response });
+        await stimulateStreamResponse({
+          content: response,
+          partialCallback: text => { if (!cancelled()) partial(text); },
+          endResolve: () => {},
+          endCallback: () => {},
+        });
+        return;
+      }
+    }
+  } catch (error) {
+    if (!cancelled()) console.error("[Cheaper Inference] Chat failed:", String(error));
+  } finally {
+    if (current === generation) {
+      history = messages;
+      try {
+        writeFileSync(historyPath, JSON.stringify(history, null, 2));
+      } catch (error) {
+        console.error("[Cheaper Inference] Cannot save chat history:", String(error));
+      }
+    }
+    end();
+  }
+};
+
+const summaryTextWithLLM: SummaryTextWithLLMFunction = async (text, prompt) => {
+  if (!client) return text;
+  try {
+    const reply = await client.chat.completions.create({
+      model,
+      messages: [{ role: "system", content: prompt }, { role: "user", content: text }],
+      stream: false,
+    });
+    return reply.choices[0]?.message.content || text;
+  } catch (error) {
+    console.error("[Cheaper Inference] Summary failed:", String(error));
+    return text;
+  }
+};
+
+export default { chatWithLLMStream, resetChatHistory, summaryTextWithLLM };
