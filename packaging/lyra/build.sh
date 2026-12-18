@@ -148,6 +148,13 @@ install -Dm644 sugar-wifi-config.json "$root$wifi_dir/custom_config.json"
 ln -sfn "$wifi_dir/sugar-wifi-conf" "$root/usr/local/bin/sugar-wifi-conf"
 install -Dm755 S02sugar-lyra-bluetooth "$root/etc/init.d/S02sugar-lyra-bluetooth"
 install -Dm755 S99sugar-wifi-config "$root/etc/init.d/S99sugar-wifi-config"
+# The 512 MiB board needs room to evict cold anonymous pages while Chromium
+# loads an app. Buildroot's inittab runs swapon -a before the kiosk starts.
+swapfile=/opt/whisplay-swap/swapfile
+install -d -m 700 "$root/opt/whisplay-swap"
+(umask 077; fallocate -l 192M "$root$swapfile")
+mkswap "$root$swapfile"
+printf '\n%s none swap defaults 0 0\n' "$swapfile" >> "$root/etc/fstab"
 test -s "$root/lib/modules/$kernel_release/wifi/aic_btusb.ko"
 chroot "$root" /usr/local/bin/sugar-wifi-conf --help >/dev/null
 test -s "$root/lib/modules/$kernel_release/extra/snd-soc-whisplay-plus.ko"

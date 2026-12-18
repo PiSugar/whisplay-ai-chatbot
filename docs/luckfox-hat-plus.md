@@ -199,6 +199,12 @@ In LVGL mode the HTTP root does not serve the Web interface. An HTTP 404 at
 
 ## Run generated HTML apps
 
+The Lyra image reserves 192 MiB on the microSD card for swap at
+`/opt/whisplay-swap/swapfile`. Buildroot activates it at boot through
+`/etc/fstab`. On this 512 MiB board, moving infrequently used memory to swap
+lets Linux keep more of Chromium's frequently accessed code in RAM. Run
+`cat /proc/swaps` on the host to check that the file is active.
+
 App Studio generates HTML apps in both interfaces. In LVGL mode, install the
 Chromium and Xorg runtime below and restart the chatbot. By default, Chromium
 starts in the background after LVGL starts. The Apps footer shows Loading with
