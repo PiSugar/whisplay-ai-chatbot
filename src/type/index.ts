@@ -61,6 +61,7 @@ export enum LLMServer {
   atlara = "atlara",
   hopscotch = "hopscotch",
   straitly = "straitly",
+  bf16 = "bf16",
   deepseek = "deepseek",
 }
 
