@@ -42,6 +42,25 @@ cmd_configure() {
   pkg_run configure-env
 }
 
+# ── camera ──────────────────────────────────────────────────
+
+cmd_camera() {
+  if [ "$#" -ne 1 ] || [ "$1" != diagnose ]; then
+    echo "Usage: whisplay camera diagnose" >&2
+    return 1
+  fi
+  require_cmd node
+  require_cmd python3
+  cd "$PROJECT_ROOT"
+  node - <<'NODE'
+require("dotenv").config({ quiet: true });
+const { spawnSync } = require("node:child_process");
+const result = spawnSync("python3", ["python/camera.py", "--diagnose"], { stdio: "inherit" });
+if (result.error) console.error(result.error.message);
+process.exitCode = result.status ?? 1;
+NODE
+}
+
 # ── upgrade-env ──────────────────────────────────────────────
 
 cmd_upgrade_env() {
@@ -85,6 +104,7 @@ cmd_help() {
     echo "  update                     Pull code, update Node.js, install deps & build"
   fi
   echo "  configure                  Interactively manage .env by category"
+  echo "  camera diagnose            Check camera configuration and dependencies"
   echo "  index-knowledge            Index the knowledge base"
   echo "  upgrade-env                Upgrade .env to latest template"
   echo "  version                    Show version"

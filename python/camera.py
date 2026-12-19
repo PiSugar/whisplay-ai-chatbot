@@ -41,6 +41,74 @@ USB_ROTATIONS = {
 }
 
 
+def _usb_device_connected(device: str) -> bool:
+    try:
+        return stat.S_ISCHR(os.stat(device).st_mode)
+    except OSError:
+        return False
+
+
+def camera_setup_error(usb_device: str = "") -> str | None:
+    if usb_device:
+        if not _usb_device_connected(usb_device):
+            return f"USB camera device not found: {usb_device}. Check USB_CAMERA_DEVICE and the connection."
+        if shutil.which("ffmpeg") is None:
+            return "USB camera requires FFmpeg. Install it with: sudo apt install ffmpeg"
+    elif Picamera2 is None:
+        return "Picamera2 is unavailable. On Raspberry Pi OS, install it with: sudo apt install python3-picamera2"
+    return None
+
+
+def diagnose_camera() -> int:
+    """Check the configured camera without starting a stream or taking a photo."""
+    enabled = os.getenv("ENABLE_CAMERA", "").lower() in ("true", "1")
+    if not enabled:
+        print("[Camera] Disabled. Set ENABLE_CAMERA=true in .env and restart the chatbot.")
+    if os.getenv("WEB_CAMERA_ENABLED", "").lower() in ("true", "1"):
+        print("[Camera] Browser camera selected. Check camera permissions in the browser.")
+        return 0 if enabled else 1
+
+    usb_device = os.getenv("USB_CAMERA_DEVICE", "").strip()
+    backend = f"USB ({usb_device})" if usb_device else "Raspberry Pi camera"
+    print(f"[Camera] Backend: {backend}")
+    error = camera_setup_error(usb_device)
+    if error:
+        print(f"[Camera] {error}")
+        return 1
+    if not usb_device:
+        try:
+            cameras = Picamera2.global_camera_info()
+        except Exception as exc:
+            print(f"[Camera] Camera enumeration failed: {exc}")
+            return 1
+        if not cameras:
+            print("[Camera] No Raspberry Pi camera detected. Check the ribbon cable and run rpicam-hello --list-cameras.")
+            return 1
+        print(f"[Camera] Detected {len(cameras)} camera(s): " + ", ".join(
+            str(camera.get("Model", "unknown")) for camera in cameras
+        ))
+    else:
+        print("[Camera] USB device and FFmpeg available.")
+
+    try:
+        status = camera_daemon_request("status", timeout=1.0)
+    except (OSError, ValueError):
+        print("[Camera] Camera daemon not reachable. Restart the chatbot after enabling the camera.")
+        return 1
+    else:
+        if not status.get("ok") or status.get("ready") is False:
+            print(f"[Camera] Daemon not ready: {status.get('error') or 'check the chatbot log'}")
+            return 1
+        if status.get("last_error"):
+            print(f"[Camera] Last preview error: {status['last_error']}")
+            return 1
+        print("[Camera] Camera daemon responding.")
+    if not enabled:
+        return 1
+    print("[Camera] Setup checks passed. Test the preview and shutter to verify capture.")
+    return 0
+
+
 def _usb_camera_rotation() -> str:
     rotation = os.getenv("USB_CAMERA_ROTATION", "").strip() or "0"
     if rotation in USB_ROTATIONS:
@@ -69,6 +137,7 @@ class SharedCameraService:
         self.picam2 = None
         self.running = True
         self.stream_ref_count = 0
+        self.last_stream_error = None
         self.state_lock = threading.Lock()
         self.camera_lock = threading.Lock()
 
@@ -77,7 +146,7 @@ class SharedCameraService:
 
     def _ensure_camera_ready(self) -> None:
         if Picamera2 is None:
-            raise RuntimeError("Picamera2 is unavailable")
+            raise RuntimeError(camera_setup_error())
         if self.picam2 is not None:
             return
         self.picam2 = Picamera2()
@@ -129,10 +198,7 @@ class SharedCameraService:
             self.usb_camera = None
 
     def _usb_device_connected(self) -> bool:
-        try:
-            return stat.S_ISCHR(os.stat(self.usb_device).st_mode)
-        except OSError:
-            return False
+        return _usb_device_connected(self.usb_device)
 
     def _focus_at(self, normalized_x: float, normalized_y: float) -> dict:
         if self.usb_device:
@@ -214,7 +280,11 @@ class SharedCameraService:
             try:
                 image = self._capture_frame_image()
                 self._write_web_frame(image)
-            except Exception:
+                with self.state_lock:
+                    self.last_stream_error = None
+            except Exception as exc:
+                with self.state_lock:
+                    self.last_stream_error = str(exc)
                 if self.usb_device:
                     self._remove_web_frame()
                 time.sleep(0.2)
@@ -241,11 +311,11 @@ class SharedCameraService:
         if cmd in ["status", "ping"]:
             with self.state_lock:
                 active = self.stream_ref_count
-            ready = Picamera2 is not None
-            if self.usb_device:
-                ready = self._usb_device_connected() and shutil.which("ffmpeg") is not None
+                last_error = self.last_stream_error
+            error = camera_setup_error(self.usb_device)
             return {
-                "ok": True, "stream_ref_count": active, "ready": ready,
+                "ok": True, "stream_ref_count": active, "ready": error is None,
+                "error": error, "last_error": last_error,
                 "usb_rotation": self.usb_rotation,
             }
 
@@ -261,6 +331,10 @@ class SharedCameraService:
             return {"ok": True}
 
         if cmd == "start_stream":
+            # A missing Pi dependency cannot recover while the preview runs.
+            # Preserve USB hot-plug behaviour by allowing it to wait for a device.
+            if not self.usb_device and Picamera2 is None:
+                return {"ok": False, "error": camera_setup_error()}
             with self.state_lock:
                 self.stream_ref_count += 1
                 active = self.stream_ref_count
@@ -428,6 +502,9 @@ class CameraThread(threading.Thread):
             return
         response = camera_daemon_request("start_stream")
         self._stream_started = bool(response.get("ok"))
+        if not self._stream_started:
+            print(f"[Camera] Preview failed: {response.get('error', 'run whisplay camera diagnose')}")
+            return
 
         while self.running and self.capture_image is None:
             if os.path.exists(self.web_frame_path):
@@ -473,7 +550,11 @@ def _main() -> int:
         action="store_true",
         help="Ensure daemon is running and exit",
     )
+    parser.add_argument("--diagnose", action="store_true", help="Check camera setup without taking a photo")
     args = parser.parse_args()
+
+    if args.diagnose:
+        return diagnose_camera()
 
     if args.ensure_daemon:
         ok = ensure_camera_daemon()
