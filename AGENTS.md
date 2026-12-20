@@ -148,7 +148,13 @@ selects Basic or Pi 5 Offline. The Basic HAT
 image uses the classic Whisplay driver, U-Boot splash, hardware daemon, and
 app registration service. The HAT+ image builds the display and audio modules
 from the `whisplay-plus` repository for every packaged kernel ABI and starts
-the chatbot from a desktop launcher. All four images install the PiSugar battery module
+the chatbot from a desktop launcher. All Raspberry Pi images use the
+driver's ALSA profile. The `playback` PCM converts TTS to 48 kHz stereo
+S16_LE through dmix, with dsnoop for shared capture. Each release resolves
+the latest main commit of each driver repository once for ALSA, independently
+of the stable kernel driver tag. Basic and Offline use the same profile per
+board and record its commit in `/etc/whisplay-image/alsa-release`.
+All four images install the PiSugar battery module
 for each packaged kernel ABI, using the matching prebuilt release asset or
 building against the image's kernel headers when the asset is unavailable.
 The driver loads when the I²C adapter appears. The HAT+ image places the
@@ -332,6 +338,11 @@ whisplay.on_button_release(callback)
   resume and restart its screen-blanking timer.
 - The Hat Plus browser UI exposes a camera entry button when `ENABLE_CAMERA=true`,
   plus shutter, back, and tap-to-focus controls in the camera preview.
+- Both HAT+ images set `single_click=1` and `quick_exec=0` for pi in
+  `~/.config/pcmanfm/default/pcmanfm.conf`. A single tap opens desktop items
+  and folders. Keep an executable `Type=Application` entry on the desktop
+  so PCManFM-Pi shows the Execute File confirmation before launching the app.
+  The Offline shortcut and autostart entry both use the Ollama-aware launcher.
 - The Hat Plus kiosk checks Chromium's first navigation over a private DevTools
   pipe. It retries the local UI URL if Chromium starts on a blank or error page.
   On Wayland it uses the configured DSI output's logical size, including the

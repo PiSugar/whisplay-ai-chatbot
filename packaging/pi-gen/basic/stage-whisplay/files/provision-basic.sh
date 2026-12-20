@@ -177,6 +177,24 @@ if [ "$image_model" = hat-plus ]; then
   sudo -u pi env HOME=/home/pi XDG_DESKTOP_DIR=/home/pi/Desktop bash scripts/install-hat-plus-desktop-shortcut.sh
   install -Dm 0644 /home/pi/Desktop/whisplay-ai-chatbot.desktop /usr/share/applications/whisplay-ai-chatbot.desktop
 
+  # Native touch does not reliably generate GTK double-clicks. Keep the
+  # Execute File prompt when a single tap activates the desktop launcher.
+  sudo -u pi env HOME=/home/pi python3 - <<'PY'
+from configparser import ConfigParser
+from pathlib import Path
+
+path = Path.home() / ".config/pcmanfm/default/pcmanfm.conf"
+path.parent.mkdir(parents=True, exist_ok=True)
+config = ConfigParser(interpolation=None)
+config.optionxform = str
+config.read(path, encoding="utf-8")
+if not config.has_section("config"):
+    config.add_section("config")
+config["config"].update(single_click="1", quick_exec="0")
+with path.open("w", encoding="utf-8") as output:
+    config.write(output, space_around_delimiters=False)
+PY
+
   python3 - <<'PY'
 from configparser import ConfigParser
 from pathlib import Path
