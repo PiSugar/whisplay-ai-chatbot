@@ -33,6 +33,7 @@ test("context discovery retries errors and missing limits, then caches success",
 
 const model = "test/catalog-model";
 const catalogs = {
+  "cheaper-inference": { id: model, context_length: 128000 },
   straitly: { id: model, context: 128000 },
   hopscotch: { id: model, uniblock: { context_window_tokens: 128000 } },
   atlara: { model_id: model, context_window: 128000 },
@@ -43,7 +44,7 @@ const catalogs = {
 
 for (const [provider, entry] of Object.entries(catalogs)) {
   test(`${provider} chat retries a failed or incomplete catalog until the model is found`, async t => {
-    const prefix = provider.toUpperCase();
+    const prefix = provider.toUpperCase().replaceAll("-", "_");
     process.env[`${prefix}_API_KEY`] = "test-key";
     process.env[`${prefix}_LLM_MODEL`] = model;
     process.env[`${prefix}_USE_STREAM`] = "false";
