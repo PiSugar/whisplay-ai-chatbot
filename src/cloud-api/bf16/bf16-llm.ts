@@ -30,9 +30,9 @@ import { chatTurn } from "../chat-turn";
 
 dotenv.config();
 
-const bf16ApiKey = process.env.BF16_API_KEY || "";
+const bf16ApiKey = process.env.BF16_API_KEY?.trim() || "";
 const bf16Model =
-  process.env.BF16_LLM_MODEL || "deepseek/deepseek-v4.1-flash-uncensored-fast";
+  process.env.BF16_LLM_MODEL?.trim() || "deepseek/deepseek-v4.1-flash-uncensored-fast";
 const bf16EnableTools =
   (process.env.BF16_ENABLE_TOOLS || "true").toLowerCase() === "true";
 const useCapturedImageInChat =
@@ -176,6 +176,12 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
   };
   if (endIfCancelled()) return promise;
 
+  const emitPartial = (partial: string): void => {
+    if (!signal?.aborted && !isStale()) {
+      partialCallback(partial);
+    }
+  };
+
   if (isNewTurn && useCapturedImageInChat) {
     turnPhoto = captureTurnPhoto(inputMessages);
   }
@@ -183,6 +189,8 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
   const requestOptions = signal ? { signal } : undefined;
   let answer = "";
   let functionCalls: FunctionCall[] = [];
+  let finishReason: string | null | undefined;
+  let hasUnindexedToolCall = false;
   try {
     if (bf16UseStream) {
       const chatCompletion = await bf16.chat.completions.create({
@@ -193,14 +201,28 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
       }, requestOptions);
       const functionCallsPackages: any[] = [];
       for await (const chunk of chatCompletion) {
-        if (signal?.aborted) break;
-        const delta = chunk.choices?.[0]?.delta;
+        if (signal?.aborted || isStale()) break;
+        const choice = chunk.choices?.[0];
+        // Usage-only chunks may follow the terminal choice.
+        if (choice?.finish_reason) {
+          finishReason = choice.finish_reason;
+        }
+        const delta = choice?.delta;
         if (!delta) continue;
         if (delta.content) {
-          partialCallback(delta.content);
+          emitPartial(delta.content);
           answer += delta.content;
         }
         if (delta.tool_calls) {
+          for (const tc of delta.tool_calls) {
+            if (
+              typeof tc?.index !== "number" ||
+              !Number.isInteger(tc.index) ||
+              tc.index < 0
+            ) {
+              hasUnindexedToolCall = true;
+            }
+          }
           functionCallsPackages.push(...delta.tool_calls);
         }
       }
@@ -212,13 +234,16 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
         stream: false,
         tools: bf16EnableTools && canCallTools ? llmTools : undefined,
       }, requestOptions);
-      const msg = chatCompletion.choices?.[0]?.message;
+      const choice = chatCompletion.choices?.[0];
+      finishReason = choice?.finish_reason;
+      const msg = choice?.message;
       if (msg) {
         answer = msg.content || "";
-        partialCallback(answer);
+        if (answer) emitPartial(answer);
         // Complete tool calls have no streaming fragment index.
         functionCalls = ((msg.tool_calls as any[]) || []).map(
-          (call: any, i: number) => ({ ...call, index: call.index ?? i }),
+          (call: any, i: number) =>
+            call ? { ...call, index: call.index ?? i } : call,
         );
       }
     }
@@ -230,17 +255,48 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
     return promise;
   }
   if (endIfCancelled()) return promise;
-  if (!bf16EnableTools || !canCallTools) functionCalls = [];
-  const assistantMessage: Message = {
-    role: "assistant",
-    content: answer,
-    tool_calls: isEmpty(functionCalls) ? undefined : functionCalls,
-  };
-  if (isEmpty(functionCalls)) {
-    messages.push(assistantMessage);
+  if (!bf16EnableTools || !canCallTools) {
+    functionCalls = [];
+    hasUnindexedToolCall = false;
+  }
+  const hasToolCalls = !isEmpty(functionCalls) || hasUnindexedToolCall;
+  if (!hasToolCalls) {
+    if (answer) {
+      messages.push({
+        role: "assistant",
+        content: answer,
+      });
+    }
   } else {
+    // A truncated or unconfirmed response can still hold valid JSON for a device action.
+    if (finishReason !== "tool_calls") {
+      console.error(
+        `[BF16] Skipping unconfirmed tool call(s) (finish_reason=${String(finishReason)}). No tools were run.`,
+      );
+      endResolve();
+      endCallback();
+      return promise;
+    }
+    const materializedCalls = Array.from(functionCalls);
+    if (
+      hasUnindexedToolCall ||
+      materializedCalls.length === 0 ||
+      materializedCalls.some((call) => !call?.id || !call.function?.name)
+    ) {
+      console.error(
+        "[BF16] Skipping incomplete tool call(s). No tools were run.",
+      );
+      endResolve();
+      endCallback();
+      return promise;
+    }
+    const assistantMessage: Message = {
+      role: "assistant",
+      content: answer,
+      tool_calls: materializedCalls,
+    };
     const results = await Promise.all(
-      functionCalls.map(async (call: FunctionCall) => {
+      materializedCalls.map(async (call: FunctionCall) => {
         const {
           function: { arguments: argString, name },
           id,
@@ -248,9 +304,30 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
         if (signal?.aborted || isStale()) {
           return [id, `The turn was cancelled; ${name} was not run.`];
         }
-        let args: Record<string, any> = {};
+        if (typeof argString !== "string" || argString.trim() === "") {
+          console.error(
+            `[BF16] Missing or empty arguments for function ${name}:`,
+            argString,
+          );
+          return [
+            id,
+            `Error: the arguments for ${name} are missing or empty. The tool was not run.`,
+          ];
+        }
+        let args: Record<string, any>;
         try {
-          args = JSON.parse(argString || "{}");
+          const parsed = JSON.parse(argString);
+          if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+            console.error(
+              `[BF16] Non-object arguments for function ${name}:`,
+              argString,
+            );
+            return [
+              id,
+              `Error: the arguments for ${name} must be a JSON object. The tool was not run.`,
+            ];
+          }
+          args = parsed;
         } catch (err: any) {
           // Never run a tool on malformed arguments: report it to the model.
           console.error(
@@ -262,9 +339,12 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
             `Error: the arguments for ${name} are not valid JSON (${err?.message}). The tool was not run.`,
           ];
         }
-        const func = llmFuncMap[name! as string];
-        invokeFunctionCallback?.(name! as string);
+        const func =
+          name && Object.prototype.hasOwnProperty.call(llmFuncMap, name)
+            ? llmFuncMap[name]
+            : undefined;
         if (func) {
+          invokeFunctionCallback?.(name! as string);
           return [
             id,
             await func(args)
@@ -287,7 +367,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
       }),
     );
 
-    console.log("[BF16] call results: ", formatToolResultsForLog(results, functionCalls));
+    console.log("[BF16] call results: ", formatToolResultsForLog(results, materializedCalls));
     const newMessages: Message[] = results.map(([id, result]: any) => ({
       role: "tool",
       content: result as string,
@@ -314,11 +394,11 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
       messages.push({ role: "assistant", content: responseContent });
       await stimulateStreamResponse({
         content: responseContent,
-        partialCallback,
+        partialCallback: emitPartial,
         endResolve,
         endCallback,
       });
-      return;
+      return promise;
     }
 
     // The call and its results are already in history.

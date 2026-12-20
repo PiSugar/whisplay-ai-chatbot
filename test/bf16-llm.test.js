@@ -78,7 +78,15 @@ const runTurn = async (provider, content, signal) => {
   return { ends, text };
 };
 
-const completion = (message) => ({ choices: [{ message: { role: "assistant", ...message } }] });
+const completion = (message, ...rest) => {
+  const finishReason =
+    rest.length > 0 ? rest[0] : message.tool_calls?.length ? "tool_calls" : "stop";
+  const choice = { message: { role: "assistant", ...message } };
+  if (finishReason !== undefined) {
+    choice.finish_reason = finishReason;
+  }
+  return { choices: [choice] };
+};
 const call = (id, name, args = {}) => ({
   id,
   type: "function",
@@ -300,6 +308,7 @@ for (const useStream of [false, true]) {
         if (!useStream) return completion({ content: "", tool_calls: [toolCall] });
         return (async function* () {
           yield { choices: [{ delta: { tool_calls: [{ index: 0, ...toolCall }] } }] };
+          yield { choices: [{ delta: {}, finish_reason: "tool_calls" }] };
         })();
       }
       if (!useStream) return completion({ content: "Hello." });
@@ -363,6 +372,7 @@ for (const useStream of [false, true]) {
         if (!useStream) return completion({ content: "", tool_calls: [toolCall] });
         return (async function* () {
           yield { choices: [{ delta: { tool_calls: [{ index: 0, ...toolCall }] } }] };
+          yield { choices: [{ delta: {}, finish_reason: "tool_calls" }] };
         })();
       }
       return reply(`Answer ${n}.`);
@@ -581,4 +591,258 @@ test("BF16 registers as a builtin LLM plugin and App Studio coding provider", as
   assert.equal(typeof activated.chatWithLLMStream, "function");
   assert.equal(typeof activated.resetChatHistory, "function");
   assert.equal(typeof activated.summaryTextWithLLM, "function");
+});
+
+test("streamed tool fragments run once when confirmed with finish_reason=tool_calls", async () => {
+  const provider = loadProvider(true);
+  respond = async (_params, n) => {
+    if (n === 1) {
+      return (async function* () {
+        yield {
+          choices: [{
+            delta: {
+              tool_calls: [{
+                index: 0,
+                id: "call_stream_ok",
+                type: "function",
+                function: { name: "bf16TestSuccess", arguments: '{"volume":' },
+              }],
+            },
+          }],
+        };
+        yield {
+          choices: [{
+            delta: {
+              tool_calls: [{ index: 0, function: { arguments: " 3}" } }],
+            },
+          }],
+        };
+        yield { choices: [{ delta: {}, finish_reason: "tool_calls" }] };
+        yield { choices: [] }; // Optional trailing usage chunk.
+      })();
+    }
+    return (async function* () {
+      yield { choices: [{ delta: { content: "Done." }, finish_reason: null }] };
+      yield { choices: [{ delta: {}, finish_reason: "stop" }] };
+    })();
+  };
+
+  const result = await runTurn(provider, "set volume to 3");
+  assert.equal(result.ends, 1);
+  assert.equal(result.text, "Done.");
+  assert.deepEqual(toolCalls, [["bf16TestSuccess", { volume: 3 }]]);
+  assertValidToolOrder(requests[1].messages);
+});
+
+for (const useStream of [false, true]) {
+  const mode = useStream ? "streaming" : "non-streaming";
+  for (const reason of ["length", "content_filter", "stop", null, undefined]) {
+    for (const [label, rawArgs] of [
+      ["valid JSON args", '{"volume": 3}'],
+      ["empty args", ""],
+      ["malformed JSON args", '{"volume":'],
+    ]) {
+      test(`${mode} skips tool dispatch without finish_reason=tool_calls (${String(reason)}, ${label})`, async () => {
+        const provider = loadProvider(useStream);
+        const toolCall = {
+          id: "call_trunc",
+          type: "function",
+          function: { name: "bf16TestSuccess", arguments: rawArgs },
+        };
+        respond = async (_params, n) => {
+          if (n === 1) {
+            if (!useStream) {
+              return completion({ content: "", tool_calls: [toolCall] }, reason);
+            }
+            return (async function* () {
+              yield {
+                choices: [{
+                  delta: { tool_calls: [{ index: 0, ...toolCall }] },
+                  finish_reason: null,
+                }],
+              };
+              if (reason !== undefined) {
+                yield { choices: [{ delta: {}, finish_reason: reason }] };
+              }
+            })();
+          }
+          if (!useStream) return completion({ content: "Next reply." });
+          return (async function* () {
+            yield { choices: [{ delta: { content: "Next reply." } }] };
+          })();
+        };
+
+        const truncated = await runTurn(provider, "turn it up");
+        assert.equal(truncated.ends, 1);
+        assert.deepEqual(toolCalls, []);
+        assert.equal(requests.length, 1);
+
+        // History remains clean with no dangling tool_calls message.
+        const next = await runTurn(provider, "hello");
+        assert.equal(next.ends, 1);
+        assert.equal(next.text, "Next reply.");
+        assert.ok(!requests[1].messages.some((m) => m.tool_calls || m.role === "tool"));
+      });
+    }
+  }
+}
+
+for (const useStream of [false, true]) {
+  const mode = useStream ? "streaming" : "non-streaming";
+  for (const [label, rawArgs] of [
+    ["empty string", ""],
+    ["whitespace", "   "],
+    ["missing arguments", undefined],
+    ["malformed JSON", '{"volume": 1'],
+    ["JSON null", "null"],
+    ["JSON array", "[]"],
+  ]) {
+    test(`${mode} rejects ${label} tool arguments without running the tool`, async () => {
+      const provider = loadProvider(useStream);
+      const fn = rawArgs === undefined
+        ? { name: "bf16TestSuccess" }
+        : { name: "bf16TestSuccess", arguments: rawArgs };
+      const toolCall = { id: "call_invalid_args", type: "function", function: fn };
+      respond = async (_params, n) => {
+        if (n === 1) {
+          if (!useStream) {
+            return completion({ content: "", tool_calls: [toolCall] }, "tool_calls");
+          }
+          return (async function* () {
+            yield {
+              choices: [{
+                delta: { tool_calls: [{ index: 0, ...toolCall }] },
+                finish_reason: null,
+              }],
+            };
+            yield { choices: [{ delta: {}, finish_reason: "tool_calls" }] };
+          })();
+        }
+        if (!useStream) return completion({ content: "Please retry." });
+        return (async function* () {
+          yield { choices: [{ delta: { content: "Please retry." } }] };
+        })();
+      };
+
+      const result = await runTurn(provider, "increase volume");
+      assert.equal(result.ends, 1);
+      assert.equal(result.text, "Please retry.");
+      assert.deepEqual(toolCalls, []);
+      assert.equal(requests.length, 2);
+      const toolResult = requests[1].messages.find((m) => m.role === "tool");
+      assert.equal(toolResult.tool_call_id, "call_invalid_args");
+      assert.match(toolResult.content, /not run/);
+    });
+  }
+}
+
+for (const useStream of [false, true]) {
+  const mode = useStream ? "streaming" : "non-streaming";
+  test(`${mode} skips incomplete tool calls missing id or name`, async () => {
+    const provider = loadProvider(useStream);
+    const incomplete = { id: "", type: "function", function: { name: "bf16TestSuccess", arguments: "{}" } };
+    respond = async () => {
+      if (!useStream) {
+        return completion({ content: "", tool_calls: [incomplete] }, "tool_calls");
+      }
+      return (async function* () {
+        yield { choices: [{ delta: { tool_calls: [{ index: 0, ...incomplete }] } }] };
+        yield { choices: [{ delta: {}, finish_reason: "tool_calls" }] };
+      })();
+    };
+
+    const result = await runTurn(provider, "increase volume");
+    assert.equal(result.ends, 1);
+    assert.deepEqual(toolCalls, []);
+    assert.equal(requests.length, 1);
+  });
+}
+
+test("aborting after the first five words of a direct tool reply stops further text and ends once", async (t) => {
+  const provider = loadProvider(true);
+  llmFuncMap.bf16TestDirectLong = async () => {
+    toolCalls.push(["bf16TestDirectLong", {}]);
+    return "[response]one two three four five six seven eight";
+  };
+  t.after(() => {
+    delete llmFuncMap.bf16TestDirectLong;
+  });
+  respond = async () => (async function* () {
+    yield {
+      choices: [{
+        delta: {
+          tool_calls: [{
+            index: 0,
+            id: "call_direct_abort",
+            type: "function",
+            function: { name: "bf16TestDirectLong", arguments: "{}" },
+          }],
+        },
+      }],
+    };
+    yield { choices: [{ delta: {}, finish_reason: "tool_calls" }] };
+  })();
+
+  const controller = new AbortController();
+  const chunks = [];
+  let ends = 0;
+  await chatTurn.run(controller.signal, () =>
+    provider.chatWithLLMStream(
+      [{ role: "user", content: "say a long reply" }],
+      (partial) => {
+        chunks.push(partial);
+        controller.abort();
+      },
+      () => {
+        ends += 1;
+      },
+    ),
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(chunks, ["one two three four five"]);
+  assert.equal(ends, 1);
+  assert.equal(requests.length, 1);
+});
+
+test("superseding a turn during a direct tool reply suppresses further text and ends once", async (t) => {
+  const provider = loadProvider(false);
+  llmFuncMap.bf16TestDirectSuperseded = async () => {
+    return "[response]one two three four five six seven eight";
+  };
+  t.after(() => {
+    delete llmFuncMap.bf16TestDirectSuperseded;
+  });
+  respond = async (_params, n) =>
+    n === 1
+      ? completion({
+          content: "",
+          tool_calls: [call("call_direct_superseded", "bf16TestDirectSuperseded")],
+        })
+      : completion({ content: "Fresh reply." });
+
+  const oldChunks = [];
+  let oldEnds = 0;
+  let nextTurnPromise = null;
+  const oldTurn = provider.chatWithLLMStream(
+    [{ role: "user", content: "first question" }],
+    (partial) => {
+      oldChunks.push(partial);
+      if (!nextTurnPromise) {
+        nextTurnPromise = runTurn(provider, "second question");
+      }
+    },
+    () => {
+      oldEnds += 1;
+    },
+  );
+
+  await oldTurn;
+  const nextResult = await nextTurnPromise;
+  await new Promise((resolve) => setImmediate(resolve));
+
+  assert.deepEqual(oldChunks, ["one two three four five"]);
+  assert.equal(oldEnds, 1);
+  assert.equal(nextResult.ends, 1);
+  assert.equal(nextResult.text, "Fresh reply.");
 });
