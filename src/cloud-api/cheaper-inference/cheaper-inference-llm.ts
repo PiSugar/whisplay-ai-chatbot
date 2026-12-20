@@ -133,12 +133,16 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
       const options = signal ? { signal } : undefined;
       let content = "";
       let calls: FunctionCall[] = [];
+      let finishReason: string | null | undefined;
       if (useStream) {
         const stream = await client.chat.completions.create({ ...request, stream: true }, options);
         const fragments: FunctionCall[][] = [];
         for await (const chunk of stream) {
           if (cancelled()) return;
-          const delta = chunk.choices?.[0]?.delta;
+          const choice = chunk.choices?.[0];
+          // Usage-only chunks may follow the terminal choice.
+          if (choice?.finish_reason) finishReason = choice.finish_reason;
+          const delta = choice?.delta;
           if (delta?.content) {
             content += delta.content;
             partial(delta.content);
@@ -149,6 +153,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
       } else {
         const reply = await client.chat.completions.create({ ...request, stream: false }, options);
         if (cancelled()) return;
+        finishReason = reply.choices[0]?.finish_reason;
         const message = reply.choices[0]?.message;
         content = message?.content || "";
         if (content) partial(content);
@@ -162,7 +167,10 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
         return;
       }
 
-      // Never dispatch device actions from an incomplete or malformed call.
+      // A truncated response can still contain valid JSON for a device action.
+      if (finishReason !== "tool_calls") {
+        throw new Error("Unconfirmed tool completion. No tools were run.");
+      }
       if (Array.from(calls).some(call => !call?.id || !call.function?.name)) {
         throw new Error("Incomplete tool call.");
       }

@@ -95,6 +95,8 @@ test("streamed tool fragments produce one action and preserve the question durin
       yield { choices: [{ delta: { tool_calls: [
         { index: 0, function: { arguments: "3}" } },
       ] } }] };
+      yield { choices: [{ delta: {}, finish_reason: "tool_calls" }] };
+      yield { choices: [] }; // Optional usage chunk.
     } else {
       yield { choices: [{ delta: { content: "Done." } }] };
     }
@@ -113,7 +115,7 @@ test("a cancelled reply cannot change device state or emit text", async () => {
   const controller = new AbortController();
   respond = async () => {
     controller.abort();
-    return { choices: [{ message: { content: "Done.", tool_calls: [
+    return { choices: [{ finish_reason: "tool_calls", message: { content: "Done.", tool_calls: [
       { id: "late", type: "function", function: { name: "testVolume", arguments: "{}" } },
     ] } }] };
   };
@@ -125,7 +127,7 @@ test("a cancelled reply cannot change device state or emit text", async () => {
 test("invalid tool arguments are returned to the model without running the action", async () => {
   const provider = load();
   respond = async n => n === 1
-    ? { choices: [{ message: { tool_calls: [
+    ? { choices: [{ finish_reason: "tool_calls", message: { tool_calls: [
         { id: "bad", type: "function", function: { name: "testVolume", arguments: '{"level":' } },
       ] } }] }
     : { choices: [{ message: { content: "Try again." } }] };
@@ -133,3 +135,29 @@ test("invalid tool arguments are returned to the model without running the actio
   assert.equal(calls.length, 0);
   assert.match(requests[1].body.messages.at(-1).content, /not run/);
 });
+
+for (const stream of [true, false]) {
+  const mode = stream ? "streaming" : "non-streaming";
+  for (const reason of ["length", "content_filter", "stop", null]) {
+    test(`${mode} ignores tool calls without confirmed completion (${reason})`, async () => {
+      const provider = load({ stream });
+      const call = {
+        id: "volume", type: "function",
+        function: { name: "testVolume", arguments: '{"level":3}' },
+      };
+      respond = n => {
+        assert.equal(n, 1);
+        if (!stream) {
+          return { choices: [{ message: { tool_calls: [call] }, finish_reason: reason }] };
+        }
+        return (async function* () {
+          yield { choices: [{ delta: { tool_calls: [{ ...call, index: 0 }] }, finish_reason: null }] };
+          if (reason) yield { choices: [{ delta: {}, finish_reason: reason }] };
+        })();
+      };
+      assert.equal(await ask(provider), "");
+      assert.deepEqual(calls, []);
+      assert.equal(requests.length, 1);
+    });
+  }
+}
