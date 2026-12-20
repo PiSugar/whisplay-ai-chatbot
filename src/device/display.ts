@@ -16,8 +16,8 @@ import dotEnv from "dotenv";
 dotEnv.config();
 
 const USB_CAMERA_CHECK_INTERVAL_MS = 500;
-const DOUBLE_CLICK_WINDOW_MS = 800;
-const DOUBLE_CLICK_MAX_PRESS_MS = 350;
+const DOUBLE_CLICK_WINDOW_MS = 1500;
+const DOUBLE_CLICK_MAX_PRESS_MS = 650;
 
 type ShutdownHandler = () => void | Promise<void>;
 const shutdownHandlers = new Set<ShutdownHandler>();

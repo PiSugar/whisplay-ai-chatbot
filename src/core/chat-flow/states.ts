@@ -56,7 +56,7 @@ import { detectHatModel } from "../../utils/hat-detect";
 import { VOICE_PCM_SAMPLE_RATE } from "../../utils/pcm-wav";
 
 const isHatPlus = detectHatModel() === "hat-plus";
-const MIN_PUSH_TO_TALK_MS = 500;
+const MIN_PUSH_TO_TALK_MS = 700;
 const STREAM_FINAL_TIMEOUT_MS = 3000;
 // The streaming capture is mono signed 16-bit PCM.
 const MIN_CAPTURE_BYTES = VOICE_PCM_SAMPLE_RATE * 2 * MIN_PUSH_TO_TALK_MS / 1000;
