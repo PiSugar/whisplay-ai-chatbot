@@ -69,6 +69,7 @@ def diagnose_camera() -> int:
         return 0 if enabled else 1
 
     usb_device = os.getenv("USB_CAMERA_DEVICE", "").strip()
+    requested_backend = "usb" if usb_device else "picamera2"
     backend = f"USB ({usb_device})" if usb_device else "Raspberry Pi camera"
     print(f"[Camera] Backend: {backend}")
     error = camera_setup_error(usb_device)
@@ -96,6 +97,18 @@ def diagnose_camera() -> int:
         print("[Camera] Camera daemon not reachable. Restart the chatbot after enabling the camera.")
         return 1
     else:
+        if status.get("ok"):
+            active_backend = status.get("backend")
+            active_device = status.get("usb_device")
+            if active_backend not in ("usb", "picamera2") or not isinstance(active_device, str):
+                print("[Camera] Cannot verify the active camera with this daemon. "
+                      "Upgrade and restart the camera daemon, then rerun diagnostics.")
+                return 1
+            if (active_backend, active_device) != (requested_backend, usb_device):
+                active = f"USB ({active_device})" if active_backend == "usb" else "Raspberry Pi camera"
+                print(f"[Camera] Camera daemon is using {active}, but configuration requests {backend}. "
+                      "Restart the chatbot or camera daemon after changing the configuration.")
+                return 1
         if not status.get("ok") or status.get("ready") is False:
             print(f"[Camera] Daemon not ready: {status.get('error') or 'check the chatbot log'}")
             return 1
@@ -317,6 +330,8 @@ class SharedCameraService:
                 "ok": True, "stream_ref_count": active, "ready": error is None,
                 "error": error, "last_error": last_error,
                 "usb_rotation": self.usb_rotation,
+                "backend": "usb" if self.usb_device else "picamera2",
+                "usb_device": self.usb_device,
             }
 
         if cmd == "set_usb_rotation":
