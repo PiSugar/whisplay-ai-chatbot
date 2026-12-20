@@ -346,6 +346,15 @@ export function registerLLMPlugins(): void {
   } as LLMPlugin);
 
   pluginRegistry.register({
+    name: "cheaper-inference",
+    displayName: "Cheaper Inference LLM",
+    version: "1.0.0",
+    type: "llm",
+    description: "Cheaper Inference (OpenAI-compatible)",
+    activate: () => require("../../cloud-api/cheaper-inference/cheaper-inference-llm").default,
+  } as LLMPlugin);
+
+  pluginRegistry.register({
     name: "bf16",
     displayName: "BF16 LLM",
     version: "1.0.0",

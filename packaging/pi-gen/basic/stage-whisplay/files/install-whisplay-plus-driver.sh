@@ -10,7 +10,7 @@ if ! apt-get install -y raspberrypi-kernel-headers; then
 fi
 
 # Match the upstream HAT+ release image's panel driver and aggregate overlay.
-revision="${WHISPLAY_DRIVER_REF:-b29d38cd7538d33a783c9b33618010c57a53a407}"
+revision="${WHISPLAY_DRIVER_REF:-main}"
 git -C "$source_dir" init -q
 git -C "$source_dir" fetch --depth 1 https://github.com/PiSugar/whisplay-plus.git "$revision"
 git -C "$source_dir" checkout --detach FETCH_HEAD
@@ -63,15 +63,3 @@ EOF
 if [ -f /etc/xdg/labwc/rc.xml ]; then
   sed -i '/Goodix Capacitive TouchScreen/ s/mouseEmulation="yes"/mouseEmulation="no"/g' /etc/xdg/labwc/rc.xml
 fi
-
-cat > /etc/asound.conf <<'EOF'
-pcm.!default {
-    type plug
-    slave.pcm "whisplaysound"
-}
-
-ctl.!default {
-    type hw
-    card whisplaysound
-}
-EOF

@@ -57,12 +57,20 @@ check_file /etc/cloud/cloud.cfg
 check_file /usr/bin/nmcli
 check_file /etc/polkit-1/rules.d/49-whisplay-networkmanager.rules
 check_file /etc/asound.conf
+sudo cmp "$deploy/../stage-whisplay/files/asound.conf" "$root/etc/asound.conf"
+sudo cmp "$deploy/../stage-whisplay/files/alsa-release" "$root/etc/whisplay-image/alsa-release"
 sudo grep -qxF "WHISPLAY_IMAGE_MODEL=$IMAGE_MODEL" "$root/etc/whisplay-image/basic-release"
 sudo grep -qxF "WHISPLAY_IMAGE_PROFILE=$PROFILE" "$root/etc/whisplay-image/basic-release"
 sudo grep -qxF "WHISPLAY_CHATBOT_REVISION=$GITHUB_SHA" "$root/etc/whisplay-image/basic-release"
 sudo grep -qxF "WHISPLAY_DRIVER_VERSION=$driver_ref" "$root/etc/whisplay-image/driver-release"
 sudo grep -qxF "WHISPLAY_HAT_MODEL=$IMAGE_MODEL" "$root/home/pi/whisplay-ai-chatbot/.env"
 sudo grep -q 'whisplaysound' "$root/etc/asound.conf"
+# All Raspberry Pi images must route playback through the driver's 48 kHz mixer.
+sudo grep -qxF 'pcm.playback {' "$root/etc/asound.conf"
+sudo grep -Eq '^[[:space:]]+playback\.pcm "playback"$' "$root/etc/asound.conf"
+sudo grep -Eq '^[[:space:]]+slave\.pcm "dmixed"$' "$root/etc/asound.conf"
+sudo sed -n '/^pcm\.dmixed {$/,/^}$/p' "$root/etc/asound.conf" |
+  grep -E '^[[:space:]]+rate 48000$' >/dev/null
 if [ "$PROFILE" = basic ]; then
   check_file /etc/systemd/system/whisplay-expand-rootfs.service
   check_file /usr/local/sbin/whisplay-expand-rootfs
@@ -121,7 +129,20 @@ else
     sudo grep -qxF 'Exec=/usr/local/bin/whisplay-offline-launch desktop' \
       "$root/home/pi/.config/autostart/whisplay-ai-chatbot.desktop"
   fi
-  check_file /usr/share/applications/whisplay-ai-chatbot.desktop
+  app=/usr/share/applications/whisplay-ai-chatbot.desktop
+  shortcut=/home/pi/Desktop/whisplay-ai-chatbot.desktop
+  check_file "$app"
+  sudo test -x "$root$shortcut"
+  sudo grep -qxF 'Type=Application' "$root$app"
+  sudo cmp "$root$app" "$root$shortcut"
+  pcmanfm_config="$(sudo sed -n '/^\[config\]$/,/^\[/p' "$root/home/pi/.config/pcmanfm/default/pcmanfm.conf")"
+  grep -qxF 'single_click=1' <<< "$pcmanfm_config"
+  grep -qxF 'quick_exec=0' <<< "$pcmanfm_config"
+  if [ "$PROFILE" = offline ]; then
+    sudo cmp "$root$app" "$root/home/pi/.config/autostart/whisplay-ai-chatbot.desktop"
+  else
+    sudo grep -qxF 'Exec=/home/pi/whisplay-ai-chatbot/scripts/launch-hat-plus-app.sh' "$root$app"
+  fi
   panel_config="$(sudo sed -n '/^\[panel\]$/,/^\[/p' "$root/etc/xdg/wf-panel-pi/wf-panel-pi.ini")"
   grep -Eq '^widgets_left=batt([[:space:]]|$)' <<< "$panel_config"
   if grep -Eq '^widgets_right=([[:graph:]]+[[:space:]]+)*batt([[:space:]]|$)' <<< "$panel_config"; then

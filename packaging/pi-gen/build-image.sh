@@ -21,13 +21,34 @@ if [ "$profile" = offline ]; then
 fi
 
 case "$model" in
-  hat) driver_ref="${WHISPLAY_HAT_DRIVER_VERSION:?}" ;;
-  hat-plus) driver_ref="${WHISPLAY_PLUS_DRIVER_VERSION:?}" ;;
+  hat)
+    driver_ref="${WHISPLAY_HAT_DRIVER_VERSION:?}"
+    alsa_repo=Whisplay
+    alsa_path=audio/whisplay-soundcard/configs/asound.conf
+    alsa_revision="${WHISPLAY_HAT_ALSA_REVISION:-}"
+    ;;
+  hat-plus)
+    driver_ref="${WHISPLAY_PLUS_DRIVER_VERSION:?}"
+    alsa_repo=whisplay-plus
+    alsa_path=sound/asound.conf
+    alsa_revision="${WHISPLAY_PLUS_ALSA_REVISION:-}"
+    ;;
 esac
+# Standalone builds do not run the release workflow's prepare job.
+if [ -z "$alsa_revision" ]; then
+  alsa_revision="$(git ls-remote --exit-code "https://github.com/PiSugar/$alsa_repo.git" refs/heads/main | cut -f1)"
+fi
+[[ "$alsa_revision" =~ ^[0-9a-f]{40}$ ]] || { echo "Invalid ALSA revision for $alsa_repo" >&2; exit 1; }
 u_boot_version="${WHISPLAY_UBOOT_VERSION:?}"
 
 git -C "$pigen_dir" apply "$packaging_dir/pi-gen-docker.patch"
 cp -R "$packaging_dir/basic/stage-whisplay" "$pigen_dir/"
+files="$pigen_dir/stage-whisplay/files"
+echo "Using ALSA profile from $alsa_repo@$alsa_revision"
+curl -fsSL --retry 3 --retry-all-errors --connect-timeout 10 --max-time 40 -o "$files/asound.conf" \
+  "https://raw.githubusercontent.com/PiSugar/$alsa_repo/$alsa_revision/$alsa_path"
+grep -qxF 'pcm.playback {' "$files/asound.conf"
+printf 'WHISPLAY_ALSA_REVISION=%s\n' "$alsa_revision" > "$files/alsa-release"
 if [ "$profile" = offline ]; then
   cp -R "$packaging_dir/offline" "$pigen_dir/stage-whisplay/02-offline"
 fi

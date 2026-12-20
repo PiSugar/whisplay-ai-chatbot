@@ -14,7 +14,8 @@ is_project_running() {
         if [[ "$cwd" == "$PROJECT_DIR" ]]; then
             return 0
         fi
-    done < <(pgrep -u "$(id -u)" -f '(^|/)bash( |.*/)run_chatbot\.sh' || true)
+    # Match the script argument, never a mention inside a bash -c command.
+    done < <(pgrep -u "$(id -u)" -f '^([^[:space:]]*/)?bash ([^-].*/)?run_chatbot\.sh( |$)' || true)
     return 1
 }
 

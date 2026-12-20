@@ -1,6 +1,7 @@
 #!/bin/bash -e
 
 install -d "${ROOTFS_DIR}/usr/local/lib/whisplay-image"
+install -m 0644 ../files/asound.conf ../files/alsa-release "${ROOTFS_DIR}/usr/local/lib/whisplay-image/"
 case "${WHISPLAY_IMAGE_MODEL:-hat}" in
   hat)
     install -m 0755 ../files/install-whisplay-driver.sh "${ROOTFS_DIR}/usr/local/lib/whisplay-image/"
