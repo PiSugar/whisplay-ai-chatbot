@@ -8,6 +8,7 @@ process.env.CONTEXT_AUTO_COMPACT_ENABLED = "false";
 
 // Replace the OpenAI client with a scripted one before the provider loads.
 const requests = [];
+const requestOptions = [];
 let respond = async () => {
   throw new Error("no response scripted");
 };
@@ -18,8 +19,9 @@ require.cache[require.resolve("openai")].exports = {
     constructor() {
       this.chat = {
         completions: {
-          create: async (params) => {
+          create: async (params, options) => {
             requests.push(JSON.parse(JSON.stringify(params)));
+            requestOptions.push(options);
             return respond(params, requests.length);
           },
         },
@@ -29,6 +31,7 @@ require.cache[require.resolve("openai")].exports = {
 };
 
 const { llmFuncMap } = require("../dist/config/llm-tools");
+const { chatTurn } = require("../dist/cloud-api/chat-turn");
 const toolCalls = [];
 llmFuncMap.requestyTestDirect = async (args) => {
   toolCalls.push(["requestyTestDirect", args]);
@@ -47,6 +50,7 @@ const loadProvider = (useStream, maxMessages = 0) => {
   const provider = require(providerPath).default;
   provider.resetChatHistory();
   requests.length = 0;
+  requestOptions.length = 0;
   toolCalls.length = 0;
   return provider;
 };
@@ -170,4 +174,59 @@ test("a rejected streaming request finishes the turn once", async () => {
   };
   const failed = await runTurn(provider, "hello");
   assert.equal(failed.ends, 1);
+});
+
+for (const useStream of [true, false]) {
+  test(`${useStream ? "streaming" : "non-streaming"} request carries the turn's abort signal`, async () => {
+    const provider = loadProvider(useStream);
+    const controller = new AbortController();
+    respond = async () =>
+      useStream
+        ? (async function* () {
+            yield { choices: [{ delta: { content: "Hi." } }] };
+          })()
+        : completion({ content: "Hi." });
+
+    const result = await chatTurn.run(controller.signal, () => runTurn(provider, "hello"));
+    assert.equal(result.text, "Hi.");
+    assert.equal(requestOptions[0].signal, controller.signal);
+  });
+}
+
+test("an interrupted turn does not run the tools of the reply that was still in flight", async () => {
+  const provider = loadProvider(false);
+  const controller = new AbortController();
+  respond = async () => {
+    controller.abort();
+    return completion({ content: "", tool_calls: [call("late", "requestyTestSuccess", { i: 0 })] });
+  };
+
+  const result = await chatTurn.run(controller.signal, () => runTurn(provider, "do it"));
+  assert.equal(result.ends, 1);
+  assert.equal(result.text, "");
+  assert.deepEqual(toolCalls, []);
+  assert.equal(requests.length, 1);
+});
+
+test("an interruption during a tool call stops before the next round and keeps the history paired", async () => {
+  const provider = loadProvider(false);
+  const controller = new AbortController();
+  llmFuncMap.requestyTestSlow = async () => {
+    controller.abort();
+    return "[success]ok";
+  };
+  respond = async (_params, n) =>
+    n === 1
+      ? completion({ content: "", tool_calls: [call("call_1", "requestyTestSlow")] })
+      : completion({ content: "Never asked." });
+
+  const interrupted = await chatTurn.run(controller.signal, () => runTurn(provider, "do it"));
+  assert.equal(interrupted.ends, 1);
+  assert.equal(requests.length, 1);
+
+  await runTurn(provider, "next");
+  const history = requests[1].messages;
+  const at = history.findIndex((m) => m.tool_calls?.[0]?.id === "call_1");
+  assert.ok(at > 0);
+  assert.equal(history[at + 1].tool_call_id, "call_1");
 });

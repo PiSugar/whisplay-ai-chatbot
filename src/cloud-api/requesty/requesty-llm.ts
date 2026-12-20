@@ -26,6 +26,7 @@ import {
   stimulateStreamResponse,
 } from "../../config/common";
 import { compactMessagesForContextWindow } from "../context-window";
+import { chatTurn } from "../chat-turn";
 
 dotenv.config();
 
@@ -101,6 +102,9 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
   turnPhoto?: TurnPhoto,
 ): Promise<void> => {
   const canCallTools = toolCallRounds < maxToolRounds;
+  // Aborted when the user interrupts this turn or a newer question replaces it.
+  const signal = chatTurn.getStore();
+  const requestOptions = signal ? { signal } : undefined;
   if (!requesty) {
     console.error("[Requesty] API key is not set.");
     endCallback();
@@ -156,7 +160,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
         messages: requestMessages as any,
         stream: true,
         tools: requestyEnableTools && canCallTools ? llmTools : undefined,
-      });
+      }, requestOptions);
       const functionCallsPackages: any[] = [];
       for await (const chunk of chatCompletion) {
         const delta = chunk.choices?.[0]?.delta;
@@ -176,7 +180,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
         messages: requestMessages as any,
         stream: false,
         tools: requestyEnableTools && canCallTools ? llmTools : undefined,
-      });
+      }, requestOptions);
       const msg = chatCompletion.choices?.[0]?.message;
       if (msg) {
         answer = msg.content || "";
@@ -188,7 +192,15 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
       }
     }
   } catch (error: any) {
-    console.log("[Requesty] Error during chat completion:", error?.message);
+    if (!signal?.aborted) {
+      console.log("[Requesty] Error during chat completion:", error?.message);
+    }
+    endResolve();
+    endCallback();
+    return promise;
+  }
+  // An interrupted turn must not run tools or start another round.
+  if (signal?.aborted) {
     endResolve();
     endCallback();
     return promise;
@@ -247,6 +259,14 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
       content: result as string,
       tool_call_id: id as string,
     }));
+
+    if (signal?.aborted) {
+      // Keep the tool call paired with its results for the next turn.
+      messages.push(...newMessages);
+      endResolve();
+      endCallback();
+      return promise;
+    }
 
     const describeMessage = newMessages.find((msg) =>
       msg.content.startsWith(ToolReturnTag.Response),
