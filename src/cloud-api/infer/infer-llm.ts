@@ -190,6 +190,8 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
   const requestOptions = signal ? { signal } : undefined;
   let answer = "";
   let functionCalls: FunctionCall[] = [];
+  // Tools run only when the model confirms its calls are complete.
+  let finishReason: string | null | undefined;
   try {
     if (inferUseStream) {
       const chatCompletion = await infer.chat.completions.create({
@@ -200,8 +202,11 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
       }, requestOptions);
       const functionCallsPackages: any[] = [];
       for await (const chunk of chatCompletion) {
-        if (signal?.aborted) break;
-        const delta = chunk.choices?.[0]?.delta;
+        if (signal?.aborted || isStale()) break;
+        const choice = chunk.choices?.[0];
+        // A usage-only chunk may follow the one that carries finish_reason.
+        if (choice?.finish_reason) finishReason = choice.finish_reason;
+        const delta = choice?.delta;
         if (!delta) continue;
         if (delta.content) {
           partialCallback(delta.content);
@@ -219,6 +224,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
         stream: false,
         tools: inferEnableTools && canCallTools ? llmTools : undefined,
       }, requestOptions);
+      finishReason = chatCompletion.choices?.[0]?.finish_reason;
       const msg = chatCompletion.choices?.[0]?.message;
       if (msg) {
         answer = msg.content || "";
@@ -238,6 +244,21 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
   }
   if (endIfCancelled()) return promise;
   if (!inferEnableTools || !canCallTools) functionCalls = [];
+  // A truncated or filtered response can still hold tool calls that parse as
+  // valid JSON. Without a confirmed completion, no device action runs.
+  if (
+    !isEmpty(functionCalls) &&
+    (finishReason !== "tool_calls" ||
+      functionCalls.some((call) => !call?.id || !call.function?.name))
+  ) {
+    console.error(
+      `[Infer] Tool calls were not confirmed complete (finish_reason: ${finishReason}). No tools were run.`,
+    );
+    if (answer) messages.push({ role: "assistant", content: answer });
+    endResolve();
+    endCallback();
+    return promise;
+  }
   const assistantMessage: Message = {
     role: "assistant",
     content: answer,
@@ -255,9 +276,13 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
         if (signal?.aborted || isStale()) {
           return [id, `The turn was cancelled; ${name} was not run.`];
         }
-        let args: Record<string, any> = {};
+        if (!argString) {
+          console.error(`[Infer] Missing arguments for function ${name}`);
+          return [id, `Error: no arguments were sent for ${name}. The tool was not run.`];
+        }
+        let args: Record<string, any>;
         try {
-          args = JSON.parse(argString || "{}");
+          args = JSON.parse(argString);
         } catch (err: any) {
           // Never run a tool on malformed arguments: report it to the model.
           console.error(
@@ -268,6 +293,9 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
             id,
             `Error: the arguments for ${name} are not valid JSON (${err?.message}). The tool was not run.`,
           ];
+        }
+        if (!args || typeof args !== "object" || Array.isArray(args)) {
+          return [id, `Error: ${name} expects a JSON object of arguments. The tool was not run.`];
         }
         const func = llmFuncMap[name! as string];
         invokeFunctionCallback?.(name! as string);
@@ -321,7 +349,10 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
       messages.push({ role: "assistant", content: responseContent });
       await stimulateStreamResponse({
         content: responseContent,
-        partialCallback,
+        // Stop speaking once the turn is interrupted or replaced.
+        partialCallback: (text: string) => {
+          if (!signal?.aborted && !isStale()) partialCallback(text);
+        },
         endResolve,
         endCallback,
       });

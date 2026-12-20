@@ -76,7 +76,9 @@ const runTurn = async (provider, content, signal) => {
   return { ends, text };
 };
 
-const completion = (message) => ({ choices: [{ message: { role: "assistant", ...message } }] });
+const completion = (message, finish_reason = message.tool_calls ? "tool_calls" : "stop") => ({
+  choices: [{ message: { role: "assistant", ...message }, finish_reason }],
+});
 const call = (id, name, args = {}) => ({
   id,
   type: "function",
@@ -298,6 +300,7 @@ for (const useStream of [false, true]) {
         if (!useStream) return completion({ content: "", tool_calls: [toolCall] });
         return (async function* () {
           yield { choices: [{ delta: { tool_calls: [{ index: 0, ...toolCall }] } }] };
+          yield { choices: [{ delta: {}, finish_reason: "tool_calls" }] };
         })();
       }
       return completion({ content: "Hello." });
@@ -356,6 +359,7 @@ for (const useStream of [false, true]) {
         if (!useStream) return completion({ content: "", tool_calls: [toolCall] });
         return (async function* () {
           yield { choices: [{ delta: { tool_calls: [{ index: 0, ...toolCall }] } }] };
+          yield { choices: [{ delta: {}, finish_reason: "tool_calls" }] };
         })();
       }
       return reply(`Answer ${n}.`);
@@ -569,4 +573,90 @@ test("the context window is the route's, else the model's, within the input char
   }
   // The public catalog is read without the API key.
   assert.deepEqual(lookups, Array(3).fill(["https://infer.flow7.org/api/public/catalog", undefined]));
+});
+
+for (const useStream of [false, true]) {
+  const mode = useStream ? "streaming" : "non-streaming";
+  for (const reason of ["length", "content_filter", "stop", null]) {
+    test(`${mode} runs no tool call without a confirmed completion (${reason})`, async () => {
+      const provider = loadProvider(useStream);
+      const toolCall = call("call_cut", "inferTestSuccess", { volume: 3 });
+      respond = async (_params, n) => {
+        assert.equal(n, 1);
+        if (!useStream) return completion({ content: "", tool_calls: [toolCall] }, reason);
+        return (async function* () {
+          yield { choices: [{ delta: { tool_calls: [{ index: 0, ...toolCall }] }, finish_reason: null }] };
+          if (reason) yield { choices: [{ delta: {}, finish_reason: reason }] };
+          yield { choices: [] }; // usage-only chunk
+        })();
+      };
+
+      const result = await runTurn(provider, "turn it up");
+      assert.equal(result.ends, 1);
+      assert.equal(result.text, "");
+      assert.deepEqual(toolCalls, []);
+      assert.equal(requests.length, 1);
+
+      // The unconfirmed call is not left in history.
+      respond = async () => completion({ content: "Hello." });
+      await runTurn(provider, "hello");
+      assert.ok(!requests[1].messages.some((m) => m.tool_calls || m.role === "tool"));
+    });
+  }
+
+  test(`${mode} returns an error instead of running a tool with missing or non-object arguments`, async () => {
+    const provider = loadProvider(useStream);
+    const bad = [
+      { id: "call_empty", type: "function", function: { name: "inferTestSuccess", arguments: "" } },
+      { id: "call_list", type: "function", function: { name: "inferTestSuccess", arguments: "[3]" } },
+    ];
+    respond = async (_params, n) => {
+      if (n > 1) return completion({ content: "Sorry." });
+      if (!useStream) return completion({ content: "", tool_calls: bad });
+      return (async function* () {
+        yield { choices: [{ delta: { tool_calls: bad.map((c, index) => ({ index, ...c })) } }] };
+        yield { choices: [{ delta: {}, finish_reason: "tool_calls" }] };
+      })();
+    };
+
+    const result = await runTurn(provider, "turn it up");
+    assert.equal(result.ends, 1);
+    assert.deepEqual(toolCalls, []);
+    const results = requests[1].messages.filter((m) => m.role === "tool");
+    assert.deepEqual(results.map((m) => m.tool_call_id), ["call_empty", "call_list"]);
+    for (const m of results) assert.match(m.content, /not run/);
+  });
+}
+
+test("an interrupted direct tool reply emits no more text and ends the turn once", async () => {
+  const provider = loadProvider(false);
+  const controller = new AbortController();
+  llmFuncMap.inferTestLongReply = async () =>
+    "[response]one two three four five six seven eight nine ten";
+  respond = async (_params, n) => {
+    assert.equal(n, 1);
+    return completion({ content: "", tool_calls: [call("call_long", "inferTestLongReply")] });
+  };
+
+  let ends = 0;
+  const chunks = [];
+  try {
+    await chatTurn.run(controller.signal, () => provider.chatWithLLMStream(
+      [{ role: "user", content: "tell me" }],
+      (partial) => {
+        if (!partial) return;
+        chunks.push(partial);
+        // The user interrupts after the first five words.
+        controller.abort();
+      },
+      () => {
+        ends += 1;
+      },
+    ));
+    await new Promise((resolve) => setImmediate(resolve));
+  } finally {
+    delete llmFuncMap.inferTestLongReply;
+  }
+  assert.deepEqual(chunks, ["one two three four five"]);
+  assert.equal(ends, 1);
 });
