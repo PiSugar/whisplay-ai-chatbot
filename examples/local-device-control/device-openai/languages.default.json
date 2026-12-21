@@ -1,0 +1,56 @@
+{
+  "zh": {
+    "commands": {
+      "request": ["請關機", "關機", "幫我關機", "請幫我關機", "请关机", "关机", "帮我关机", "请帮我关机"],
+      "confirm": ["確認關機", "确认关机"],
+      "cancel": ["取消關機", "取消关机"]
+    },
+    "replies": {
+      "request": "真的要關機嗎？請在一分鐘內再按住按鈕，說{confirm}。",
+      "expired": "目前沒有等待確認的關機指令。請先說{request}。",
+      "confirm": "已確認，十二秒後關機。再見！",
+      "cancel": "已取消關機。",
+      "executing": "關機已經開始。"
+    },
+    "queries": {
+      "wifi": { "phrases": ["Wi-Fi 狀態", "目前連到哪個 Wi-Fi"], "reply": "目前連接的 Wi-Fi 是 {ssid}，訊號強度是 {signal}%。", "disconnected": "目前沒有連接 Wi-Fi。", "unavailable": "目前無法讀取 Wi-Fi 狀態。", "unknown": "未知" },
+      "device": { "phrases": ["裝置狀態", "查看電量"], "reply": "目前電量 {battery}%，CPU 溫度 {temperature} 度，已開機 {uptime} 分鐘。", "unavailable": "目前無法讀取裝置狀態。", "unknown": "未知" }
+    }
+  },
+  "en": {
+    "commands": {
+      "request": ["shut down", "shutdown", "power off", "please shut down", "please power off"],
+      "confirm": ["confirm shutdown", "confirm shut down"],
+      "cancel": ["cancel shutdown"]
+    },
+    "replies": {
+      "request": "Do you really want to shut down? Press and hold the button again and say {confirm} within one minute.",
+      "expired": "There is no pending shutdown request. Please say {request} first.",
+      "confirm": "Confirmed. Shutting down in twelve seconds. Goodbye!",
+      "cancel": "Shutdown cancelled.",
+      "executing": "Shutdown has already started."
+    },
+    "queries": {
+      "wifi": { "phrases": ["Wi-Fi status", "current Wi-Fi"], "reply": "Connected to {ssid}, with {signal} percent signal strength.", "disconnected": "Wi-Fi is disconnected.", "unavailable": "Wi-Fi status is unavailable.", "unknown": "unknown" },
+      "device": { "phrases": ["device status", "battery status"], "reply": "Battery {battery} percent, CPU temperature {temperature} degrees Celsius, uptime {uptime} minutes.", "unavailable": "Device status is unavailable.", "unknown": "unknown" }
+    }
+  },
+  "ja": {
+    "commands": {
+      "request": ["シャットダウンして", "シャットダウン", "シャットダウンしてください", "電源を切って", "電源を切ってください"],
+      "confirm": ["シャットダウンを確認"],
+      "cancel": ["シャットダウンをキャンセル"]
+    },
+    "replies": {
+      "request": "本当に電源を切りますか？一分以内にもう一度ボタンを押して、{confirm}、と言ってください。",
+      "expired": "確認待ちのシャットダウンはありません。先に{request}、と言ってください。",
+      "confirm": "確認しました。十二秒後に電源を切ります。さようなら。",
+      "cancel": "シャットダウンをキャンセルしました。",
+      "executing": "シャットダウンを開始しました。"
+    },
+    "queries": {
+      "wifi": { "phrases": ["Wi-Fiの状態", "接続中のWi-Fi"], "reply": "接続中のWi-Fiは{ssid}、信号強度は{signal}パーセントです。", "disconnected": "Wi-Fiに接続していません。", "unavailable": "Wi-Fiの状態を取得できません。", "unknown": "不明" },
+      "device": { "phrases": ["デバイスの状態", "バッテリーの状態"], "reply": "バッテリーは{battery}パーセント、CPU温度は{temperature}度、稼働時間は{uptime}分です。", "unavailable": "デバイスの状態を取得できません。", "unknown": "不明" }
+    }
+  }
+}

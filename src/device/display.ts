@@ -11,13 +11,14 @@ import { webAudioBridge } from "./web-audio-bridge";
 import { detectHatPlusSensors, hasHatPlusSpeaker, HatPlusMotion, noAppHardware, playHatPlusTone } from "./hat-plus-app-hardware";
 import { wakeScreen } from "./screen-wake";
 import { detectHatModel, isHatPlusUiEnabled } from "../utils/hat-detect";
+import { getBrightnessForStatus, idleLedOff } from "./brightness-settings";
 import dotEnv from "dotenv";
 
 dotEnv.config();
 
 const USB_CAMERA_CHECK_INTERVAL_MS = 500;
-const DOUBLE_CLICK_WINDOW_MS = 800;
-const DOUBLE_CLICK_MAX_PRESS_MS = 350;
+const DOUBLE_CLICK_WINDOW_MS = 1500;
+const DOUBLE_CLICK_MAX_PRESS_MS = process.env.WHISPLAY_EXTENDED_BUTTON_TIMING === "true" ? 650 : 450;
 
 type ShutdownHandler = () => void | Promise<void>;
 const shutdownHandlers = new Set<ShutdownHandler>();
@@ -64,7 +65,7 @@ export class WhisplayDisplay {
     text_input_enabled: false,
     scroll_speed: 3,
     scroll_sync: undefined,
-    brightness: 100,
+    brightness: getBrightnessForStatus("starting"),
     RGB: "#00FF30",
     battery_color: "#000000",
     battery_level: undefined,
@@ -97,6 +98,7 @@ export class WhisplayDisplay {
   private chatActive = true;
   private chatActiveChangeCallback: (active: boolean) => void = () => {};
   private onCameraCaptureCallback: () => void = () => {};
+  private onCameraCaptureFailureCallback: () => void = () => {};
   private cameraModeRequestCallback: () => void = () => {};
   private cameraShutterRequestCallback: () => void = () => {};
   private cameraBackRequestCallback: () => void = () => {};
@@ -441,7 +443,10 @@ export class WhisplayDisplay {
               this.handleButtonReleasedEvent(true);
             }
             if (json.event === "camera_capture") {
-              this.handleCameraCaptureEvent();
+              this.handleCameraCaptureEvent(json.path || this.currentStatus.capture_image_path);
+            }
+            if (json.event === "camera_capture_failed") {
+              this.handleCameraCaptureFailure(json.path || this.currentStatus.capture_image_path, "Camera hardware returned an error");
             }
             if (json.event === "exit_camera_mode") {
               this.display({ camera_mode: false });
@@ -506,6 +511,10 @@ export class WhisplayDisplay {
 
   onCameraCapture(callback: () => void): void {
     this.onCameraCaptureCallback = callback;
+  }
+
+  onCameraCaptureFailure(callback: () => void): void {
+    this.onCameraCaptureFailureCallback = callback;
   }
 
   onCameraModeRequest(callback: (() => void) | null): void {
@@ -576,7 +585,7 @@ export class WhisplayDisplay {
         return;
       }
       this.currentStatus.text = renderedText;
-      this.sendToDisplay({ text: renderedText, brightness: 100 });
+      this.sendToDisplay({ text: renderedText });
       this.webDisplay?.updateStatus(this.currentStatus);
       this.hatPlusDisplay?.updateStatus(this.currentStatus);
     }, 1000);
@@ -589,6 +598,12 @@ export class WhisplayDisplay {
       "text",
     );
     const normalizedStatus: Partial<Status> = { ...newStatus };
+    const effectiveStatus = normalizedStatus.status ?? this.currentStatus.status;
+    const cameraMode = normalizedStatus.camera_mode ?? this.currentStatus.camera_mode;
+    normalizedStatus.brightness = getBrightnessForStatus(effectiveStatus, cameraMode);
+    if (effectiveStatus === "idle" && !cameraMode && idleLedOff) {
+      normalizedStatus.RGB = "#000000";
+    }
     if (hasTextOverride) {
       const incomingText = `${newStatus.text ?? ""}`;
       if (incomingText.includes("{count}")) {
@@ -660,7 +675,9 @@ export class WhisplayDisplay {
     this.currentStatus.approval_mode = approval_mode;
     
     const changedValuesObj = Object.fromEntries(changedValues);
-    changedValuesObj.brightness = 100;
+    if (changedValues.some(([key]) => key === "brightness")) {
+      console.log(`[Display] Backlight ${brightness}% (${status})`);
+    }
     if (
       isTextChanged &&
       typeof changedValuesObj.text === "string" &&
@@ -707,6 +724,7 @@ export class WhisplayDisplay {
       }
     }
     if (!this.chatActive && !(physical && this.currentStatus.camera_mode)) return;
+    if (this.buttonDown) return;
     this.buttonDown = true;
     this.buttonDownIsPhysical = physical;
     this.buttonPressTimeArray.push(Date.now());
@@ -720,12 +738,19 @@ export class WhisplayDisplay {
       this.hatPlusDisplay?.forwardAppButton(false);
       return;
     }
-    if (this.hatPlusDisplay && (!this.buttonDown || physical !== this.buttonDownIsPhysical)) return;
+    if (!this.buttonDown || physical !== this.buttonDownIsPhysical) return;
     this.buttonDown = false;
     this.buttonReleaseTimeArray.push(Date.now());
     console.log("emit released");
     this.buttonReleasedCallback();
     this.maybeEmitDoubleClick();
+  }
+
+  resetButtonState(): void {
+    this.buttonDown = false;
+    this.buttonDownIsPhysical = false;
+    this.buttonPressTimeArray = [];
+    this.buttonReleaseTimeArray = [];
   }
 
   isButtonDown(): boolean {
@@ -735,7 +760,7 @@ export class WhisplayDisplay {
   private handleCameraCaptureFailure(path: string, error: unknown): void {
     console.error("[Camera] Capture failed:", error);
     if (this.currentStatus.capture_image_path === path && this.currentStatus.camera_shot === "pending") {
-      void this.display({ camera_shot: "live" });
+      this.onCameraCaptureFailureCallback();
     }
   }
 
@@ -858,6 +883,10 @@ export const onAutoListeningChange =
   displayInstance.onAutoListeningChange.bind(displayInstance);
 export const onButtonDoubleClick =
   displayInstance.onButtonDoubleClick.bind(displayInstance);
+export const onCameraCaptureFailure =
+  displayInstance.onCameraCaptureFailure.bind(displayInstance);
+export const resetButtonState =
+  displayInstance.resetButtonState.bind(displayInstance);
 export const onCameraCapture =
   displayInstance.onCameraCapture.bind(displayInstance);
 export const onCameraModeRequest =

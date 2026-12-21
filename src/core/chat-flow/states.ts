@@ -8,6 +8,7 @@ import {
   display,
   getCurrentStatus,
   onCameraCapture,
+  onCameraCaptureFailure,
   onCameraModeRequest,
   onCameraShutterRequest,
   onCameraBackRequest,
@@ -44,6 +45,7 @@ import {
   captureCameraImage,
   showCapturedPhoto,
   exitCameraMode,
+  failCameraCapture,
   handleCameraModePress,
   handleCameraModeRelease,
   onCameraModeExit,
@@ -52,11 +54,12 @@ import {
 import { DEFAULT_EMOJI } from "../../utils";
 import { isMusicPlaying, getCurrentTrackTitle, stopMusicPlayback, startPendingMusicPlayback, onMusicTrackChange, onMusicPlaybackEnd } from "../../device/music-player";
 import { autoSaveExchange, prepareMemoryPrompt } from "../../config/local-memory";
+import { matchLocalCommand } from "../../config/llm-tools";
 import { detectHatModel } from "../../utils/hat-detect";
 import { VOICE_PCM_SAMPLE_RATE } from "../../utils/pcm-wav";
 
 const isHatPlus = detectHatModel() === "hat-plus";
-const MIN_PUSH_TO_TALK_MS = 500;
+const MIN_PUSH_TO_TALK_MS = process.env.WHISPLAY_EXTENDED_BUTTON_TIMING === "true" ? 700 : 500;
 const STREAM_FINAL_TIMEOUT_MS = 3000;
 // The streaming capture is mono signed 16-bit PCM.
 const MIN_CAPTURE_BYTES = VOICE_PCM_SAMPLE_RATE * 2 * MIN_PUSH_TO_TALK_MS / 1000;
@@ -158,6 +161,7 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
     onCameraBackRequest(() => {
       exitCameraMode();
     });
+    onCameraCaptureFailure(failCameraCapture);
     onCameraCapture(() => {
       const { camera_mode, camera_shot, capture_image_path: captureImagePath } = getCurrentStatus();
       if (!camera_mode || camera_shot !== "pending" || !captureImagePath) {
@@ -482,7 +486,8 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
     ctx.musicDisplayText = "";
     ctx.resetToolCallDisplay();
     ctx.answerDisplayText = "";
-    ctx.recordConversationInput?.(ctx.asrText);
+    const localCommand = matchLocalCommand(ctx.asrText);
+    if (!isImMode || !localCommand) ctx.recordConversationInput?.(ctx.asrText);
     display({
       status: "answering...",
       RGB: "#00c8a3",
@@ -492,7 +497,7 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
     ctx.answerAbort = turn;
     const isCurrentAnswer = (): boolean =>
       !turn.signal.aborted && currentAnswerId === ctx.answerId && ctx.currentFlowName === "answer";
-    if (isImMode) {
+    if (isImMode && !localCommand) {
       onButtonPressed(() => listenFromButton(ctx));
       onButtonReleased(noop);
       const prompt: {
@@ -551,13 +556,23 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
     turn.signal.addEventListener("abort", () => resolveLlmDone(), { once: true });
     ctx.partialThinking = "";
     ctx.thinkingSentences = [];
-    Promise.all([
+    (localCommand ? Promise.resolve(null) : Promise.all([
       [() => Promise.resolve().then(() => ""), getSystemPromptWithKnowledge]
       [enableRAG ? 1 : 0](ctx.asrText),
       Promise.resolve().then(() => prepareMemoryPrompt(ctx.asrText)),
-    ])
-      .then(([res, memoryPrompt]: [string, string]) => {
+    ]))
+      .then(async (prepared) => {
         if (!isCurrentAnswer()) return;
+        if (localCommand) {
+          const reply = await localCommand.reply;
+          if (!isCurrentAnswer()) return;
+          trackingPartial(reply);
+          endPartial();
+          resolveLlmDone();
+          return;
+        }
+        if (!prepared) return;
+        const [res, memoryPrompt] = prepared;
         let knowledgePrompt = res;
         if (res) {
           console.log("Retrieved knowledge for RAG:\n", res);
@@ -674,7 +689,7 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
       });
     llmDonePromise.then(() => isCurrentAnswer() ? getPlayEndPromise() : undefined).then(() => {
       if (isCurrentAnswer()) {
-        autoSaveExchange(ctx.asrText, llmResponseText, summaryTextWithLLM);
+        if (!localCommand) autoSaveExchange(ctx.asrText, llmResponseText, summaryTextWithLLM);
         clearPendingCapturedImgForChat();
         display({ image_icon_visible: false });
         if (ctx.wakeSessionActive || ctx.endAfterAnswer) {

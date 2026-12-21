@@ -1,0 +1,64 @@
+--- a/runtime/whisplay.py
++++ b/runtime/whisplay.py
+@@ -5,6 +5,7 @@
+ import os
+ import glob
+ import threading
++import queue
+ import gpiod
+ 
+ # Detect gpiod API version: v1 has LINE_REQ_DIR_OUT; v2 has LineSettings
+@@ -492,6 +493,9 @@
+ 
+         # Start button event listener thread (polling)
+         self._btn_thread_running = True
++        self._button_events = queue.SimpleQueue()
++        self._btn_dispatch_thread = threading.Thread(target=self._dispatch_button_events, daemon=True)
++        self._btn_dispatch_thread.start()
+         self._btn_thread = threading.Thread(target=self._button_monitor, daemon=True)
+         self._btn_thread.start()
+         self._joy_thread = None
+@@ -519,17 +523,27 @@
+                 state = btn_line.get_value()
+                 if state != last_state:
+                     last_state = state
+-                    if state == 1:
+-                        if self.button_press_callback:
+-                            self.button_press_callback()
+-                    else:
+-                        if self.button_release_callback:
+-                            self.button_release_callback()
++                    self._button_events.put((state, time.monotonic()))
+             except Exception:
+                 if self._btn_thread_running:
+                     pass
+             time.sleep(poll_interval)
+ 
++    def _dispatch_button_events(self):
++        """Keep slow display/daemon callbacks out of the GPIO polling thread."""
++        while True:
++            event = self._button_events.get()
++            if event is None or not self._btn_thread_running:
++                return
++            state, captured_at = event
++            print(f"[Button] {'pressed' if state == 1 else 'released'} captured={captured_at:.3f} dispatch_delay_ms={(time.monotonic()-captured_at)*1000:.0f}", flush=True)
++            callback = self.button_press_callback if state == 1 else self.button_release_callback
++            if callback:
++                try:
++                    callback()
++                except Exception as exc:
++                    print(f"[Button] callback failed: {exc}", flush=True)
++
+     def _joystick_monitor(self):
+         """Poll and debounce the active-low five-way Joy switches."""
+         lines = {
+@@ -849,6 +863,9 @@
+         self._btn_thread_running = False
+         if hasattr(self, '_btn_thread') and self._btn_thread:
+             self._btn_thread.join(timeout=2)
++        if hasattr(self, '_btn_dispatch_thread'):
++            self._button_events.put(None)
++            self._btn_dispatch_thread.join(timeout=2)
+         if self._joy_thread:
+             self._joy_thread.join(timeout=2)
+         # Release GPIO resources

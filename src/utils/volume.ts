@@ -1,5 +1,7 @@
 import { execSync } from "child_process";
-import { readFileSync } from "fs";
+import { readFileSync, writeFileSync, renameSync } from "fs";
+import { homedir } from "os";
+import { join } from "path";
 
 const soundCardName = process.env.SOUND_CARD_NAME || "";
 const detectWhisplaySoundCardRef = (): string => {
@@ -118,10 +120,20 @@ export const getCurrentLogPercent = (): number => {
   return 0;
 };
 
-export const setVolumeByAmixer = (logPercent: number): void => {
+export const setVolumeByAmixer = (logPercent: number, persist = true): void => {
   const value = Math.round(logPercentToAmixerValue(logPercent));
   const command = isUnifiedWhisplay
     ? `amixer -c ${soundCardRef} cset name='${speakerControl}' ${value}`
     : `amixer -c ${soundCardRef} set ${speakerControl} ${value}`;
   execSync(command);
+  if (persist && process.env.LOCAL_DEVICE_COMMANDS_ENABLED === "true") {
+    try {
+      const settings = join(homedir(), ".whisplay-volume-settings.json");
+      const temporary = settings + ".tmp";
+      writeFileSync(temporary, JSON.stringify({ percent: Math.round(getCurrentLogPercent()) }) + "\n", { mode: 0o600 });
+      renameSync(temporary, settings);
+    } catch (error) {
+      console.warn("[Volume] Could not save speaker volume:", error);
+    }
+  }
 };

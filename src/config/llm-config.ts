@@ -36,4 +36,8 @@ export const shouldResetChatHistory = (): boolean => {
   return Date.now() - lastMessageTime > CHAT_HISTORY_RESET_TIME;
 }
 
-export const systemPrompt = `${baseSystemPrompt}${speechFriendlyPrompt}${wakeWordConversationToolPrompt}`;
+const preferredScriptPrompt = process.env.WHISPLAY_TRADITIONAL_CHINESE === "true"
+  ? " When replying in Chinese, use Traditional Chinese characters throughout. Preserve the original writing of other languages."
+  : "";
+
+export const systemPrompt = `${baseSystemPrompt}${speechFriendlyPrompt}${wakeWordConversationToolPrompt}${preferredScriptPrompt}`;

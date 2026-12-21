@@ -1,0 +1,45 @@
+--- a/runtime/whisplay.py
++++ b/runtime/whisplay.py
+@@ -627,12 +627,28 @@
+         return False
+ 
+     # ========== Backlight Control ==========
++    def _create_backlight_pwm(self):
++        led_line = self._gpio_lines[self.LED_PIN]
++        if led_line._v2_req is not None:
++            pwm = None
++            try:
++                from native_pwm import NativePWM
++                pwm = NativePWM(led_line._v2_req.fd, 250, stop_value=1)
++                pwm.start(100)
++                print("[Backlight] Native GPIO PWM enabled at 250 Hz", flush=True)
++                return pwm
++            except Exception as exc:
++                if pwm is not None:
++                    pwm.stop()
++                print(f"[Backlight] Native PWM unavailable: {exc}", flush=True)
++        pwm = SoftPWM(led_line.set_value, 250, stop_value=1)
++        pwm.start(100)
++        return pwm
++
+     def set_backlight(self, brightness):
+         if self.backlight_mode:  # PWM mode
+             if self.backlight_pwm is None:
+-                led_line = self._gpio_lines[self.LED_PIN]
+-                self.backlight_pwm = SoftPWM(led_line.set_value, 1000, stop_value=1)
+-                self.backlight_pwm.start(100)
++                self.backlight_pwm = self._create_backlight_pwm()
+             if 0 <= brightness <= 100:
+                 duty_cycle = 100 - brightness
+                 self.backlight_pwm.ChangeDutyCycle(duty_cycle)
+@@ -651,9 +667,7 @@
+             return  # Mode unchanged, no action needed
+ 
+         if mode:  # Switch to PWM mode
+-            led_line = self._gpio_lines[self.LED_PIN]
+-            self.backlight_pwm = SoftPWM(led_line.set_value, 1000, stop_value=1)
+-            self.backlight_pwm.start(100)
++            self.backlight_pwm = self._create_backlight_pwm()
+         else:  # Switch to simple on/off mode
+             if self.backlight_pwm is not None:
+                 self.backlight_pwm.stop()

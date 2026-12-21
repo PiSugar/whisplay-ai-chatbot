@@ -61,6 +61,8 @@ export interface VisionProvider {
 export interface LLMToolsProvider {
   /** Return the tool definitions this plugin contributes */
   getTools(): LLMTool[];
+  /** Match a direct user utterance locally, before routing it to any LLM. */
+  matchLocalCommand?: (text: string) => { reply: string | Promise<string> } | null;
 }
 
 // ========== Provider Type Map ==========

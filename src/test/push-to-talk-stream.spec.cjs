@@ -72,6 +72,7 @@ function fixture({ runAnswers = false, playbackClosed, autoListening = false, no
         return stream;
       },
     },
+    "../../config/llm-tools": { matchLocalCommand: () => null },
     "../../config/local-memory": { prepareMemoryPrompt: () => "", autoSaveExchange() {} },
     "../../device/music-player": { stopMusicPlayback() {} },
     "./camera-mode": { resetCameraModeControl() {}, onCameraModeExit() {} },
