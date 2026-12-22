@@ -10,6 +10,7 @@ dotenv.config();
 const webSearchEnabled = process.env.WEB_SEARCH_ENABLED !== "false";
 const tavilyApiKey = process.env.TAVILY_API_KEY || "";
 const keenableApiKey = process.env.KEENABLE_API_KEY || "";
+const tinyfishApiKey = (process.env.TINYFISH_API_KEY || "").trim();
 const webSearchProvider = resolveWebSearchProvider(
   process.env.WEB_SEARCH_PROVIDER,
   tavilyApiKey,
@@ -32,6 +33,7 @@ const legacyWebSearchEnabled =
   webSearchProvider === "webrouter" ||
   isConfiguredValue(tavilyApiKey) ||
   isConfiguredValue(keenableApiKey) ||
+  (webSearchProvider === "tinyfish" && isConfiguredValue(tinyfishApiKey)) ||
   isConfiguredValue(serpApiKey) ||
   isConfiguredValue(bingApiKey) ||
   (webSearchProvider === "deepseek" && isConfiguredValue(deepseekSearchApiKey)) ||
@@ -152,6 +154,13 @@ if (webSearchEnabled && legacyWebSearchEnabled) {
     case "keenable":
       hasValidConfig = isConfiguredValue(keenableApiKey);
       break;
+    case "tinyfish":
+      hasValidConfig = isConfiguredValue(tinyfishApiKey);
+      if (hasValidConfig && !isWellFormedTinyFishKey(tinyfishApiKey)) {
+        console.warn("[WebSearch] TINYFISH_API_KEY is malformed (expected printable ASCII, no spaces)");
+        hasValidConfig = false;
+      }
+      break;
     case "serp":
       hasValidConfig = isConfiguredValue(serpApiKey);
       break;
@@ -206,7 +215,12 @@ if (webSearchEnabled && legacyWebSearchEnabled) {
       },
     });
 
-    if (includeImages && webSearchProvider !== "keenable" && webSearchProvider !== "webrouter") {
+    if (
+      includeImages &&
+      webSearchProvider !== "keenable" &&
+      webSearchProvider !== "tinyfish" &&
+      webSearchProvider !== "webrouter"
+    ) {
       webSearchTools.push({
         type: "function",
         function: {
@@ -250,6 +264,8 @@ async function performWebSearch(query: string): Promise<string> {
       return performTavilySearch(query);
     case "keenable":
       return performKeenableSearch(query);
+    case "tinyfish":
+      return performTinyFishSearch(query);
     case "serp":
       return performSerpSearch(query);
     case "bing":
@@ -271,6 +287,8 @@ async function performWebImageSearch(query: string): Promise<string> {
       return performTavilyImageSearch(query);
     case "keenable":
       throw new Error("Keenable Search API does not support image search.");
+    case "tinyfish":
+      throw new Error("TinyFish Search API does not support image search.");
     case "serp":
       return performSerpImageSearch(query);
     case "bing":
@@ -928,6 +946,67 @@ export function formatKeenableResults(data: any): string {
     result += `Content: ${snippet.substring(0, 300)}${snippet.length > 300 ? "..." : ""}\n`;
     if (item.published_at) {
       result += `Published: ${item.published_at}\n`;
+    }
+    result += "\n";
+  });
+
+  return result.trim();
+}
+
+// TinyFish Implementation (https://docs.tinyfish.ai/tinysearch/api/search)
+// No location or language is sent, so TinyFish uses its US/English default.
+const TINYFISH_MAX_QUERY_CHARS = 2000;
+
+// fetch echoes an invalid header value, key included, in its error.
+function isWellFormedTinyFishKey(key: string): boolean {
+  return /^[\x21-\x7e]+$/.test(key);
+}
+
+async function performTinyFishSearch(query: string): Promise<string> {
+  if (!isWellFormedTinyFishKey(tinyfishApiKey)) {
+    throw new Error("TinyFish API key is malformed");
+  }
+  const url = new URL("https://api.search.tinyfish.ai/");
+  url.searchParams.set("query", Array.from(query).slice(0, TINYFISH_MAX_QUERY_CHARS).join(""));
+  const response = await webToolFetch(url.toString(), {
+    method: "GET",
+    headers: {
+      Accept: "application/json",
+      "X-API-Key": tinyfishApiKey,
+      "X-TF-Client-Name": "whisplay-ai-chatbot",
+    },
+    // A redirect would carry the key header to another host.
+    redirect: "manual",
+  });
+
+  if (!response.ok) {
+    throw new Error(`TinyFish API error: ${response.status} ${response.statusText}`);
+  }
+
+  const data: any = await response.json();
+  if (!Array.isArray(data?.results)) {
+    throw new Error("TinyFish API error: response has no results array");
+  }
+  return formatTinyFishResults(data, clampNumber(maxResults, 1, 10, 5));
+}
+
+export function formatTinyFishResults(data: any, limit = 10): string {
+  const items = (data.results || [])
+    .filter((item: any) => item && typeof item.url === "string" && item.url)
+    .slice(0, limit);
+  if (items.length === 0) {
+    return "No detailed results found.";
+  }
+
+  let result = "Search Results:\n\n";
+  items.forEach((item: any, index: number) => {
+    const snippet = typeof item.snippet === "string" ? item.snippet : "";
+    const title = typeof item.title === "string" && item.title ? item.title : item.url;
+    result += `[${index + 1}] ${title}\n`;
+    result += `URL: ${item.url}\n`;
+    result += `Content: ${snippet.substring(0, 300)}${snippet.length > 300 ? "..." : ""}\n`;
+    if (typeof item.date === "string" && item.date) {
+      result += `Published: ${item.date}\n`;
     }
     result += "\n";
   });
