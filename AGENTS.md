@@ -643,6 +643,13 @@ Google's Custom Search JSON API is closed to new customers and shuts down on Jan
 
 **Usage:** Once enabled, LLM automatically uses `webSearch` tool when users ask about current events, news, or time-sensitive information.
 
+### OpenAI speech
+
+OpenAI voice models starting with `gpt-realtime` use a Realtime WebSocket
+per utterance and return 24 kHz mono WAV. Other voice models keep the
+Speech API MP3 path. Use `openaiSpeechConfig()` for both the plugin format
+and synthesis so playback matches the selected model.
+
 ### DeepSeek
 Set `LLM_SERVER`, `ASR_SERVER`, `TTS_SERVER`, or `VISION_SERVER` to
 `deepseek` to use the matching DeepSeek service. The native LLM integration

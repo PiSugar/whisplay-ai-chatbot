@@ -1,3 +1,4 @@
+import { openaiSpeechConfig } from "../../cloud-api/openai/models";
 import { pluginRegistry } from "../registry";
 import { TTSPlugin } from "../types";
 
@@ -38,7 +39,7 @@ export function registerTTSPlugins(): void {
     displayName: "OpenAI TTS",
     version: "1.0.0",
     type: "tts",
-    audioFormat: "mp3",
+    audioFormat: openaiSpeechConfig().realtime ? "wav" : "mp3",
     description: "OpenAI text-to-speech",
     activate: () => {
       const ttsProcessor = require("../../cloud-api/openai/openai-tts").default;

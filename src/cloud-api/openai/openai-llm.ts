@@ -12,7 +12,8 @@ import {
 } from "../../config/llm-config";
 import { FunctionCall, Message } from "../../type";
 import { combineFunction, formatToolResultsForLog } from "../../utils";
-import { openai } from "./openai";
+import { chatToolOptions } from "./models";
+import { openai, openaiLLMModel } from "./openai";
 import { llmFuncMap, llmTools } from "../../config/llm-tools";
 import {
   ChatWithLLMStreamFunction,
@@ -29,7 +30,6 @@ import { chatTurn } from "../chat-turn";
 
 dotenv.config();
 // OpenAI LLM
-const openaiLLMModel = process.env.OPENAI_LLM_MODEL || "gpt-4o"; // Default model
 const openaiEnableTools =
   (process.env.OPENAI_ENABLE_TOOLS || "true").toLowerCase() === "true";
 const useCapturedImageInChat =
@@ -369,6 +369,7 @@ export function createOpenaiChatProvider({
       } else if (stream) {
         const chatCompletion = await client.chat.completions.create({
           model,
+          ...(canCallTools && chatToolOptions(model)),
           messages: requestMessages as any,
           stream: true,
           tools: canCallTools ? openaiTools : undefined,
@@ -396,6 +397,7 @@ export function createOpenaiChatProvider({
       } else {
         const chatCompletion = await client.chat.completions.create({
           model,
+          ...(canCallTools && chatToolOptions(model)),
           messages: requestMessages as any,
           stream: false,
           tools: canCallTools ? openaiTools : undefined,

@@ -1,5 +1,7 @@
+import { defaultOpenaiLLMModel } from "../../cloud-api/openai/models";
+
 const modelSettings = new Map<string, [envKey: string, fallback: string]>([
-  ["openai", ["OPENAI_LLM_MODEL", "gpt-4o"]],
+  ["openai", ["OPENAI_LLM_MODEL", defaultOpenaiLLMModel]],
   ["deepseek", ["DEEPSEEK_LLM_MODEL", "deepseek-flash"]],
   ["anthropic", ["ANTHROPIC_LLM_MODEL", "claude-opus-4-5"]],
   ["gemini", ["GEMINI_MODEL", "gemini-2.5-flash"]],

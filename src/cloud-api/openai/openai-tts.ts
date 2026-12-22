@@ -1,12 +1,13 @@
 import getAudioDurationInSeconds from "get-audio-duration";
 import { openai } from "./openai"; // Assuming openai is exported from openai.ts
+import { openaiSpeechConfig } from "./models";
+import { realtimeSpeech } from "./realtime-speech";
 import dotenv from "dotenv";
 import { TTSResult } from "../../type";
 
 dotenv.config();
 
-const openAiVoiceModel = process.env.OPENAI_VOICE_MODEL || "tts-1"; // Default to tts-1
-const openAiVoiceType = process.env.OPENAI_VOICE_TYPE || "nova"; // Optional: alloy, echo, fable, onyx, nova, shimmer
+const { model, voice, realtime } = openaiSpeechConfig();
 
 const openaiTTS = async (
   text: string
@@ -15,9 +16,17 @@ const openaiTTS = async (
     console.error("OpenAI API key is not set.");
     return { duration: 0 };
   }
+  if (realtime) {
+    try {
+      return await realtimeSpeech(openai, model, voice, text);
+    } catch (error) {
+      console.error("OpenAI Realtime TTS failed:", error);
+      return { duration: 0 };
+    }
+  }
   const mp3 = await openai.audio.speech.create({
-    model: openAiVoiceModel,
-    voice: openAiVoiceType,
+    model,
+    voice,
     input: text,
   }).catch((error) => {
     console.log("OpenAI TTS failed:", error);

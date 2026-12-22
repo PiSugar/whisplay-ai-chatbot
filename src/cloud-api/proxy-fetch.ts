@@ -9,7 +9,7 @@ import dotenv from "dotenv";
 
 dotenv.config();
 
-function getProxyUrl(): string | undefined {
+export function getProxyUrl(): string | undefined {
   const httpsProxy = process.env.HTTPS_PROXY || process.env.https_proxy;
   const httpProxy = process.env.HTTP_PROXY || process.env.http_proxy;
   const allProxy = process.env.ALL_PROXY || process.env.all_proxy;
