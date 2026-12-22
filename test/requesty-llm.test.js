@@ -230,3 +230,35 @@ test("an interruption during a tool call stops before the next round and keeps t
   assert.ok(at > 0);
   assert.equal(history[at + 1].tool_call_id, "call_1");
 });
+
+test("a tool still running when a newer turn starts never leaves an unpaired call in history", async () => {
+  const provider = loadProvider(false);
+  const controller = new AbortController();
+  let finishTool = () => {};
+  llmFuncMap.requestyTestDeferred = () =>
+    new Promise((resolve) => {
+      finishTool = () => resolve("[success]late");
+    });
+  respond = async (_params, n) =>
+    n === 1
+      ? completion({ content: "", tool_calls: [call("call_slow", "requestyTestDeferred")] })
+      : completion({ content: `Reply ${n}.` });
+
+  const first = chatTurn.run(controller.signal, () => runTurn(provider, "slow one"));
+  await new Promise((resolve) => setImmediate(resolve));
+  controller.abort();
+  await runTurn(provider, "second");
+  finishTool();
+  await first;
+  await runTurn(provider, "third");
+
+  for (const request of requests.slice(1)) {
+    const roles = request.messages.map((m) => m.role);
+    // Every tool call is answered right after it, and no result is orphaned.
+    request.messages.forEach((m, i) => {
+      if (m.tool_calls) assert.equal(request.messages[i + 1]?.tool_call_id, m.tool_calls[0].id);
+      if (m.role === "tool") assert.ok(request.messages[i - 1]?.tool_calls || roles[i - 1] === "tool");
+    });
+  }
+  assert.equal(requests[requests.length - 1].messages.some((m) => m.role === "tool"), false);
+});

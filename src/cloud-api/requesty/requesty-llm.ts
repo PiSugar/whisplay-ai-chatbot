@@ -84,7 +84,12 @@ const messages: Message[] = [
   },
 ];
 
+// Bumped when a new turn starts or history is reset. A tool round that finishes
+// after that must not write into the history the newer turn now owns.
+let historySeq = 0;
+
 const resetChatHistory = (): void => {
+  historySeq++;
   messages.length = 0;
   messages.push({
     role: "system",
@@ -113,6 +118,8 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
   if (toolCallRounds === 0 && shouldResetChatHistory()) {
     resetChatHistory();
   }
+  if (toolCallRounds === 0) historySeq++;
+  const seq = historySeq;
   updateLastMessageTime();
   let endResolve: () => void = () => {};
   const promise = new Promise<void>((resolve) => {
@@ -206,11 +213,13 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
     return promise;
   }
   if (!requestyEnableTools || !canCallTools) functionCalls = [];
-  messages.push({
+  // The tool call enters history together with its results, never before: a
+  // slow tool would otherwise leave an unpaired call in front of the next turn.
+  const assistantMessage: Message = {
     role: "assistant",
     content: answer,
     tool_calls: isEmpty(functionCalls) ? undefined : functionCalls,
-  });
+  };
   if (!isEmpty(functionCalls)) {
     const results = await Promise.all(
       functionCalls.map(async (call: FunctionCall) => {
@@ -260,9 +269,15 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
       tool_call_id: id as string,
     }));
 
+    if (seq !== historySeq) {
+      // A newer turn or a history reset took over while the tools ran.
+      endResolve();
+      endCallback();
+      return promise;
+    }
     if (signal?.aborted) {
       // Keep the tool call paired with its results for the next turn.
-      messages.push(...newMessages);
+      messages.push(assistantMessage, ...newMessages);
       endResolve();
       endCallback();
       return promise;
@@ -277,7 +292,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
     if (responseContent) {
       newMessages.push({ role: "assistant", content: responseContent });
       // Keep the tool call, its results and the final reply together in history.
-      messages.push(...newMessages);
+      messages.push(assistantMessage, ...newMessages);
       await stimulateStreamResponse({
         content: responseContent,
         partialCallback,
@@ -287,6 +302,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
       return;
     }
 
+    messages.push(assistantMessage);
     await chatWithLLMStream(
       newMessages,
       partialCallback,
@@ -301,6 +317,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
     );
     return;
   } else {
+    messages.push(assistantMessage);
     endResolve();
     endCallback();
   }
