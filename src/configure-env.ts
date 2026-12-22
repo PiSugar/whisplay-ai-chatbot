@@ -137,6 +137,7 @@ const topLevelGroups: TopLevelGroup[] = [
         "Tavily Search API",
         "Keenable Search API",
         "TinyFish Search API",
+        "SearchApi (Google Search via SearchApi)",
         "WebRouter (keyless)",
         "SerpAPI (Google Search via SerpAPI)",
         "Bing Search API",
@@ -549,6 +550,7 @@ function buildSectionMenuNodes(
     title.startsWith("Tavily Search API") ||
     title.startsWith("Keenable Search API") ||
     title.startsWith("TinyFish Search API") ||
+    title.startsWith("SearchApi") ||
     title.startsWith("WebRouter") ||
     title.startsWith("SerpAPI") ||
     title.startsWith("Bing Search API") ||

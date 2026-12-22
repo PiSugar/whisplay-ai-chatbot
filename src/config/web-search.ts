@@ -11,6 +11,7 @@ const webSearchEnabled = process.env.WEB_SEARCH_ENABLED !== "false";
 const tavilyApiKey = process.env.TAVILY_API_KEY || "";
 const keenableApiKey = process.env.KEENABLE_API_KEY || "";
 const tinyfishApiKey = (process.env.TINYFISH_API_KEY || "").trim();
+const searchapiApiKey = (process.env.SEARCHAPI_API_KEY || "").trim();
 const webSearchProvider = resolveWebSearchProvider(
   process.env.WEB_SEARCH_PROVIDER,
   tavilyApiKey,
@@ -34,6 +35,7 @@ const legacyWebSearchEnabled =
   isConfiguredValue(tavilyApiKey) ||
   isConfiguredValue(keenableApiKey) ||
   (webSearchProvider === "tinyfish" && isConfiguredValue(tinyfishApiKey)) ||
+  (webSearchProvider === "searchapi" && isConfiguredValue(searchapiApiKey)) ||
   isConfiguredValue(serpApiKey) ||
   isConfiguredValue(bingApiKey) ||
   (webSearchProvider === "deepseek" && isConfiguredValue(deepseekSearchApiKey)) ||
@@ -161,6 +163,13 @@ if (webSearchEnabled && legacyWebSearchEnabled) {
         hasValidConfig = false;
       }
       break;
+    case "searchapi":
+      hasValidConfig = isConfiguredValue(searchapiApiKey);
+      if (hasValidConfig && !isWellFormedSearchApiKey(searchapiApiKey)) {
+        console.warn("[WebSearch] SEARCHAPI_API_KEY is malformed (expected printable ASCII, no spaces)");
+        hasValidConfig = false;
+      }
+      break;
     case "serp":
       hasValidConfig = isConfiguredValue(serpApiKey);
       break;
@@ -219,6 +228,7 @@ if (webSearchEnabled && legacyWebSearchEnabled) {
       includeImages &&
       webSearchProvider !== "keenable" &&
       webSearchProvider !== "tinyfish" &&
+      webSearchProvider !== "searchapi" &&
       webSearchProvider !== "webrouter"
     ) {
       webSearchTools.push({
@@ -266,6 +276,8 @@ async function performWebSearch(query: string): Promise<string> {
       return performKeenableSearch(query);
     case "tinyfish":
       return performTinyFishSearch(query);
+    case "searchapi":
+      return performSearchApiSearch(query);
     case "serp":
       return performSerpSearch(query);
     case "bing":
@@ -289,6 +301,8 @@ async function performWebImageSearch(query: string): Promise<string> {
       throw new Error("Keenable Search API does not support image search.");
     case "tinyfish":
       throw new Error("TinyFish Search API does not support image search.");
+    case "searchapi":
+      throw new Error("The SearchApi provider does not support image search.");
     case "serp":
       return performSerpImageSearch(query);
     case "bing":
@@ -1004,6 +1018,93 @@ export function formatTinyFishResults(data: any, limit = 10): string {
     const title = typeof item.title === "string" && item.title ? item.title : item.url;
     result += `[${index + 1}] ${title}\n`;
     result += `URL: ${item.url}\n`;
+    result += `Content: ${snippet.substring(0, 300)}${snippet.length > 300 ? "..." : ""}\n`;
+    if (typeof item.date === "string" && item.date) {
+      result += `Published: ${item.date}\n`;
+    }
+    result += "\n";
+  });
+
+  return result.trim();
+}
+
+// SearchApi Implementation (https://www.searchapi.io/docs/google)
+// Google web results. No hl or gl is sent, so Google picks the language and region.
+const SEARCHAPI_NO_RESULTS_ERROR = "Google didn't return any results.";
+
+// fetch echoes an invalid header value, key included, in its error.
+function isWellFormedSearchApiKey(key: string): boolean {
+  return /^[\x21-\x7e]+$/.test(key);
+}
+
+async function performSearchApiSearch(query: string): Promise<string> {
+  if (!isWellFormedSearchApiKey(searchapiApiKey)) {
+    throw new Error("SearchApi API key is malformed");
+  }
+  // num is not sent: Google always returns a page of up to 10, so the list is cut here.
+  const url = new URL("https://www.searchapi.io/api/v1/search");
+  url.searchParams.set("engine", "google");
+  url.searchParams.set("q", query);
+  const response = await webToolFetch(url.toString(), {
+    method: "GET",
+    headers: {
+      Accept: "application/json",
+      Authorization: `Bearer ${searchapiApiKey}`,
+    },
+    // A redirect would carry the Authorization header to another host.
+    redirect: "manual",
+  });
+
+  if (!response.ok) {
+    throw new Error(`SearchApi error: ${response.status} ${response.statusText}`);
+  }
+
+  const data: any = await response.json();
+  if (typeof data?.error === "string" && data.error) {
+    if (data.error === SEARCHAPI_NO_RESULTS_ERROR) {
+      return "No detailed results found.";
+    }
+    throw new Error(`SearchApi error: ${data.error}`);
+  }
+  if (!Array.isArray(data?.organic_results)) {
+    // A successful search with no organic_results is an empty page, not a failure.
+    if (data?.search_metadata?.status === "Success") {
+      return "No detailed results found.";
+    }
+    throw new Error("SearchApi error: response has no organic_results array");
+  }
+  return formatSearchApiResults(data, clampNumber(maxResults, 1, 10, 5));
+}
+
+// Google wraps many links in https://www.google.com/goto?url=... redirects. They
+// open the publisher page when followed, and the domain field names the publisher.
+function isGoogleRedirect(link: string): boolean {
+  try {
+    const parsed = new URL(link);
+    return /(^|\.)google\.[a-z.]+$/i.test(parsed.hostname) && parsed.pathname === "/goto";
+  } catch {
+    return false;
+  }
+}
+
+export function formatSearchApiResults(data: any, limit = 10): string {
+  const items = (data.organic_results || [])
+    .filter((item: any) => item && typeof item.link === "string" && item.link)
+    .slice(0, limit);
+  if (items.length === 0) {
+    return "No detailed results found.";
+  }
+
+  let result = "Search Results:\n\n";
+  items.forEach((item: any, index: number) => {
+    const snippet = typeof item.snippet === "string" ? item.snippet : "";
+    const domain = typeof item.domain === "string" ? item.domain : "";
+    const title = typeof item.title === "string" && item.title ? item.title : domain || item.link;
+    result += `[${index + 1}] ${title}\n`;
+    result += `URL: ${item.link}\n`;
+    if (domain && isGoogleRedirect(item.link)) {
+      result += `Source: ${domain}\n`;
+    }
     result += `Content: ${snippet.substring(0, 300)}${snippet.length > 300 ? "..." : ""}\n`;
     if (typeof item.date === "string" && item.date) {
       result += `Published: ${item.date}\n`;
