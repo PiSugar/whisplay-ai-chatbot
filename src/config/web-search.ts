@@ -1076,8 +1076,8 @@ async function performSearchApiSearch(query: string): Promise<string> {
   return formatSearchApiResults(data, clampNumber(maxResults, 1, 10, 5));
 }
 
-// Google wraps many links in https://www.google.com/goto?url=... redirects. They
-// open the publisher page when followed, and the domain field names the publisher.
+// Google wraps many links in https://www.google.com/goto?url=... redirects, which
+// hide the publisher. The domain field names it.
 function isGoogleRedirect(link: string): boolean {
   try {
     const parsed = new URL(link);
