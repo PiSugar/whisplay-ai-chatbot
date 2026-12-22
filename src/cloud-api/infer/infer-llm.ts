@@ -192,6 +192,8 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
   let functionCalls: FunctionCall[] = [];
   // Tools run only when the model confirms its calls are complete.
   let finishReason: string | null | undefined;
+  // A streamed fragment without a usable index can't be matched to its call.
+  let hasInvalidToolIndex = false;
   try {
     if (inferUseStream) {
       const chatCompletion = await infer.chat.completions.create({
@@ -213,10 +215,17 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
           answer += delta.content;
         }
         if (delta.tool_calls) {
+          if (delta.tool_calls.some((tc) => !Number.isInteger(tc?.index) || tc.index < 0)) {
+            hasInvalidToolIndex = true;
+          }
           functionCallsPackages.push(...delta.tool_calls);
         }
       }
-      functionCalls = combineFunction(functionCallsPackages);
+      // Array.from turns skipped indices into undefined entries, so the check
+      // below sees them (Array.some passes over the holes).
+      functionCalls = hasInvalidToolIndex
+        ? []
+        : Array.from(combineFunction(functionCallsPackages));
     } else {
       const chatCompletion = await infer.chat.completions.create({
         model: inferModel,
@@ -243,16 +252,20 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
     return promise;
   }
   if (endIfCancelled()) return promise;
-  if (!inferEnableTools || !canCallTools) functionCalls = [];
+  if (!inferEnableTools || !canCallTools) {
+    functionCalls = [];
+    hasInvalidToolIndex = false;
+  }
   // A truncated or filtered response can still hold tool calls that parse as
   // valid JSON. Without a confirmed completion, no device action runs.
   if (
-    !isEmpty(functionCalls) &&
-    (finishReason !== "tool_calls" ||
-      functionCalls.some((call) => !call?.id || !call.function?.name))
+    hasInvalidToolIndex ||
+    (!isEmpty(functionCalls) &&
+      (finishReason !== "tool_calls" ||
+        functionCalls.some((call) => !call?.id || !call.function?.name)))
   ) {
     console.error(
-      `[Infer] Tool calls were not confirmed complete (finish_reason: ${finishReason}). No tools were run.`,
+      `[Infer] Tool calls were incomplete or not confirmed (finish_reason: ${finishReason}). No tools were run.`,
     );
     if (answer) messages.push({ role: "assistant", content: answer });
     endResolve();

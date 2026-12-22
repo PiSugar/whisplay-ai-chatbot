@@ -660,3 +660,35 @@ test("an interrupted direct tool reply emits no more text and ends the turn once
   assert.deepEqual(chunks, ["one two three four five"]);
   assert.equal(ends, 1);
 });
+
+for (const [label, indices] of [
+  ["starting at index 1", [1]],
+  ["with a gap between indices", [0, 2]],
+  ["without an index", [undefined]],
+  ["with a negative index", [-1]],
+]) {
+  test(`streamed tool calls ${label} run no tool and end the turn once`, async () => {
+    const provider = loadProvider(true);
+    respond = async (_, n) => (async function* () {
+      if (n === 1) {
+        for (const index of indices) {
+          yield { choices: [{ delta: { tool_calls: [{ index, ...call(`call_${index}`, "inferTestDirect", { volume: 5 }) }] }, finish_reason: null }] };
+        }
+        yield { choices: [{ delta: {}, finish_reason: "tool_calls" }] };
+      } else {
+        yield { choices: [{ delta: { content: "Done." }, finish_reason: "stop" }] };
+      }
+    })();
+
+    const { ends } = await runTurn(provider, "set the volume");
+    assert.equal(toolCalls.length, 0);
+    assert.equal(ends, 1);
+    assert.equal(requests.length, 1);
+
+    // The next turn works, and the dropped calls are not in its history.
+    const next = await runTurn(provider, "hello");
+    assert.equal(next.text, "Done.");
+    assert.equal(next.ends, 1);
+    assert.ok(requests[1].messages.every((msg) => !msg.tool_calls && msg.role !== "tool" && !emptyAssistant(msg)));
+  });
+}
