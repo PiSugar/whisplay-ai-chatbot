@@ -10,7 +10,7 @@ dotenv.config();
 const webSearchEnabled = process.env.WEB_SEARCH_ENABLED !== "false";
 const tavilyApiKey = process.env.TAVILY_API_KEY || "";
 const keenableApiKey = process.env.KEENABLE_API_KEY || "";
-const tinyfishApiKey = process.env.TINYFISH_API_KEY || "";
+const tinyfishApiKey = (process.env.TINYFISH_API_KEY || "").trim();
 const webSearchProvider = resolveWebSearchProvider(
   process.env.WEB_SEARCH_PROVIDER,
   tavilyApiKey,
@@ -156,6 +156,10 @@ if (webSearchEnabled && legacyWebSearchEnabled) {
       break;
     case "tinyfish":
       hasValidConfig = isConfiguredValue(tinyfishApiKey);
+      if (hasValidConfig && !isWellFormedTinyFishKey(tinyfishApiKey)) {
+        console.warn("[WebSearch] TINYFISH_API_KEY is malformed (expected printable ASCII, no spaces)");
+        hasValidConfig = false;
+      }
       break;
     case "serp":
       hasValidConfig = isConfiguredValue(serpApiKey);
@@ -950,12 +954,20 @@ export function formatKeenableResults(data: any): string {
 }
 
 // TinyFish Implementation (https://docs.tinyfish.ai/tinysearch/api/search)
-// One page of about ten ranked results; the API takes no result count.
+// No location or language is sent, so TinyFish uses its US/English default.
 const TINYFISH_MAX_QUERY_CHARS = 2000;
 
+// fetch echoes an invalid header value, key included, in its error.
+function isWellFormedTinyFishKey(key: string): boolean {
+  return /^[\x21-\x7e]+$/.test(key);
+}
+
 async function performTinyFishSearch(query: string): Promise<string> {
+  if (!isWellFormedTinyFishKey(tinyfishApiKey)) {
+    throw new Error("TinyFish API key is malformed");
+  }
   const url = new URL("https://api.search.tinyfish.ai/");
-  url.searchParams.set("query", query.slice(0, TINYFISH_MAX_QUERY_CHARS));
+  url.searchParams.set("query", Array.from(query).slice(0, TINYFISH_MAX_QUERY_CHARS).join(""));
   const response = await webToolFetch(url.toString(), {
     method: "GET",
     headers: {

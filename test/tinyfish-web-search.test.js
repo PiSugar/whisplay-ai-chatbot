@@ -89,3 +89,16 @@ test("formatTinyFishResults skips bad rows and caps the count", () => {
   assert.equal(text, "Search Results:\n\n[1] https://x.example\nURL: https://x.example\nContent:");
   assert.equal(formatTinyFishResults({ results: [] }), "No detailed results found.");
 });
+
+test("a malformed TinyFish key disables the tool and is never printed", () => {
+  const { spawnSync } = require("node:child_process");
+  for (const key of ["tf-SEC\nRETKEY", "tf-SEC\rRETKEY", "tf-SECRÉTKEY"]) {
+    const child = spawnSync(
+      process.execPath,
+      ["-e", 'const t = require("./dist/config/web-search").webSearchTools; console.log(t.some((x) => x.function.name === "webSearch"));'],
+      { cwd: require("node:path").join(__dirname, ".."), env: { ...process.env, TINYFISH_API_KEY: key }, encoding: "utf8" },
+    );
+    assert.equal(child.stdout.trim().split("\n").pop(), "false");
+    assert.doesNotMatch(child.stdout + child.stderr, /RETKEY/);
+  }
+});
