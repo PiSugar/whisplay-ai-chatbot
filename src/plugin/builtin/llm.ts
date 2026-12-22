@@ -355,6 +355,22 @@ export function registerLLMPlugins(): void {
   } as LLMPlugin);
 
   pluginRegistry.register({
+    name: "bf16",
+    displayName: "BF16 LLM",
+    version: "1.0.0",
+    type: "llm",
+    description: "BF16 AI inference API (OpenAI-compatible)",
+    activate: () => {
+      const mod = require("../../cloud-api/bf16/bf16-llm").default;
+      return {
+        chatWithLLMStream: mod.chatWithLLMStream,
+        resetChatHistory: mod.resetChatHistory,
+        summaryTextWithLLM: mod.summaryTextWithLLM,
+      };
+    },
+  } as LLMPlugin);
+
+  pluginRegistry.register({
     name: "image-tool-direct",
     displayName: "Image Tool Direct LLM",
     version: "1.0.0",
