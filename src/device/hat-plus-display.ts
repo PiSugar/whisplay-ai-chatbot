@@ -1,3 +1,4 @@
+import { CameraPreview, sendCameraDaemonCommand } from "./camera-daemon";
 import fs from "fs";
 import { spawnSync } from "node:child_process";
 import { HatPlusLvgl } from "./hat-plus-lvgl";
@@ -181,13 +182,17 @@ export class HatPlusDisplayServer implements WebAudioBridgeServer {
       if (webAudioBridge.isCameraEnabled()) {
         webAudioBridge.notifyCameraStreamState(true);
       } else {
-        this.sendCameraDaemonCommand("start_stream");
+        this.cameraPreview.start(error => {
+          console.warn("[Camera] Preview failed:", error);
+          this.cameraPreviewError = error.message;
+          this.broadcastState();
+        });
       }
     } else if (prevCameraMode && !nextCameraMode) {
       if (webAudioBridge.isCameraEnabled()) {
         webAudioBridge.notifyCameraStreamState(false);
       } else {
-        this.sendCameraDaemonCommand("stop_stream");
+        this.cameraPreview.stop();
       }
     }
     this.broadcastState();
@@ -198,6 +203,7 @@ export class HatPlusDisplayServer implements WebAudioBridgeServer {
   }
 
   close(): void {
+    this.cameraPreview.stop();
     this.lvgl?.close();
     this.lvgl = null;
     this.appStudio.close();
@@ -483,10 +489,10 @@ export class HatPlusDisplayServer implements WebAudioBridgeServer {
       const x = Number(data.x);
       const y = Number(data.y);
       if (Number.isFinite(x) && Number.isFinite(y)) {
-        this.sendCameraDaemonCommand("focus", {
+        void sendCameraDaemonCommand("focus", {
           x: Math.max(0, Math.min(1, x)),
           y: Math.max(0, Math.min(1, y)),
-        });
+        }).catch(error => console.warn("[Camera] Focus failed:", error));
       }
       return;
     }
@@ -519,23 +525,10 @@ export class HatPlusDisplayServer implements WebAudioBridgeServer {
     return safe || null;
   }
 
-  private sendCameraDaemonCommand(
-    cmd: string,
-    payload: Record<string, unknown> = {},
-  ): void {
-    const port = parseInt(process.env.WHISPLAY_CAMERA_DAEMON_PORT || "18765", 10);
-    const socket = new Socket();
-    socket.setTimeout(600);
-    socket.connect(port, "127.0.0.1", () => {
-      socket.write(`${JSON.stringify({ cmd, ...payload })}\n`);
-      socket.end();
-    });
-    socket.on("error", () => {
-      socket.destroy();
-    });
-    socket.on("timeout", () => {
-      socket.destroy();
-    });
+  private readonly cameraPreview = new CameraPreview();
+
+  waitForCameraPreview(): Promise<void> {
+    return this.cameraPreview.ready();
   }
 
   private resolveSafeImagePath(imagePath: string): string | null {

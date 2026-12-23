@@ -8,6 +8,7 @@ import {
   display,
   getCurrentStatus,
   onCameraCapture,
+  onCameraCaptureFailure,
   onCameraModeRequest,
   onCameraShutterRequest,
   onCameraBackRequest,
@@ -44,6 +45,7 @@ import {
   captureCameraImage,
   showCapturedPhoto,
   exitCameraMode,
+  failCameraCapture,
   handleCameraModePress,
   handleCameraModeRelease,
   onCameraModeExit,
@@ -56,7 +58,7 @@ import { detectHatModel } from "../../utils/hat-detect";
 import { VOICE_PCM_SAMPLE_RATE } from "../../utils/pcm-wav";
 
 const isHatPlus = detectHatModel() === "hat-plus";
-const MIN_PUSH_TO_TALK_MS = 500;
+const MIN_PUSH_TO_TALK_MS = process.env.WHISPLAY_EXTENDED_BUTTON_TIMING === "true" ? 700 : 500;
 const STREAM_FINAL_TIMEOUT_MS = 3000;
 // The streaming capture is mono signed 16-bit PCM.
 const MIN_CAPTURE_BYTES = VOICE_PCM_SAMPLE_RATE * 2 * MIN_PUSH_TO_TALK_MS / 1000;
@@ -158,6 +160,7 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
     onCameraBackRequest(() => {
       exitCameraMode();
     });
+    onCameraCaptureFailure(failCameraCapture);
     onCameraCapture(() => {
       const { camera_mode, camera_shot, capture_image_path: captureImagePath } = getCurrentStatus();
       if (!camera_mode || camera_shot !== "pending" || !captureImagePath) {

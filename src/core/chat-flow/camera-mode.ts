@@ -1,9 +1,15 @@
-import { display, getCurrentStatus } from "../../device/display";
+import { display, getCurrentStatus, resetButtonState } from "../../device/display";
 
 const CAMERA_LONG_PRESS_MS = 2000;
 const CAMERA_EXIT_AFTER_CAPTURE_MS = 2000;
+const highQualityCamera = ["true", "1"].includes((process.env.WHISPLAY_CAMERA_HIGH_QUALITY || "").toLowerCase());
+const CAMERA_CAPTURE_TIMEOUT_MS = highQualityCamera && !process.env.USB_CAMERA_DEVICE?.trim() &&
+  process.env.WEB_CAMERA_ENABLED !== "true" ? 6000 : 15000;
+const CAMERA_CANCEL_CLICK_WINDOW_MS = 1200;
+const CAMERA_CANCEL_CLICK_MAX_MS = 500;
 
 let cameraModePressAt = 0;
+let lastCancelClickAt: number | null = null;
 let cameraModeLongPressTimer: NodeJS.Timeout | null = null;
 let cameraModeExitAfterCaptureTimer: NodeJS.Timeout | null = null;
 let onCameraModeExitCallback: () => void = () => {};
@@ -13,6 +19,7 @@ export function exitCameraMode(): void {
     return;
   }
   resetCameraModeControl();
+  resetButtonState();
   display({ camera_mode: false, camera_shot: "live" });
   onCameraModeExitCallback();
 }
@@ -31,6 +38,7 @@ function clearCameraModeTimers(): void {
 export function resetCameraModeControl(): void {
   clearCameraModeTimers();
   cameraModePressAt = 0;
+  lastCancelClickAt = null;
 }
 
 export function onCameraModeExit(callback: (() => void) | null): void {
@@ -69,6 +77,16 @@ export function handleCameraModeRelease(): void {
     cameraModeLongPressTimer = null;
   }
 
+  if (cameraModePressAt > 0 && duration <= CAMERA_CANCEL_CLICK_MAX_MS && status.camera_shot !== "live") {
+    const now = Date.now();
+    if (lastCancelClickAt !== null && now - lastCancelClickAt <= CAMERA_CANCEL_CLICK_WINDOW_MS) {
+      console.warn("[Camera] Repeated shutter presses, returning to idle");
+      exitCameraMode();
+      return;
+    }
+    lastCancelClickAt = now;
+  }
+
   if (cameraModePressAt > 0 && duration <= CAMERA_LONG_PRESS_MS) {
     captureCameraImage();
   }
@@ -83,13 +101,21 @@ export function captureCameraImage(): void {
   display({ camera_capture: true, camera_shot: "pending" });
   // A disconnected hardware client may never acknowledge a shutter request.
   cameraModeExitAfterCaptureTimer = setTimeout(() => {
-    if (getCurrentStatus().camera_shot === "pending") display({ camera_shot: "live" });
-    cameraModeExitAfterCaptureTimer = null;
-  }, 15000);
+    if (getCurrentStatus().camera_shot === "pending") {
+      console.warn("[Camera] Capture timed out, returning to idle");
+      exitCameraMode();
+    }
+  }, CAMERA_CAPTURE_TIMEOUT_MS);
 }
 
 export function showCapturedPhoto(): void {
   clearCameraModeTimers();
   display({ camera_shot: "saved", image_icon_visible: true });
   cameraModeExitAfterCaptureTimer = setTimeout(exitCameraMode, CAMERA_EXIT_AFTER_CAPTURE_MS);
+}
+
+export function failCameraCapture(): void {
+  if (getCurrentStatus().camera_shot === "pending") {
+    exitCameraMode();
+  }
 }

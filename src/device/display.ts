@@ -1,4 +1,5 @@
-import { exec, spawn, type ChildProcess } from "child_process";
+import { ensureCameraDaemon, sendCameraDaemonCommand } from "./camera-daemon";
+import { spawn, type ChildProcess } from "child_process";
 import { existsSync, statSync } from "fs";
 import { resolve } from "path";
 import { Socket } from "net";
@@ -16,8 +17,8 @@ import dotEnv from "dotenv";
 dotEnv.config();
 
 const USB_CAMERA_CHECK_INTERVAL_MS = 500;
-const DOUBLE_CLICK_WINDOW_MS = 800;
-const DOUBLE_CLICK_MAX_PRESS_MS = 350;
+const DOUBLE_CLICK_WINDOW_MS = process.env.WHISPLAY_EXTENDED_BUTTON_TIMING === "true" ? 1500 : 800;
+const DOUBLE_CLICK_MAX_PRESS_MS = process.env.WHISPLAY_EXTENDED_BUTTON_TIMING === "true" ? 650 : 350;
 
 type ShutdownHandler = () => void | Promise<void>;
 const shutdownHandlers = new Set<ShutdownHandler>();
@@ -97,6 +98,9 @@ export class WhisplayDisplay {
   private chatActive = true;
   private chatActiveChangeCallback: (active: boolean) => void = () => {};
   private onCameraCaptureCallback: () => void = () => {};
+  private onCameraCaptureFailureCallback: () => void = () => {
+    void this.display({ camera_shot: "live" });
+  };
   private cameraModeRequestCallback: () => void = () => {};
   private cameraShutterRequestCallback: () => void = () => {};
   private cameraBackRequestCallback: () => void = () => {};
@@ -148,7 +152,7 @@ export class WhisplayDisplay {
       this.usbCameraTimer.unref();
     }
     if (this.cameraEnabled && !webCameraEnabled) {
-      this.ensureCameraDaemon();
+      void ensureCameraDaemon().catch(error => console.warn("[CameraDaemon] startup failed:", error));
     }
     const webEnabled = parseBoolEnv("WHISPLAY_WEB_ENABLED", false);
     if (webEnabled) {
@@ -194,7 +198,7 @@ export class WhisplayDisplay {
         onAutoListeningChange: enabled => this.autoListeningChangeCallback(enabled),
         onConversationRequest: request => this.conversationRequestCallback(request),
         setUsbCameraRotation: this.usbCameraDevice
-          ? angle => this.sendCameraDaemonCommand("set_usb_rotation", { rotation: String(angle) })
+          ? angle => sendCameraDaemonCommand("set_usb_rotation", { rotation: String(angle) })
           : undefined,
         onCameraModeRequest: () => this.cameraModeRequestCallback(),
         onCameraShutterRequest: () => this.cameraShutterRequestCallback(),
@@ -441,7 +445,10 @@ export class WhisplayDisplay {
               this.handleButtonReleasedEvent(true);
             }
             if (json.event === "camera_capture") {
-              this.handleCameraCaptureEvent();
+              this.handleCameraCaptureEvent(json.path || this.currentStatus.capture_image_path);
+            }
+            if (json.event === "camera_capture_failed") {
+              this.handleCameraCaptureFailure(json.path || this.currentStatus.capture_image_path, "Camera hardware returned an error");
             }
             if (json.event === "exit_camera_mode") {
               this.display({ camera_mode: false });
@@ -506,6 +513,10 @@ export class WhisplayDisplay {
 
   onCameraCapture(callback: () => void): void {
     this.onCameraCaptureCallback = callback;
+  }
+
+  onCameraCaptureFailure(callback: () => void): void {
+    this.onCameraCaptureFailureCallback = callback;
   }
 
   onCameraModeRequest(callback: (() => void) | null): void {
@@ -685,8 +696,15 @@ export class WhisplayDisplay {
             .catch((error) => this.handleCameraCaptureFailure(capturePath, error));
         } else if (!this.deviceEnabled) {
           // No physical hardware and no web camera: use the Pi camera daemon.
-          this.sendCameraDaemonCommand("capture", { path: capturePath })
-            .then(() => this.handleCameraCaptureEvent(capturePath))
+          const preview = this.hatPlusDisplay ?? this.webDisplay;
+          const ready = preview ? preview.waitForCameraPreview() : Promise.resolve();
+          ready.then(() => {
+            // A pending restart must not fire a shutter after cancellation.
+            if (this.currentStatus.capture_image_path !== capturePath ||
+                !this.currentStatus.camera_mode || this.currentStatus.camera_shot !== "pending") return;
+            return sendCameraDaemonCommand("capture", { path: capturePath })
+              .then(() => this.handleCameraCaptureEvent(capturePath));
+          })
             .catch((error) => this.handleCameraCaptureFailure(capturePath, error));
         }
         // When deviceEnabled=true and no web camera: chatbot-ui.py handles the capture.
@@ -707,6 +725,7 @@ export class WhisplayDisplay {
       }
     }
     if (!this.chatActive && !(physical && this.currentStatus.camera_mode)) return;
+    if (this.buttonDown) return;
     this.buttonDown = true;
     this.buttonDownIsPhysical = physical;
     this.buttonPressTimeArray.push(Date.now());
@@ -720,12 +739,19 @@ export class WhisplayDisplay {
       this.hatPlusDisplay?.forwardAppButton(false);
       return;
     }
-    if (this.hatPlusDisplay && (!this.buttonDown || physical !== this.buttonDownIsPhysical)) return;
+    if (!this.buttonDown || physical !== this.buttonDownIsPhysical) return;
     this.buttonDown = false;
     this.buttonReleaseTimeArray.push(Date.now());
     console.log("emit released");
     this.buttonReleasedCallback();
     this.maybeEmitDoubleClick();
+  }
+
+  resetButtonState(): void {
+    this.buttonDown = false;
+    this.buttonDownIsPhysical = false;
+    this.buttonPressTimeArray = [];
+    this.buttonReleaseTimeArray = [];
   }
 
   isButtonDown(): boolean {
@@ -735,7 +761,7 @@ export class WhisplayDisplay {
   private handleCameraCaptureFailure(path: string, error: unknown): void {
     console.error("[Camera] Capture failed:", error);
     if (this.currentStatus.capture_image_path === path && this.currentStatus.camera_shot === "pending") {
-      void this.display({ camera_shot: "live" });
+      this.onCameraCaptureFailureCallback();
     }
   }
 
@@ -778,65 +804,6 @@ export class WhisplayDisplay {
       this.cameraBackRequestCallback();
     }
   }
-
-  private ensureCameraDaemon(): void {
-    const command = `cd ${resolve(
-      __dirname,
-      "../../python",
-    )} && python3 camera.py --ensure-daemon`;
-    exec(command, (error, stdout, stderr) => {
-      if (error) {
-        console.warn("[CameraDaemon] ensure failed:", error.message);
-        return;
-      }
-      if (stdout?.trim()) {
-        console.log(stdout.trim());
-      }
-      if (stderr?.trim()) {
-        console.warn(stderr.trim());
-      }
-    });
-  }
-
-  private sendCameraDaemonCommand(
-    cmd: string,
-    payload: Record<string, unknown> = {},
-  ): Promise<void> {
-    const port = parseInt(process.env.WHISPLAY_CAMERA_DAEMON_PORT || "18765", 10);
-    return new Promise((resolvePromise, rejectPromise) => {
-      const socket = new Socket();
-      let responseBuffer = "";
-      socket.once("close", () => rejectPromise(new Error(`${cmd}: camera daemon closed the connection`)));
-      socket.setTimeout(cmd === "capture" ? 12000 : 2000);
-      socket.connect(port, "127.0.0.1", () => {
-        socket.write(`${JSON.stringify({ cmd, ...payload })}\n`);
-      });
-      socket.on("data", (chunk) => {
-        responseBuffer += chunk.toString();
-        const newline = responseBuffer.indexOf("\n");
-        if (newline < 0) return;
-        try {
-          const response = JSON.parse(responseBuffer.slice(0, newline));
-          if (response?.ok) {
-            resolvePromise();
-          } else {
-            rejectPromise(new Error(response?.error || `${cmd} failed`));
-          }
-        } catch (error) {
-          rejectPromise(error);
-        }
-        socket.destroy();
-      });
-      socket.on("error", (error) => {
-        rejectPromise(error);
-        socket.destroy();
-      });
-      socket.on("timeout", () => {
-        rejectPromise(new Error(`${cmd} timed out`));
-        socket.destroy();
-      });
-    });
-  }
 }
 
 // Create a singleton instance to maintain backward compatibility
@@ -858,6 +825,10 @@ export const onAutoListeningChange =
   displayInstance.onAutoListeningChange.bind(displayInstance);
 export const onButtonDoubleClick =
   displayInstance.onButtonDoubleClick.bind(displayInstance);
+export const onCameraCaptureFailure =
+  displayInstance.onCameraCaptureFailure.bind(displayInstance);
+export const resetButtonState =
+  displayInstance.resetButtonState.bind(displayInstance);
 export const onCameraCapture =
   displayInstance.onCameraCapture.bind(displayInstance);
 export const onCameraModeRequest =

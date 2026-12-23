@@ -368,6 +368,13 @@ whisplay.on_button_release(callback)
   Providers with a single mutable history restore text dialogue on switch.
 - `python/camera.py` accepts normalized `focus` coordinates and uses Picamera2 autofocus
   windows when the connected camera exposes autofocus controls.
+- Native HAT+ and web previews use `src/device/camera-daemon.ts`. Each preview
+  owns a stream ID. Only a refused preview start can launch the daemon and retry.
+  Never retry a shutter automatically. Classic HAT uses Python CameraThread.
+- A hung CSI shutter exits the isolated camera daemon after 12 seconds, or
+  5 seconds with `WHISPLAY_CAMERA_HIGH_QUALITY=true`. The next preview starts
+  a new daemon. USB retains its FFmpeg timeout. Restart the camera daemon
+  when upgrading to pick up the protocol and camera settings.
 - With `ENABLE_CAMERA=true`, set `USB_CAMERA_DEVICE` to a V4L2 capture
   node to use a USB webcam for both server-side preview and shutter. Prefer a
   stable `/dev/v4l/by-id/` path. `USB_CAMERA_SIZE` defaults to `640x480`
