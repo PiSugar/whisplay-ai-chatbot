@@ -13,7 +13,7 @@ function deferred() {
   return { promise, resolve };
 }
 
-function fixture({ runAnswers = false, playbackClosed, autoListening = false, noiseLevel,
+function fixture({ matchLocalCommand = () => null, runAnswers = false, playbackClosed, autoListening = false, noiseLevel,
   streamAutomatic = false, shouldEndAutoListening = () => false } = {}) {
   const exports = {};
   const recordings = [];
@@ -72,6 +72,7 @@ function fixture({ runAnswers = false, playbackClosed, autoListening = false, no
         return stream;
       },
     },
+    "../../config/llm-tools": { matchLocalCommand },
     "../../config/local-memory": { prepareMemoryPrompt: () => "", autoSaveExchange() {} },
     "../../device/music-player": { stopMusicPlayback() {} },
     "./camera-mode": { resetCameraModeControl() {}, onCameraModeExit() {} },
@@ -477,4 +478,27 @@ test("speech before a tool call plays while the tool is still running", async ()
   assert.deepEqual(spoken, ["先查一下", "执行完成"]);
   assert.deepEqual(offsets, [4, 9]);
   assert.equal(f.ctx.currentFlowName, "sleep");
+});
+
+test("only a final voice turn reaches local commands and bypasses the model once", async () => {
+  const calls = [];
+  const { ctx, replies, playbackWaits } = fixture({
+    runAnswers: true,
+    matchLocalCommand: text => {
+      calls.push(text);
+      return { reply: Promise.resolve("Local result.") };
+    },
+  });
+  ctx.recognizeAudio = async () => "device status";
+  ctx.transitionTo("asr");
+  await tick();
+  assert.deepEqual(calls, ["device status"]);
+  assert.equal(replies.length, 0);
+  assert.equal(playbackWaits(), 1);
+  assert.equal(ctx.currentFlowName, "sleep");
+  ctx.asrText = "shutdown";
+  ctx.transitionTo("answer");
+  await tick();
+  assert.deepEqual(calls, ["device status"]);
+  assert.equal(replies.length, 1);
 });

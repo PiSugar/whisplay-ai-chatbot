@@ -3,6 +3,7 @@ import { existsSync, statSync } from "fs";
 import { resolve } from "path";
 import { Socket } from "net";
 import { getCurrentTimeTag } from "../utils";
+import { getBrightnessForStatus } from "./brightness-settings";
 import { WebDisplayServer } from "./web-display";
 import { HatPlusDisplayServer, type HatPlusDisplayOptions } from "./hat-plus-display";
 import { AppStudioError } from "../core/app-studio/studio";
@@ -576,7 +577,7 @@ export class WhisplayDisplay {
         return;
       }
       this.currentStatus.text = renderedText;
-      this.sendToDisplay({ text: renderedText, brightness: 100 });
+      this.sendToDisplay({ text: renderedText, brightness: this.currentStatus.brightness });
       this.webDisplay?.updateStatus(this.currentStatus);
       this.hatPlusDisplay?.updateStatus(this.currentStatus);
     }, 1000);
@@ -589,6 +590,12 @@ export class WhisplayDisplay {
       "text",
     );
     const normalizedStatus: Partial<Status> = { ...newStatus };
+    if (process.env.LOCAL_DEVICE_COMMANDS_ENABLED === "true") {
+      normalizedStatus.brightness = getBrightnessForStatus(
+        normalizedStatus.status ?? this.currentStatus.status,
+        normalizedStatus.camera_mode ?? this.currentStatus.camera_mode,
+      );
+    }
     if (hasTextOverride) {
       const incomingText = `${newStatus.text ?? ""}`;
       if (incomingText.includes("{count}")) {
@@ -660,7 +667,7 @@ export class WhisplayDisplay {
     this.currentStatus.approval_mode = approval_mode;
     
     const changedValuesObj = Object.fromEntries(changedValues);
-    changedValuesObj.brightness = 100;
+    changedValuesObj.brightness = brightness;
     if (
       isTextChanged &&
       typeof changedValuesObj.text === "string" &&
