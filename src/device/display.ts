@@ -9,6 +9,7 @@ import { AppStudioError } from "../core/app-studio/studio";
 import type { ConversationRequest, ConversationResponse, ConversationMessage } from "../type/conversation";
 import { webAudioBridge } from "./web-audio-bridge";
 import { detectHatPlusSensors, hasHatPlusSpeaker, HatPlusMotion, noAppHardware, playHatPlusTone } from "./hat-plus-app-hardware";
+import { idleDisplayPayload } from "./idle-display";
 import { wakeScreen } from "./screen-wake";
 import { detectHatModel, isHatPlusUiEnabled } from "../utils/hat-detect";
 import dotEnv from "dotenv";
@@ -526,7 +527,7 @@ export class WhisplayDisplay {
 
   private async sendToDisplay(payload: Partial<Status> & { text_delta?: string }): Promise<void> {
     const encode = () => JSON.stringify(
-      this.appLedColor !== null && "RGB" in payload ? { ...payload, RGB: this.appLedColor } : payload,
+      idleDisplayPayload(payload, this.currentStatus, this.appLedColor),
     );
     const controller = this.hatPlusButtonProcess;
     if (controller?.stdin?.writable && !controller.killed) {
