@@ -1,7 +1,7 @@
+import { CameraPreview } from "./camera-daemon";
 import fs from "fs";
 import path from "path";
 import http from "http";
-import { Socket } from "net";
 import Koa from "koa";
 import Router from "@koa/router";
 import serve from "koa-static";
@@ -100,19 +100,22 @@ export class WebDisplayServer implements WebAudioBridgeServer {
         // Use browser camera: tell the web client to start streaming frames.
         webAudioBridge.notifyCameraStreamState(true);
       } else {
-        this.sendCameraDaemonCommand("start_stream");
+        this.cameraPreview.start(error => {
+          console.warn("[Camera] Preview failed:", error);
+        });
       }
     } else if (prevCameraMode && !nextCameraMode) {
       if (webAudioBridge.isCameraEnabled()) {
         webAudioBridge.notifyCameraStreamState(false);
       } else {
-        this.sendCameraDaemonCommand("stop_stream");
+        this.cameraPreview.stop();
       }
     }
     this.broadcastState();
   }
 
   close(): void {
+    this.cameraPreview.stop();
     webAudioBridge.setServer(null);
     this.wsServer?.close();
     this.wsServer = null;
@@ -297,20 +300,10 @@ export class WebDisplayServer implements WebAudioBridgeServer {
     return safe || null;
   }
 
-  private sendCameraDaemonCommand(cmd: string): void {
-    const port = parseInt(process.env.WHISPLAY_CAMERA_DAEMON_PORT || "18765", 10);
-    const socket = new Socket();
-    socket.setTimeout(600);
-    socket.connect(port, "127.0.0.1", () => {
-      socket.write(`${JSON.stringify({ cmd })}\n`);
-      socket.end();
-    });
-    socket.on("error", () => {
-      socket.destroy();
-    });
-    socket.on("timeout", () => {
-      socket.destroy();
-    });
+  private readonly cameraPreview = new CameraPreview();
+
+  waitForCameraPreview(): Promise<void> {
+    return this.cameraPreview.ready();
   }
 
   private resolveSafeImagePath(imagePath: string): string | null {
