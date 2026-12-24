@@ -490,7 +490,8 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
     const spoken = voiceTurns.get(ctx) === ctx.answerId;
     voiceTurns.delete(ctx);
     const localCommand = spoken ? matchLocalCommand(ctx.asrText) : null;
-    if (!isImMode || !localCommand) ctx.recordConversationInput?.(ctx.asrText);
+    // Local replies also need a fresh transcript key, even when IM is enabled.
+    ctx.recordConversationInput?.(ctx.asrText);
     display({
       status: "answering...",
       RGB: "#00c8a3",
@@ -545,6 +546,12 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
       getPlayEndPromise,
       stop: stopPlaying,
     } = ctx.streamResponser;
+    const clearTurnPhoto = (): void => {
+      // Local commands never consume the attachment reserved for the next question.
+      if (localCommand) return;
+      clearPendingCapturedImgForChat();
+      display({ image_icon_visible: false });
+    };
     let llmResponseText = "";
     const trackingPartial = (text: string): void => {
       if (!isCurrentAnswer()) return;
@@ -693,8 +700,7 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
     llmDonePromise.then(() => isCurrentAnswer() ? getPlayEndPromise() : undefined).then(() => {
       if (isCurrentAnswer()) {
         if (!localCommand) autoSaveExchange(ctx.asrText, llmResponseText, summaryTextWithLLM);
-        clearPendingCapturedImgForChat();
-        display({ image_icon_visible: false });
+        clearTurnPhoto();
         if (ctx.wakeSessionActive || ctx.endAfterAnswer) {
           if (ctx.endAfterAnswer) {
             ctx.endWakeSession();
@@ -719,8 +725,7 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
     onButtonPressed(() => {
       turn.abort();
       stopPlaying();
-      clearPendingCapturedImgForChat();
-      display({ image_icon_visible: false });
+      clearTurnPhoto();
       listenFromButton(ctx);
     });
     onButtonReleased(noop);
