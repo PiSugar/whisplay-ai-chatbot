@@ -1,5 +1,7 @@
 import { proxyFetch } from "./proxy-fetch";
 
+type CatalogRuntime = { max_context_tokens?: number | null; max_input_characters?: number };
+
 interface CatalogModel {
   id?: string;
   model_id?: string;
@@ -8,6 +10,8 @@ interface CatalogModel {
   context_window?: number | string;
   uniblock?: { context_window_tokens?: number | string };
   input_modalities?: { supported_inputs?: { max_context_length?: { value?: number | string } } }[];
+  runtime?: CatalogRuntime;
+  tiers?: Record<string, { selector?: string; runtime?: CatalogRuntime }>;
 }
 
 export async function fetchModelCatalog(url: string, apiKey?: string, listKey: "data" | "models" = "data"): Promise<CatalogModel[]> {

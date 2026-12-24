@@ -138,6 +138,26 @@ To add a launcher to the Raspberry Pi desktop:
 bash scripts/install-hat-plus-desktop-shortcut.sh
 ```
 
+## Camera Setup and Diagnostics
+
+For a Raspberry Pi camera module, install Picamera2 if it is missing:
+
+```bash
+sudo apt install python3-picamera2
+```
+
+Enable the camera in `.env` (`ENABLE_CAMERA=true`). To attach the photo to the next conversation turn, also set `USE_CAPTURED_IMAGE_IN_CHAT=true` with a vision-capable chat model. Restart the chatbot with `whisplay service restart`.
+
+If preview or capture does not work, run:
+
+```bash
+whisplay camera diagnose
+```
+
+The diagnostic reads the camera configuration, checks the selected backend and dependencies, lists detected Raspberry Pi cameras, and reports the camera daemon's most recent preview error if available. It does not start a stream, take a photo, or make a cloud request. USB cameras require `ffmpeg`, and browser camera mode depends on browser permissions.
+
+On the original Whisplay HAT, double-click the button while idle to open the preview, then press once to take a photo. On HAT+, use the on-screen camera button. When diagnostics pass, test the preview and shutter to verify actual capture.
+
 ## Build After Code Changes
 
 If you make changes to the node code or just pull the new code from this repository, you need to rebuild the project. You can do this by running:
@@ -173,6 +193,27 @@ You can also edit `.env` directly if you prefer. After making changes, please re
 ```bash
 sudo systemctl restart chatbot.service
 ```
+
+### OpenAI models
+
+Set `OPENAI_API_KEY` in `.env` when using OpenAI. The defaults are
+
+```dotenv
+OPENAI_LLM_MODEL=gpt-6-luna
+OPENAI_ASR_MODEL=gpt-transcribe
+OPENAI_VOICE_MODEL=gpt-realtime-2.1-mini
+OPENAI_VOICE_TYPE=marin
+```
+
+Vision follows the chat model unless you set `OPENAI_VISION_MODEL`.
+When upgrading an official OpenAI setup, remove old model overrides and
+both voice settings (including `nova`) to use these defaults, then restart.
+See [OpenAI's retirement schedule](https://developers.openai.com/api/docs/deprecations).
+
+Models starting with `gpt-realtime` require WebSocket access to the Realtime API.
+For an OpenAI-compatible relay, set `OPENAI_API_BASE_URL` and the model IDs
+and voice supported by your relay. Other voice model IDs use `/audio/speech`
+with MP3 output and default to `nova`.
 
 ## More Features
 

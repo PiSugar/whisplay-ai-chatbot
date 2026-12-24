@@ -368,6 +368,13 @@ whisplay.on_button_release(callback)
   Providers with a single mutable history restore text dialogue on switch.
 - `python/camera.py` accepts normalized `focus` coordinates and uses Picamera2 autofocus
   windows when the connected camera exposes autofocus controls.
+- Native HAT+ and web previews use `src/device/camera-daemon.ts`. Each preview
+  owns a stream ID. Only a refused preview start can launch the daemon and retry.
+  Never retry a shutter automatically. Classic HAT uses Python CameraThread.
+- A hung CSI shutter exits the isolated camera daemon after 12 seconds, or
+  5 seconds with `WHISPLAY_CAMERA_HIGH_QUALITY=true`. The next preview starts
+  a new daemon. USB retains its FFmpeg timeout. Restart the camera daemon
+  when upgrading to pick up the protocol and camera settings.
 - With `ENABLE_CAMERA=true`, set `USB_CAMERA_DEVICE` to a V4L2 capture
   node to use a USB webcam for both server-side preview and shutter. Prefer a
   stable `/dev/v4l/by-id/` path. `USB_CAMERA_SIZE` defaults to `640x480`
@@ -617,6 +624,8 @@ The chatbot supports web search functionality via multiple providers:
 |----------|------------------|----------|
 | Tavily | `TAVILY_API_KEY` | AI-optimized search, recommended |
 | Keenable | `KEENABLE_API_KEY` | Web search API for agents (no image search) |
+| TinyFish | `TINYFISH_API_KEY` + `WEB_SEARCH_PROVIDER=tinyfish` | Ranked web results with snippets (no image search) |
+| SearchApi | `SEARCHAPI_API_KEY` + `WEB_SEARCH_PROVIDER=searchapi` | Google Search results (no image search) |
 | WebRouter | none (needs uv) | Keyless search through the WebRouter CLI, run with no keys in its environment (no image search) |
 | SerpAPI | `SERP_API_KEY` | Google Search results |
 | Bing | `BING_SEARCH_API_KEY` | Microsoft Bing Search |
@@ -641,6 +650,13 @@ WEB_SEARCH_INCLUDE_IMAGES=false
 Google's Custom Search JSON API is closed to new customers and shuts down on January 1, 2027. `GOOGLE_SEARCH_BASE_URL` points the Google provider and the `search_type=sites` path at any service that accepts the same request format; when it is unset, the Google endpoints are used as before.
 
 **Usage:** Once enabled, LLM automatically uses `webSearch` tool when users ask about current events, news, or time-sensitive information.
+
+### OpenAI speech
+
+OpenAI voice models starting with `gpt-realtime` use a Realtime WebSocket
+per utterance and return 24 kHz mono WAV. Other voice models keep the
+Speech API MP3 path. Use `openaiSpeechConfig()` for both the plugin format
+and synthesis so playback matches the selected model.
 
 ### DeepSeek
 Set `LLM_SERVER`, `ASR_SERVER`, `TTS_SERVER`, or `VISION_SERVER` to

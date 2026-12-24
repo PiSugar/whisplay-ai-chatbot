@@ -98,6 +98,8 @@ const topLevelGroups: TopLevelGroup[] = [
         "Hopscotch",
         "Straitly",
         "Cheaper Inference",
+        "BF16",
+        "Infer",
         "Perplexity",
       ].includes(section.title),
   },
@@ -135,6 +137,8 @@ const topLevelGroups: TopLevelGroup[] = [
         "Web Search",
         "Tavily Search API",
         "Keenable Search API",
+        "TinyFish Search API",
+        "SearchApi (Google Search via SearchApi)",
         "WebRouter (keyless)",
         "SerpAPI (Google Search via SerpAPI)",
         "Bing Search API",
@@ -546,6 +550,8 @@ function buildSectionMenuNodes(
   const isWebSearchProviderSection = (title: string): boolean =>
     title.startsWith("Tavily Search API") ||
     title.startsWith("Keenable Search API") ||
+    title.startsWith("TinyFish Search API") ||
+    title.startsWith("SearchApi") ||
     title.startsWith("WebRouter") ||
     title.startsWith("SerpAPI") ||
     title.startsWith("Bing Search API") ||

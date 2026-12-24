@@ -73,6 +73,7 @@ main() {
     service)         cmd_service "$@" ;;
     update)          cmd_update ;;
     configure)       cmd_configure ;;
+    camera)          cmd_camera "$@" ;;
     index-knowledge) cmd_index_knowledge ;;
     upgrade-env)     cmd_upgrade_env ;;
     version|--version|-v) cmd_version ;;

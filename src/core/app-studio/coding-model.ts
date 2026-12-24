@@ -1,3 +1,4 @@
+import { chatToolOptions } from "../../cloud-api/openai/models";
 import Anthropic from "@anthropic-ai/sdk";
 import { FunctionCallingConfigMode } from "@google/genai";
 import OpenAI from "openai";
@@ -111,6 +112,7 @@ function compatible(client: OpenAI, model: string, nativeDeepSeek = false): Codi
     const tool = toolDefinition(kind, workflowMode);
     const response = await client.chat.completions.create({
       model, messages: [{ role: "system", content: system }, ...messages],
+      ...chatToolOptions(model),
       tools: [{ type: "function", function: tool }],
       tool_choice: { type: "function", function: { name: tool.name } },
       ...(nativeDeepSeek ? {
