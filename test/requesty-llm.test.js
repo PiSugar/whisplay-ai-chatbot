@@ -1,10 +1,13 @@
 const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
 const path = require("node:path");
 const { test } = require("node:test");
 
 process.env.REQUESTY_API_KEY = "test-key";
 process.env.REQUESTY_LLM_MODEL = "openai/gpt-4o-mini";
 process.env.CONTEXT_AUTO_COMPACT_ENABLED = "false";
+process.env.USE_CAPTURED_IMAGE_IN_CHAT = "true";
 
 // Replace the OpenAI client with a scripted one before the provider loads.
 const requests = [];
@@ -32,10 +35,6 @@ require.cache[require.resolve("openai")].exports = {
 
 const { llmFuncMap } = require("../dist/config/llm-tools");
 const { chatTurn } = require("../dist/cloud-api/chat-turn");
-const contextWindow = require("../dist/cloud-api/context-window");
-const image = require("../dist/utils/image");
-const fs = require("node:fs");
-const os = require("node:os");
 const toolCalls = [];
 llmFuncMap.requestyTestDirect = async (args) => {
   toolCalls.push(["requestyTestDirect", args]);
@@ -267,87 +266,101 @@ test("a tool still running when a newer turn starts never leaves an unpaired cal
   assert.equal(requests[requests.length - 1].messages.some((m) => m.role === "tool"), false);
 });
 
-test("a turn interrupted during compaction leaves the pending photo for the next question", async () => {
-  process.env.USE_CAPTURED_IMAGE_IN_CHAT = "true";
-  const realCompact = contextWindow.compactMessagesForContextWindow;
-  const provider = loadProvider(false);
-  const photo = path.join(os.tmpdir(), `requesty-photo-${process.pid}.jpg`);
-  fs.writeFileSync(photo, "jpeg-bytes");
-  let resumeCompaction = () => {};
-  contextWindow.compactMessagesForContextWindow = () =>
-    new Promise((resolve) => {
-      resumeCompaction = resolve;
-    });
-  respond = async () => completion({ content: "ok" });
-  try {
+// The two ways a running turn can become stale.
+const interruptions = {
+  aborted: (_provider, controller) => controller.abort(),
+  replaced: (provider) => provider.resetChatHistory(),
+};
+
+for (const [how, interrupt] of Object.entries(interruptions)) {
+  test(`a turn ${how} during compaction leaves the queued photo for the next question`, async (t) => {
+    const provider = loadProvider(false);
     const controller = new AbortController();
-    const first = chatTurn.run(controller.signal, () => runTurn(provider, "first"));
-    await new Promise((resolve) => setImmediate(resolve));
-    controller.abort();
+    const contextWindow = require("../dist/cloud-api/context-window");
+    const compact = contextWindow.compactMessagesForContextWindow;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "requesty-photo-"));
+    const photo = path.join(dir, "photo.png");
+    fs.writeFileSync(photo, "photo");
+    const image = require("../dist/utils/image");
+    t.after(() => {
+      contextWindow.compactMessagesForContextWindow = compact;
+      image.clearPendingCapturedImgForChat();
+      fs.rmSync(dir, { recursive: true });
+    });
+    let resumeCompaction = () => {};
+    contextWindow.compactMessagesForContextWindow = () =>
+      new Promise((resolve) => {
+        resumeCompaction = resolve;
+      });
+    respond = async () => completion({ content: "A cat." });
+
+    const first = chatTurn.run(controller.signal, () => runTurn(provider, "never mind"));
+    interrupt(provider, controller);
     image.setPendingCapturedImgForChat(photo);
     resumeCompaction();
     const interrupted = await first;
-
     assert.equal(interrupted.ends, 1);
+    assert.equal(interrupted.text, "");
     assert.equal(requests.length, 0);
     assert.equal(image.hasPendingCapturedImgForChat(), true);
 
-    contextWindow.compactMessagesForContextWindow = realCompact;
-    await runTurn(provider, "second");
-    const last = requests[0].messages.at(-1);
-    assert.ok(Array.isArray(last.content));
+    contextWindow.compactMessagesForContextWindow = compact;
+    const next = await runTurn(provider, "what is this?");
+    assert.equal(next.ends, 1);
+    assert.equal(next.text, "A cat.");
+    const question = requests[0].messages.at(-1);
+    assert.equal(question.content[0].text, "what is this?");
+    assert.equal(question.content[1].type, "image_url");
     assert.equal(image.hasPendingCapturedImgForChat(), false);
-  } finally {
-    contextWindow.compactMessagesForContextWindow = realCompact;
-    image.clearPendingCapturedImgForChat();
-    fs.rmSync(photo, { force: true });
-    process.env.USE_CAPTURED_IMAGE_IN_CHAT = "false";
+  });
+
+  test(`a direct tool reply stops after the turn is ${how}`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const provider = loadProvider(false);
+    const controller = new AbortController();
+    llmFuncMap.requestyTestLong = async () => "[response]one two three four five six seven";
+    respond = async () =>
+      completion({ content: "", tool_calls: [call("call_1", "requestyTestLong")] });
+
+    const turn = chatTurn.run(controller.signal, () => runTurn(provider, "count"));
+    await new Promise((resolve) => setImmediate(resolve));
+    interrupt(provider, controller);
+    t.mock.timers.tick(1000);
+    const result = await turn;
+    assert.equal(result.text, "one two three four five");
+    assert.equal(result.ends, 1);
+  });
+
+  for (const useStream of [true, false]) {
+    test(`${useStream ? "streaming" : "non-streaming"} text that arrives after the turn is ${how} is dropped`, async () => {
+      const provider = loadProvider(useStream);
+      const controller = new AbortController();
+      respond = async (_params, n) => {
+        if (n > 1) {
+          return useStream
+            ? (async function* () {
+                yield { choices: [{ delta: { content: "Fresh." } }] };
+              })()
+            : completion({ content: "Fresh." });
+        }
+        if (!useStream) {
+          interrupt(provider, controller);
+          return completion({ content: "Late." });
+        }
+        return (async function* () {
+          yield { choices: [{ delta: { content: "Early." } }] };
+          interrupt(provider, controller);
+          yield { choices: [{ delta: { content: " Late." } }] };
+        })();
+      };
+
+      const result = await chatTurn.run(controller.signal, () => runTurn(provider, "hello"));
+      assert.equal(result.text, useStream ? "Early." : "");
+      assert.equal(result.ends, 1);
+
+      const next = await runTurn(provider, "hello again");
+      assert.equal(next.text, "Fresh.");
+      assert.equal(requests[1].messages.some((m) => /Late/.test(m.content)), false);
+    });
   }
-});
-
-test("a direct tool reply aborted after its first five words emits no late text", async () => {
-  const provider = loadProvider(false);
-  const controller = new AbortController();
-  llmFuncMap.requestyTestSevenWords = async () => "[response]one two three four five six seven";
-  respond = async () => completion({ content: "", tool_calls: [call("call_7", "requestyTestSevenWords")] });
-  const realSetTimeout = global.setTimeout;
-  // Abort during the pause between the first and second chunk of the simulated stream.
-  global.setTimeout = (fn, ms, ...rest) => {
-    if (ms === 1000) controller.abort();
-    return realSetTimeout(fn, 0, ...rest);
-  };
-  let result;
-  try {
-    result = await chatTurn.run(controller.signal, () => runTurn(provider, "say it"));
-  } finally {
-    global.setTimeout = realSetTimeout;
-  }
-  assert.equal(result.text, "one two three four five");
-  assert.equal(result.ends, 1);
-});
-
-test("streamed text arriving after an abort is not delivered", async () => {
-  const provider = loadProvider(true);
-  const controller = new AbortController();
-  respond = async () =>
-    (async function* () {
-      yield { choices: [{ delta: { content: "Hello" } }] };
-      controller.abort();
-      yield { choices: [{ delta: { content: " late" } }] };
-    })();
-  const result = await chatTurn.run(controller.signal, () => runTurn(provider, "hi"));
-  assert.equal(result.text, "Hello");
-  assert.equal(result.ends, 1);
-});
-
-test("a non-streaming reply that lands after an abort is not delivered", async () => {
-  const provider = loadProvider(false);
-  const controller = new AbortController();
-  respond = async () => {
-    controller.abort();
-    return completion({ content: "too late" });
-  };
-  const result = await chatTurn.run(controller.signal, () => runTurn(provider, "hi"));
-  assert.equal(result.text, "");
-  assert.equal(result.ends, 1);
-});
+}

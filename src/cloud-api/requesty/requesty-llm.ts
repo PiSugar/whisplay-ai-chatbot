@@ -120,8 +120,9 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
   }
   if (toolCallRounds === 0) historySeq++;
   const seq = historySeq;
-  // Interrupted, or replaced by a newer turn / history reset.
-  const cancelled = (): boolean => !!signal?.aborted || seq !== historySeq;
+  // True once this turn was interrupted, or a newer turn or a history reset
+  // replaced it. Nothing may be requested, shown or stored for it after that.
+  const isStale = () => Boolean(signal?.aborted) || seq !== historySeq;
   updateLastMessageTime();
   let endResolve: () => void = () => {};
   const promise = new Promise<void>((resolve) => {
@@ -154,8 +155,8 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
     contextWindowResolver: resolveRequestyContextWindow,
     invokeFunctionCallback,
   });
-  // Compaction awaits: re-check before the pending photo is consumed or a request is sent.
-  if (cancelled()) {
+  // Stop before the photo is taken: it may already belong to the next question.
+  if (isStale()) {
     endResolve();
     endCallback();
     return promise;
@@ -178,9 +179,9 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
       }, requestOptions);
       const functionCallsPackages: any[] = [];
       for await (const chunk of chatCompletion) {
+        if (isStale()) break;
         const delta = chunk.choices?.[0]?.delta;
         if (!delta) continue;
-        if (cancelled()) break;
         if (delta.content) {
           partialCallback(delta.content);
           answer += delta.content;
@@ -200,7 +201,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
       const msg = chatCompletion.choices?.[0]?.message;
       if (msg) {
         answer = msg.content || "";
-        if (!cancelled()) partialCallback(answer);
+        if (!isStale()) partialCallback(answer);
         // Complete tool calls have no streaming fragment index.
         functionCalls = ((msg.tool_calls as any[]) || []).map(
           (call: any, i: number) => ({ ...call, index: call.index ?? i }),
@@ -215,8 +216,9 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
     endCallback();
     return promise;
   }
-  // An interrupted turn must not run tools or start another round.
-  if (cancelled()) {
+  // An interrupted or replaced turn must not run tools, start another round or
+  // write its reply into the history.
+  if (isStale()) {
     endResolve();
     endCallback();
     return promise;
@@ -307,7 +309,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
         partialCallback,
         endResolve,
         endCallback,
-        isCancelled: cancelled,
+        shouldStop: isStale,
       });
       return;
     }
