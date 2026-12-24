@@ -387,6 +387,15 @@ export function registerLLMPlugins(): void {
   } as LLMPlugin);
 
   pluginRegistry.register({
+    name: "aigrow",
+    displayName: "AIGROW LLM",
+    version: "1.0.0",
+    type: "llm",
+    description: "AIGROW (OpenAI-compatible)",
+    activate: () => require("../../cloud-api/aigrow/aigrow-llm").default,
+  } as LLMPlugin);
+
+  pluginRegistry.register({
     name: "image-tool-direct",
     displayName: "Image Tool Direct LLM",
     version: "1.0.0",

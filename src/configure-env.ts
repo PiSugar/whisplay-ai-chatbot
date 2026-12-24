@@ -100,6 +100,7 @@ const topLevelGroups: TopLevelGroup[] = [
         "Cheaper Inference",
         "BF16",
         "Infer",
+        "AIGROW",
         "Perplexity",
       ].includes(section.title),
   },
