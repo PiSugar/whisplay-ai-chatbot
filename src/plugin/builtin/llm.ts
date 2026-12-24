@@ -371,6 +371,22 @@ export function registerLLMPlugins(): void {
   } as LLMPlugin);
 
   pluginRegistry.register({
+    name: "infer",
+    displayName: "Infer LLM",
+    version: "1.0.0",
+    type: "llm",
+    description: "Infer by Flow7 model API (OpenAI-compatible)",
+    activate: () => {
+      const mod = require("../../cloud-api/infer/infer-llm").default;
+      return {
+        chatWithLLMStream: mod.chatWithLLMStream,
+        resetChatHistory: mod.resetChatHistory,
+        summaryTextWithLLM: mod.summaryTextWithLLM,
+      };
+    },
+  } as LLMPlugin);
+
+  pluginRegistry.register({
     name: "image-tool-direct",
     displayName: "Image Tool Direct LLM",
     version: "1.0.0",
