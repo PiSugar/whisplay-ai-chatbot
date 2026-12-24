@@ -99,6 +99,7 @@ export enum ImageGenerationServer {
   gemini = "gemini",
   volcengine = "volcengine",
   llm8850lcm = "llm8850lcm",
+  martllm = "martllm",
 }
 
 export enum VisionServer {
