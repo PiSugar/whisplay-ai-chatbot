@@ -243,10 +243,10 @@ export function createCodingModel(provider: string): CodingModel | undefined {
   }
   const providerSettings = compatibleProviders.get(provider);
   if (providerSettings) {
-    const [key, defaultEndpoint, endpointKey] = providerSettings;
+    const [key, defaultEndpoint, endpointKey, defaultHeaders] = providerSettings;
     if (env[key]) {
       const baseURL = (endpointKey && env[endpointKey] || defaultEndpoint).replace(/\/chat\/completions\/?$/, "");
-      return compatible(new OpenAI({ apiKey: env[key], baseURL, fetch: proxyFetch }), model);
+      return compatible(new OpenAI({ apiKey: env[key], baseURL, defaultHeaders, fetch: proxyFetch }), model);
     }
   }
 }
