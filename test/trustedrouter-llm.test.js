@@ -11,6 +11,7 @@ process.env.CONTEXT_AUTO_COMPACT_ENABLED = "false";
 // Replace the OpenAI client with a scripted one before the provider loads.
 const requests = [];
 const requestOptions = [];
+const clientOptions = [];
 let respond = async () => {
   throw new Error("no response scripted");
 };
@@ -18,7 +19,8 @@ const realOpenAI = require("openai");
 require.cache[require.resolve("openai")].exports = {
   ...realOpenAI,
   OpenAI: class {
-    constructor() {
+    constructor(options) {
+      clientOptions.push(options);
       this.chat = {
         completions: {
           create: async (params, options) => {
@@ -534,6 +536,19 @@ test("a cancelled turn resuming after compaction cannot clear the next turn's ph
   resumeRequest.resolve();
   await newTurn;
   assertPhotoOnBothRequests("inspect this photo");
+});
+
+test("chat and coding clients send the app title to TrustedRouter only", () => {
+  loadProvider(false);
+  const chatClient = clientOptions.at(-1);
+  assert.equal(chatClient.baseURL, "https://api.trustedrouter.com/v1");
+  assert.deepEqual(chatClient.defaultHeaders, { "X-Title": "Whisplay AI Chatbot" });
+
+  const { compatibleProviders } = require("../dist/core/app-studio/coding-model-config");
+  const titled = [...compatibleProviders].filter(([, settings]) => settings[3]);
+  assert.deepEqual(titled, [["trustedrouter", [
+    "TRUSTEDROUTER_API_KEY", "https://api.trustedrouter.com/v1", undefined, { "X-Title": "Whisplay AI Chatbot" },
+  ]]]);
 });
 
 test("the context window of any listed model comes from the public model list", async t => {

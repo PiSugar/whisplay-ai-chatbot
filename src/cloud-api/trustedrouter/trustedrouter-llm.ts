@@ -47,6 +47,7 @@ const trustedrouterMaxMessagesLength = parseInt(
 const trustedrouterOptions: ClientOptions = {
   apiKey: trustedrouterApiKey,
   baseURL: "https://api.trustedrouter.com/v1",
+  defaultHeaders: { "X-Title": "Whisplay AI Chatbot" },
   fetch: proxyFetch as any,
 };
 
