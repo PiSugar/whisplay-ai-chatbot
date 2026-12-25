@@ -13,7 +13,8 @@ function deferred() {
   return { promise, resolve };
 }
 
-function fixture({ runAnswers = false, playbackClosed, autoListening = false, noiseLevel,
+function fixture({ isImMode = false, pendingPhoto,
+  matchLocalCommand = () => null, runAnswers = false, playbackClosed, autoListening = false, noiseLevel,
   streamAutomatic = false, shouldEndAutoListening = () => false } = {}) {
   const exports = {};
   const recordings = [];
@@ -22,6 +23,11 @@ function fixture({ runAnswers = false, playbackClosed, autoListening = false, no
   const updates = [];
   const answers = [];
   const replies = [];
+  const requests = [];
+  function send(provider, messages) {
+    requests.push({ provider, text: messages.at(-1).content, photo: pendingPhoto });
+    pendingPhoto = undefined;
+  }
   let playbackWaits = 0;
   let stoppedReplies = 0;
   let chimes = 0;
@@ -59,8 +65,18 @@ function fixture({ runAnswers = false, playbackClosed, autoListening = false, no
       recordFileFormat: "wav",
     },
     "../../cloud-api/chat-turn": require("../../dist/cloud-api/chat-turn"),
+    "../../cloud-api/llm": { isImMode },
+    "../../cloud-api/whisplay-im/whisplay-im": {
+      async sendWhisplayIMMessage(messages) {
+        send("IM", messages);
+        return true;
+      },
+    },
     "../../cloud-api/server": {
-      async chatWithLLMStream(_messages, partial, end, _thinking, tool) { replies.push({ partial, end, tool }); },
+      async chatWithLLMStream(messages, partial, end, _thinking, tool) {
+        send("model", messages);
+        replies.push({ partial, end, tool });
+      },
       startRecordingStream: (onPartial, onEndpoint) => {
         const final = deferred();
         const stream = { onPartial, onEndpoint, finishCount: 0, cancelCount: 0, final, chunks: [],
@@ -72,10 +88,14 @@ function fixture({ runAnswers = false, playbackClosed, autoListening = false, no
         return stream;
       },
     },
+    "../../config/llm-tools": { matchLocalCommand },
     "../../config/local-memory": { prepareMemoryPrompt: () => "", autoSaveExchange() {} },
     "../../device/music-player": { stopMusicPlayback() {} },
     "./camera-mode": { resetCameraModeControl() {}, onCameraModeExit() {} },
-    "../../utils/image": { clearPendingCapturedImgForChat() {}, getLatestDisplayImg: () => "" },
+    "../../utils/image": {
+      clearPendingCapturedImgForChat() { pendingPhoto = undefined; },
+      getLatestDisplayImg: () => "",
+    },
     "../../utils/pcm-wav": require("../../dist/utils/pcm-wav"),
     "../../utils/hat-detect": { detectHatModel: () => "whisplay" },
     "node:perf_hooks": { performance: { now: () => time } },
@@ -125,7 +145,7 @@ function fixture({ runAnswers = false, playbackClosed, autoListening = false, no
     },
   };
   return {
-    ctx, recordings, autoRecordings, streams, updates, answers, replies,
+    ctx, recordings, autoRecordings, streams, updates, answers, replies, requests,
     playbackWaits: () => playbackWaits,
     stoppedReplies: () => stoppedReplies,
     chimes: () => chimes,
@@ -478,3 +498,106 @@ test("speech before a tool call plays while the tool is still running", async ()
   assert.deepEqual(offsets, [4, 9]);
   assert.equal(f.ctx.currentFlowName, "sleep");
 });
+
+test("only a final voice turn reaches local commands and bypasses the model once", async () => {
+  const calls = [];
+  const { ctx, replies, playbackWaits } = fixture({
+    runAnswers: true,
+    matchLocalCommand: text => {
+      calls.push(text);
+      return { reply: Promise.resolve("Local result.") };
+    },
+  });
+  ctx.recognizeAudio = async () => "device status";
+  ctx.transitionTo("asr");
+  await tick();
+  assert.deepEqual(calls, ["device status"]);
+  assert.equal(replies.length, 0);
+  assert.equal(playbackWaits(), 1);
+  assert.equal(ctx.currentFlowName, "sleep");
+  ctx.asrText = "shutdown";
+  ctx.transitionTo("answer");
+  await tick();
+  assert.deepEqual(calls, ["device status"]);
+  assert.equal(replies.length, 1);
+});
+
+function localVoiceFixture(isImMode, reply = "Volume set.") {
+  const f = fixture({
+    isImMode, runAnswers: true, pendingPhoto: "capture.jpg",
+    matchLocalCommand: text => text === "volume up" ? { reply } : null,
+  });
+  f.updates.push({ image_icon_visible: true });
+  f.say = async text => {
+    if (f.ctx.currentFlowName !== "listening") f.ctx.transitionTo("listening");
+    await tick();
+    const recording = f.recordings.at(-1);
+    recording.onPcm(Buffer.alloc(16000));
+    f.release(f.recordings.length * 750);
+    recording.recording.resolve(recording.path);
+    f.streams.at(-1).final.resolve(text);
+    await tick();
+  };
+  return f;
+}
+
+test("local voice: an IM reply keeps its own transcript entry", async () => {
+  const { ctx, say, requests } = localVoiceFixture(true);
+  const transcript = new Map([["1:im", "Previous IM reply."]]);
+  let replyKey = "1:im";
+  ctx.recordConversationInput = text => {
+    transcript.set(ctx.answerId + ":user", text);
+    replyKey = ctx.answerId + ":assistant";
+  };
+  ctx.updateAnswerDisplayText = text => transcript.set(replyKey, text);
+  let queued = 0;
+  ctx.getActiveConversationId = () => { queued++; return "chat"; };
+  await say("volume up");
+  assert.deepEqual(requests, []);
+  assert.equal(queued, 0);
+  assert.deepEqual([...transcript], [
+    ["1:im", "Previous IM reply."],
+    ["1:user", "volume up"],
+    ["1:assistant", "Volume set."],
+  ]);
+});
+
+for (const provider of ["IM", "model"]) {
+  for (const phase of ["completed", "playback interrupted", "reply interrupted"]) {
+    test(`local voice: ${provider} retains the photo when ${phase}`, async () => {
+      const result = deferred();
+      const playback = deferred();
+      const f = localVoiceFixture(provider === "IM", result.promise);
+      const { ctx, requests, updates, replies } = f;
+      ctx.streamResponser.getPlayEndPromise = () => playback.promise;
+      if (phase !== "reply interrupted") result.resolve("Volume set.");
+      if (phase === "completed") playback.resolve();
+      await f.say("volume up");
+      assert.deepEqual(requests, []);
+      if (phase === "completed") {
+        assert.equal(ctx.currentFlowName, "sleep");
+      } else {
+        assert.equal(ctx.currentFlowName, "answer");
+        if (phase === "playback interrupted") assert.equal(ctx.answerDisplayText, "Volume set.");
+        f.press();
+        assert.equal(f.stoppedReplies(), 1);
+        assert.equal(ctx.currentFlowName, "listening");
+      }
+      assert.equal(updates.some(update => update.image_icon_visible === false), false);
+      await f.say("What is in this photo?");
+      assert.deepEqual(requests, [{ provider, text: "What is in this photo?", photo: "capture.jpg" }]);
+      result.resolve("Late reply.");
+      playback.resolve();
+      await tick();
+      assert.notEqual(ctx.answerDisplayText, "Late reply.");
+      if (provider === "model") replies[0].end();
+      await tick();
+      assert.equal(ctx.currentFlowName, "sleep");
+      assert.equal(Object.assign({}, ...updates).image_icon_visible, false);
+      await f.say("Next question");
+      assert.deepEqual(requests[1], { provider, text: "Next question", photo: undefined });
+      if (provider === "model") replies[1].end();
+      await tick();
+    });
+  }
+}
