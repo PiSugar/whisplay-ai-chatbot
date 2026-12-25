@@ -21,6 +21,7 @@ const modelSettings = new Map<string, [envKey: string, fallback: string]>([
   ["cheaper-inference", ["CHEAPER_INFERENCE_LLM_MODEL", "gpt-5.4-mini"]],
   ["bf16", ["BF16_LLM_MODEL", "deepseek/deepseek-v4.1-flash-uncensored-fast"]],
   ["infer", ["INFER_LLM_MODEL", "infer/gpt-6.3-astra:low-cost"]],
+  ["aigrow", ["AIGROW_LLM_MODEL", "claude-haiku-5.5"]],
 ]);
 
 export const compatibleProviders = new Map<string, [secretKey: string, defaultEndpoint: string, endpointKey?: string]>([
@@ -38,6 +39,7 @@ export const compatibleProviders = new Map<string, [secretKey: string, defaultEn
   ["cheaper-inference", ["CHEAPER_INFERENCE_API_KEY", "https://api.cheaperinference.com/v1"]],
   ["bf16", ["BF16_API_KEY", "https://api.bf16.ai/v1"]],
   ["infer", ["INFER_API_KEY", "https://infer.flow7.org/v1"]],
+  ["aigrow", ["AIGROW_API_KEY", "https://aigrow.gg/v1"]],
 ]);
 
 export function codingModelName(provider: string): string | undefined {
