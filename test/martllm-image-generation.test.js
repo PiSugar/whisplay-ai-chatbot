@@ -1,5 +1,6 @@
 const assert = require("node:assert/strict");
 const fs = require("node:fs/promises");
+const path = require("node:path");
 const { test } = require("node:test");
 const axios = require("axios");
 
@@ -13,7 +14,7 @@ const tools = [];
 addImageGenerationTools(tools);
 const generate = tools.find((tool) => tool.function.name === "generateImage").func;
 
-const png = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const png = Buffer.from("89504e470d0a1a0a0000000049454e44ae426082", "hex");
 const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xd9]);
 
 test("generateImage saves the inline picture with its own extension and the configured model", async (t) => {
@@ -78,4 +79,30 @@ test("generateImage returns API failures without resubmitting", async (t) => {
   process.env.MARTLLM_API_KEY = "test-key";
   assert.equal(post.mock.callCount(), 1);
   assert.equal(getLatestGenImg(), latest);
+});
+
+test("generateImage rejects an HTML page or malformed data, writes no file and keeps the previous image", async (t) => {
+  t.mock.method(axios, "post", async () => ({ data: { data: [{ b64_json: jpeg.toString("base64") }] } }));
+  assert.equal(await generate({ prompt: "A kite" }), "[success]Image file saved.");
+  const previous = getLatestGenImg();
+  t.after(() => fs.unlink(previous));
+  const dir = path.dirname(previous);
+  const before = (await fs.readdir(dir)).sort();
+
+  const link = "https://api.martllm.com/v1/media/artifacts/abc/0";
+  const html = Buffer.from("<!doctype html><html><body>Bad gateway</body></html>");
+  const get = t.mock.method(axios, "get", async () => ({ data: html.buffer.slice(html.byteOffset, html.byteOffset + html.length) }));
+  const answers = [
+    { url: link }, // an HTML error page served with HTTP 200
+    { b64_json: "not base64 at all!" }, // characters base64 has no place for
+    { b64_json: html.toString("base64") }, // valid base64 that is not an image
+    { b64_json: png.subarray(0, 12).toString("base64") }, // a PNG cut short
+  ];
+  for (const answer of answers) {
+    axios.post.mock.mockImplementation(async () => ({ data: { data: [answer] } }));
+    assert.match(await generate({ prompt: "A kite" }), /^\[error\]Image generation failed: /);
+    assert.equal(getLatestGenImg(), previous);
+    assert.deepEqual((await fs.readdir(dir)).sort(), before);
+  }
+  assert.equal(get.mock.callCount(), 1);
 });

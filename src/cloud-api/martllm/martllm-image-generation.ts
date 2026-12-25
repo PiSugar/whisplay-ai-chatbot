@@ -14,11 +14,27 @@ interface GenerationResponse {
   error?: { message?: string; code?: string };
 }
 
-// MartLLM models answer PNG, JPEG or WebP, so the file takes the extension its bytes show.
-function extensionOf(bytes: Buffer): string {
-  if (bytes[0] === 0x89 && bytes.toString("latin1", 1, 4) === "PNG") return "png";
-  if (bytes.toString("latin1", 0, 4) === "RIFF" && bytes.toString("latin1", 8, 12) === "WEBP") return "webp";
-  return "jpg";
+const PNG_START = Buffer.from("89504e470d0a1a0a", "hex");
+const PNG_END = Buffer.from("0000000049454e44ae426082", "hex"); // the IEND chunk every whole PNG ends with
+const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
+
+// MartLLM models answer PNG, JPEG or WebP. Only a whole file of one of those is saved, under the extension
+// its bytes show; anything else (an HTML error page, cut or garbled data) is null and is never saved.
+function imageExtension(bytes: Buffer): string | null {
+  const n = bytes.length;
+  if (n >= 20 && bytes.subarray(0, 8).equals(PNG_START) && bytes.subarray(n - 12).equals(PNG_END)) return "png";
+  // ponytail: a JPEG must end on its EOI marker; one with padding after EOI is refused (none seen from MartLLM).
+  if (n >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff && bytes[n - 2] === 0xff && bytes[n - 1] === 0xd9)
+    return "jpg";
+  if (n >= 16 && bytes.toString("latin1", 0, 4) === "RIFF" && bytes.toString("latin1", 8, 12) === "WEBP" && bytes.readUInt32LE(4) + 8 === n)
+    return "webp";
+  return null;
+}
+
+// Buffer.from(…, "base64") skips characters it can't read, so the text is checked before it is decoded.
+function decodeBase64(text: string): Buffer | null {
+  const clean = text.replace(/\s+/g, "");
+  return clean.length % 4 === 0 && BASE64.test(clean) ? Buffer.from(clean, "base64") : null;
 }
 
 export function createMartLLMImageTool({ env, imageDir }: PluginContext): LLMTool {
@@ -49,9 +65,12 @@ export function createMartLLMImageTool({ env, imageDir }: PluginContext): LLMToo
           { headers, timeout: 600_000, maxRedirects: 0 },
         );
         const item = response.data.data?.[0];
-        let bytes: Buffer | null = item?.b64_json ? Buffer.from(item.b64_json, "base64") : null;
-        // A picture the model only sent as a link comes back as a MartLLM file link; it needs the same key.
-        if (!bytes && item?.url?.startsWith(ARTIFACT_ORIGIN)) {
+        let bytes: Buffer | null = null;
+        if (item?.b64_json) {
+          bytes = decodeBase64(item.b64_json);
+          if (!bytes) return `${ToolReturnTag.Error}Image generation failed: the image data was not valid base64.`;
+        } else if (item?.url?.startsWith(ARTIFACT_ORIGIN)) {
+          // A picture the model only sent as a link comes back as a MartLLM file link; it needs the same key.
           const file = await axios.get<ArrayBuffer>(item.url, {
             headers,
             responseType: "arraybuffer",
@@ -61,7 +80,9 @@ export function createMartLLMImageTool({ env, imageDir }: PluginContext): LLMToo
           bytes = Buffer.from(file.data);
         }
         if (!bytes?.length) return `${ToolReturnTag.Error}No image was generated.`;
-        const file = path.join(imageDir, `martllm-image-${randomUUID()}.${extensionOf(bytes)}`);
+        const extension = imageExtension(bytes);
+        if (!extension) return `${ToolReturnTag.Error}Image generation failed: the file was not a whole PNG, JPEG or WebP image.`;
+        const file = path.join(imageDir, `martllm-image-${randomUUID()}.${extension}`);
         await writeFile(file, bytes);
         setLatestGenImg(file);
         return `${ToolReturnTag.Success}Image file saved.`;
