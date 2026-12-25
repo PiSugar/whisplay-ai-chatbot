@@ -26,6 +26,7 @@ import {
   stimulateStreamResponse,
 } from "../../config/common";
 import { compactMessagesForContextWindow } from "../context-window";
+import { chatTurn } from "../chat-turn";
 
 dotenv.config();
 
@@ -83,7 +84,12 @@ const messages: Message[] = [
   },
 ];
 
+// Bumped when a new turn starts or history is reset. A tool round that finishes
+// after that must not write into the history the newer turn now owns.
+let historySeq = 0;
+
 const resetChatHistory = (): void => {
+  historySeq++;
   messages.length = 0;
   messages.push({
     role: "system",
@@ -101,6 +107,9 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
   turnPhoto?: TurnPhoto,
 ): Promise<void> => {
   const canCallTools = toolCallRounds < maxToolRounds;
+  // Aborted when the user interrupts this turn or a newer question replaces it.
+  const signal = chatTurn.getStore();
+  const requestOptions = signal ? { signal } : undefined;
   if (!requesty) {
     console.error("[Requesty] API key is not set.");
     endCallback();
@@ -109,6 +118,11 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
   if (toolCallRounds === 0 && shouldResetChatHistory()) {
     resetChatHistory();
   }
+  if (toolCallRounds === 0) historySeq++;
+  const seq = historySeq;
+  // True once this turn was interrupted, or a newer turn or a history reset
+  // replaced it. Nothing may be requested, shown or stored for it after that.
+  const isStale = () => Boolean(signal?.aborted) || seq !== historySeq;
   updateLastMessageTime();
   let endResolve: () => void = () => {};
   const promise = new Promise<void>((resolve) => {
@@ -141,6 +155,12 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
     contextWindowResolver: resolveRequestyContextWindow,
     invokeFunctionCallback,
   });
+  // Stop before the photo is taken: it may already belong to the next question.
+  if (isStale()) {
+    endResolve();
+    endCallback();
+    return promise;
+  }
 
   if (toolCallRounds === 0 && useCapturedImageInChat) {
     turnPhoto = captureTurnPhoto(inputMessages);
@@ -156,9 +176,10 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
         messages: requestMessages as any,
         stream: true,
         tools: requestyEnableTools && canCallTools ? llmTools : undefined,
-      });
+      }, requestOptions);
       const functionCallsPackages: any[] = [];
       for await (const chunk of chatCompletion) {
+        if (isStale()) break;
         const delta = chunk.choices?.[0]?.delta;
         if (!delta) continue;
         if (delta.content) {
@@ -176,11 +197,11 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
         messages: requestMessages as any,
         stream: false,
         tools: requestyEnableTools && canCallTools ? llmTools : undefined,
-      });
+      }, requestOptions);
       const msg = chatCompletion.choices?.[0]?.message;
       if (msg) {
         answer = msg.content || "";
-        partialCallback(answer);
+        if (!isStale()) partialCallback(answer);
         // Complete tool calls have no streaming fragment index.
         functionCalls = ((msg.tool_calls as any[]) || []).map(
           (call: any, i: number) => ({ ...call, index: call.index ?? i }),
@@ -188,17 +209,28 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
       }
     }
   } catch (error: any) {
-    console.log("[Requesty] Error during chat completion:", error?.message);
+    if (!signal?.aborted) {
+      console.log("[Requesty] Error during chat completion:", error?.message);
+    }
+    endResolve();
+    endCallback();
+    return promise;
+  }
+  // An interrupted or replaced turn must not run tools, start another round or
+  // write its reply into the history.
+  if (isStale()) {
     endResolve();
     endCallback();
     return promise;
   }
   if (!requestyEnableTools || !canCallTools) functionCalls = [];
-  messages.push({
+  // The tool call enters history together with its results, never before: a
+  // slow tool would otherwise leave an unpaired call in front of the next turn.
+  const assistantMessage: Message = {
     role: "assistant",
     content: answer,
     tool_calls: isEmpty(functionCalls) ? undefined : functionCalls,
-  });
+  };
   if (!isEmpty(functionCalls)) {
     const results = await Promise.all(
       functionCalls.map(async (call: FunctionCall) => {
@@ -248,6 +280,20 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
       tool_call_id: id as string,
     }));
 
+    if (seq !== historySeq) {
+      // A newer turn or a history reset took over while the tools ran.
+      endResolve();
+      endCallback();
+      return promise;
+    }
+    if (signal?.aborted) {
+      // Keep the tool call paired with its results for the next turn.
+      messages.push(assistantMessage, ...newMessages);
+      endResolve();
+      endCallback();
+      return promise;
+    }
+
     const describeMessage = newMessages.find((msg) =>
       msg.content.startsWith(ToolReturnTag.Response),
     );
@@ -257,16 +303,18 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
     if (responseContent) {
       newMessages.push({ role: "assistant", content: responseContent });
       // Keep the tool call, its results and the final reply together in history.
-      messages.push(...newMessages);
+      messages.push(assistantMessage, ...newMessages);
       await stimulateStreamResponse({
         content: responseContent,
         partialCallback,
         endResolve,
         endCallback,
+        shouldStop: isStale,
       });
       return;
     }
 
+    messages.push(assistantMessage);
     await chatWithLLMStream(
       newMessages,
       partialCallback,
@@ -281,6 +329,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
     );
     return;
   } else {
+    messages.push(assistantMessage);
     endResolve();
     endCallback();
   }
