@@ -387,6 +387,22 @@ export function registerLLMPlugins(): void {
   } as LLMPlugin);
 
   pluginRegistry.register({
+    name: "anubis-router",
+    displayName: "Anubis Router LLM",
+    version: "1.0.0",
+    type: "llm",
+    description: "Anubis Router LLM gateway (OpenAI-compatible)",
+    activate: () => {
+      const mod = require("../../cloud-api/anubis-router/anubis-router-llm").default;
+      return {
+        chatWithLLMStream: mod.chatWithLLMStream,
+        resetChatHistory: mod.resetChatHistory,
+        summaryTextWithLLM: mod.summaryTextWithLLM,
+      };
+    },
+  } as LLMPlugin);
+
+  pluginRegistry.register({
     name: "image-tool-direct",
     displayName: "Image Tool Direct LLM",
     version: "1.0.0",
