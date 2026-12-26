@@ -6,7 +6,7 @@ app generation. The configured `ASR_SERVER` transcribes app requests.
 
 Supported providers are OpenAI, Anthropic, Gemini, DeepSeek, Qwen, Kimi, MiniMax,
 Grok, Volcengine Doubao, OpenRouter, Atlas Cloud, Requesty, Atlara, Hopscotch, Straitly,
-Cheaper Inference, BF16, Ollama, and EAI182X. Choose a
+Cheaper Inference, BF16, Anubis Router, Ollama, and EAI182X. Choose a
 coding-capable model with enough context and
 output capacity for complete app packages. The chatbot passes recent app messages, device capabilities, and
 the current app source to the selected provider.
