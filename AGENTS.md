@@ -402,8 +402,14 @@ The local kiosk has shared Chat and App tabs and tracks horizontal swipes
 between pages. The app launcher displays the configured coding model and
 its creation tile follows the installed app tiles. Its
 voice composer reserves the existing microphone and ASR without entering the
-ordinary chat conversation. `CODING_LLM_PROVIDER` selects a separate model
+ordinary chat conversation. On Lyra, the LVGL session dialog claims the physical
+button through `studio_voice_focus`. The initiating input owns the release.
+Leaving the dialog cancels capture, and a running app keeps button priority.
+The editor displays voice state in the title because the native microphone
+image button cannot show label updates. `CODING_LLM_PROVIDER` selects a separate model
 client. App Studio loads the bundled `skills/whisplay-app-studio` workflow by stage.
+Both coding modes include the offline icon guide on every build, edit and
+recovery. The LVGL host also loads the low-cost rendering guide for Chromium.
 `CODING_LLM_MODE=prompt` selects the full guide for smaller offline models. Both modes require function calling.
 Per-app source and dialogue are saved atomically in `.whisplay-apps/`.
 Generated apps run in an opaque iframe with an index.html entry point and

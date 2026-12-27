@@ -16,6 +16,9 @@ External APIs must support CORS for an opaque origin (Origin: null). Never embed
 graphics where needed. For sound effects, prefer the HAT+ speaker action described in the device API reference. When speaker
 capability is unavailable, create or resume one Web Audio AudioContext on a user tap. No
 install steps or external dependencies.
+Make every in-app icon visible on first launch using self-contained inline SVG or CSS.
+Apply [icons.md](references/icons.md) before every submission. When the host UI is LVGL,
+also apply [lvgl.md](references/lvgl.md) to keep rendering lightweight.
 For games, draw a visible playfield with CSS, SVG or Canvas and implement the rules in JavaScript.
 Use color and shape to distinguish pieces, obstacles and targets. Add usable touch controls, score
 or progress, feedback after an action and a restart. Fit the board and controls in both orientations.

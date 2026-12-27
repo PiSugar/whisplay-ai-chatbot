@@ -7,7 +7,7 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
 import type { CodingTool, CodingMessage, CodingModel } from "./coding-model";
-import { appSkillInstructions, deviceApiGuide } from "./skill";
+import { appRenderingGuide, appSkillInstructions, deviceApiGuide } from "./skill";
 import { codingMode, codingModelName } from "./coding-model-config";
 import { appApiOrigins, appFiles, maxAppLength } from "./app-files";
 import type { PiSugarBatteryInfo } from "../../device/battery";
@@ -428,7 +428,7 @@ export class AppStudio {
           ? appSkillInstructions(!!appSource, tool === "full")
           : [systemPrompt, actionInstructions, appSource && editInstructions, tool === "full" && recoveryPrompt]
             .filter(Boolean).join("\n");
-        const prompt = [instructions, context, repairHint].filter(Boolean).join("\n");
+        const prompt = [instructions, appRenderingGuide(), context, repairHint].filter(Boolean).join("\n");
         const input = await waitForCodingStep(signal, () => model(prompt, messages, signal, tool, mode));
         signal.throwIfAborted();
         onProgress("reading_response");

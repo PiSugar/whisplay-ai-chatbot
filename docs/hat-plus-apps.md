@@ -23,8 +23,11 @@ Both modes use the same validation, revision history and retry handling.
 
 On the device, use the **Chat** and **App** tabs in the header or swipe left and
 right between them. The Apps page shows the active coding provider and model
-at the bottom. Tap **+** after the app tiles, then tap the
-microphone, speak, and tap it again to send. You can also type a request.
+at the bottom. Tap **+** after the app tiles. On Lyra with LVGL, hold the
+physical button or the on-screen microphone, speak when the title shows
+**Recording…**, then release to send. **Transcribing…** appears while the
+device processes the recording. In the browser UI, tap the microphone to
+start and tap it again to send. You can also type a request.
 An app starts saving after its first sent request. The coding model suggests
 a title unless you already named it. If the model omits a title, Whisplay asks
 the same model for a title separately. The conversation shows

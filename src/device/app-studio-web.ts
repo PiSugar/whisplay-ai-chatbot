@@ -51,6 +51,7 @@ export class AppStudioWeb {
   private generation?: { id: string; controller: AbortController; progress: AppStudioProgress };
   private stopPublishTone?: () => void;
   private browserClient?: WebSocket;
+  private voiceEditor?: WebSocket;
   private browserRequest?: { owner: WebSocket; id: string; rotation: number };
   private runtime?: {
     owner: WebSocket;
@@ -131,6 +132,7 @@ export class AppStudioWeb {
     this.clients.add(socket);
     const disconnect = () => {
       this.clients.delete(socket);
+      if (this.voiceEditor === socket) this.voiceEditor = undefined;
       if (this.browserClient === socket) {
         this.browserClient = undefined;
         this.broadcast({ type: "studio_browser_status", ready: false });
@@ -147,6 +149,7 @@ export class AppStudioWeb {
 
   close(): void {
     this.clients.clear();
+    this.voiceEditor = undefined;
     this.voice?.capture.cancel();
     this.generation?.controller.abort();
     this.stopPublishTone?.();
@@ -155,7 +158,11 @@ export class AppStudioWeb {
 
   forwardButton(pressed: boolean): boolean {
     const runtime = this.runtime;
-    if (!runtime) return false;
+    if (!runtime) {
+      if (!this.voiceEditor) return false;
+      this.send(this.voiceEditor, { type: "studio_voice_button", pressed });
+      return true;
+    }
     this.sendRuntime(runtime, { event: "button", pressed });
     return true;
   }
@@ -164,7 +171,13 @@ export class AppStudioWeb {
     const type = data?.type;
     if (typeof type !== "string" || !type.startsWith("studio_")) return false;
     if (!this.clients.has(socket)) return true;
+    if (type === "studio_voice_focus") {
+      if (data.active === true) this.voiceEditor = socket;
+      else if (this.voiceEditor === socket) this.voiceEditor = undefined;
+      return true;
+    }
     if (type === "studio_chat_active") {
+      if (data.active === true && this.voiceEditor === socket) this.voiceEditor = undefined;
       if (typeof data.active === "boolean") this.options.onChatActiveChange?.(data.active);
       return true;
     }
