@@ -32,6 +32,9 @@ for (const mode of ["skill", "prompt"]) {
       await studio.generate(id, "Add a button", device, signal, () => {});
       assert.deepEqual(prompts.map(p => p.kind), ["action", "action", "full"]);
       for (const { system } of prompts) {
+        assert.match(system, /data\.capabilities\.speaker/);
+        assert.match(system, /action: "info"/);
+        assert.match(system, /action: "tone", frequency: 660, durationMs: 160/);
         assert.match(system, /inline SVG/);
         assert.match(system, /viewBox="0 0 24 24"/);
         assert.match(system, /icon fonts/);
@@ -41,3 +44,25 @@ for (const mode of ["skill", "prompt"]) {
     });
   }
 }
+
+test("Lyra retries a generated Web Audio asset with host-only instructions", async t => {
+  const previous = process.env.WHISPLAY_LUCKFOX_CHROOT;
+  const root = mkdtempSync(path.join(tmpdir(), "whisplay-sound-"));
+  t.after(() => {
+    rmSync(root, { recursive: true, force: true });
+    if (previous === undefined) delete process.env.WHISPLAY_LUCKFOX_CHROOT;
+    else process.env.WHISPLAY_LUCKFOX_CHROOT = previous;
+  });
+  process.env.WHISPLAY_LUCKFOX_CHROOT = "1";
+  const calls = [];
+  const studio = new AppStudio("mock", root, () => async (system, messages, signal, kind) => {
+    calls.push(kind);
+    assert.match(system, /Lyra requires host-only audio/);
+    if (kind === "full") assert.match(system, /Remove all Web Audio contexts/);
+    return { action: "publishApp", title: "Demo", html: "<!doctype html><title>Demo</title>",
+      files: kind === "action" ? { "effect.js": "new window.AudioContext()" } : {} };
+  });
+  await studio.generate(randomUUID(), "Build a demo", { camera: false, battery: false, browserAudio: false },
+    new AbortController().signal, () => {}, {});
+  assert.deepEqual(calls, ["action", "full"]);
+});

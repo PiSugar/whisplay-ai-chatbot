@@ -357,8 +357,10 @@ whisplay.on_button_release(callback)
   Its Chromium launcher explicitly uses the basic password store for the kiosk
   profile to avoid desktop keyring setup prompts.
 - Generated apps can request short sound effects through the HAT+ hardware
-  bridge. The host plays tones through the configured ALSA output and stops
-  them when the app releases its hardware lease.
+  bridge. The host renders bounded note sequences to one PCM buffer and plays
+  it with aplay through ALSA until completion or hardware lease release.
+  Lyra (WHISPLAY_LUCKFOX_CHROOT=1) disables Web Audio in generated frames.
+  Keep the shared sound guide and browser forwarding fields in sync.
 - The local Hat Plus kiosk pauses chat wake-word detection and push-to-talk in
   Apps, Settings, the conversation list, and the camera preview. Leaving Chat
   cancels any chat capture. The Apps recorder and hardware controls remain available.

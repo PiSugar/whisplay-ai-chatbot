@@ -309,6 +309,12 @@ test("only the running app's WebSocket can control app hardware, and disconnect 
   assert.equal(server.forwardButton(true), true);
   assert.deepEqual(owner.messages.at(-1).payload, { event: "button", pressed: true });
 
+  send(owner, "studio_hardware", { action: "info" });
+  const ready = owner.messages.at(-1).payload;
+  assert.equal(ready.event, "ready");
+  assert.equal(ready.capabilities.speaker, true);
+  assert.equal(ready.speaker, true);
+  assert.equal(ready.button, ready.capabilities.button);
   send(owner, "studio_hardware", { action: "start_sensors" });
   deliverSample({ gyroscope: { x: 1, y: 2, z: 3 }, magnetometer: null });
   assert.equal(owner.messages.at(-1).payload.event, "sensors");

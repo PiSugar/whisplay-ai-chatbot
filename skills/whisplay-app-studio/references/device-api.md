@@ -18,11 +18,13 @@ Send parent.postMessage({type:"whisplay_app_backend", requestId:"1", method:"sta
 Listen for that type from parent with matching requestId and result or error. The backend gets a current system
 snapshot on every call. It cannot access Node modules, files, timers, or the network.
 Use the HAT+ peripherals through parent.postMessage({type:"whisplay_app_hardware", action}, "*").
-Send action "info" and listen for message type "whisplay_app_hardware", event "ready", with boolean capabilities
-led, button, gyroscope, magnetometer and speaker. To set the RGB LED, send action "led" with color "#RRGGBB".
+Register the message listener before sending action "info". The "whisplay_app_hardware" response has
+event "ready" and a nested data.capabilities object with boolean led, button, gyroscope, magnetometer
+and speaker flags. To set the RGB LED, send action "led" with color "#RRGGBB".
 With speaker available, send action "tone" with integer frequency (60–3000 Hz), durationMs
-(60–500), and optionally endFrequency in the same range for a sweep. The host plays one tone at
-a time and sends event "tone_finished" with boolean played after an accepted tone.
+(60–500), and optionally endFrequency in the same range for a sweep. Send notes instead of the single note fields for a
+sequence of up to 8 notes totaling at most 2000 ms. Follow the sound guide for waveform,
+volume and envelope fields. The host sends one "tone_finished" event with boolean played per accepted effect.
 Listen for event "button" with boolean pressed when handling the physical HAT+ button.
 Send "start_sensors" for event "sensors" with gyroscope (deg/s) and magnetometer (raw counts), each a
 {x,y,z} vector or null. Send "stop_sensors" when done. Sensor axes follow the unrotated HAT+ screen

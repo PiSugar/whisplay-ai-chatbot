@@ -165,13 +165,21 @@ the unrotated screen, with positive X right, positive Y up, and positive Z
 out of the screen. An app can call `stop_sensors` when it no longer needs samples.
 The QMI8658B and MQC5883P sensor reader uses the HAT+ I²C bus as the chatbot user.
 
+Read flags from `data.capabilities` in the `ready` event. The host also exposes
+top-level flags for compatibility with previously generated apps.
 When `capabilities.speaker` is true, play short effects through the same ALSA
 output as the chatbot. Call `hardware("tone", { frequency: 660, durationMs: 160 })`
 for a steady tone, or pass `endFrequency` for a sweep. Frequencies are integers
 from 60 to 3000 Hz, and duration is an integer from 60 to 500 ms. The host plays
 one tone at a time and emits `tone_finished` with `played` after an accepted tone
-completes. The host stops playback when the app closes. Use Web Audio on a user
-gesture when the speaker capability is unavailable.
+completes. The host stops playback when the app closes.
+
+For a sequence, pass `{ notes: [...] }` with 1–8 notes totaling at most 2000 ms.
+Each note accepts `waveform` (sine, triangle, square or sawtooth), relative `volume`
+(0–1), and nonnegative integer `attackMs` and `releaseMs` whose sum fits the note.
+Defaults are sine, full effect volume, 5 ms attack and 45 ms release, shortened to fit.
+Lyra disables Web Audio in generated apps. On Raspberry Pi, Web Audio can be used
+on a user gesture when the host speaker is unavailable.
 
 ## Optional privileged diagnostic
 

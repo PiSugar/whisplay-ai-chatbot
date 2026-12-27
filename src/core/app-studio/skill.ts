@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { hatPlusUiMode } from "../../config/hat-plus-ui";
+import { hatPlusUiMode, hostAudioOnly } from "../../config/hat-plus-ui";
 
 const root = path.resolve(__dirname, "../../../skills/whisplay-app-studio");
 
@@ -15,8 +15,12 @@ export function appSkillInstructions(editing: boolean, recovering: boolean): str
 }
 
 export function appRenderingGuide(): string {
-  const icons = read("references/icons.md");
-  return hatPlusUiMode() === "lvgl" ? [icons, read("references/lvgl.md")].join("\n") : icons;
+  const guides = [read("references/icons.md"), read("references/sound.md")];
+  guides.push(hostAudioOnly()
+    ? "Lyra requires host-only audio. Never use Web Audio, AudioContext, OfflineAudioContext, OscillatorNode or HTML audio. Remove browser audio from existing apps on edits. If the speaker is unavailable, stay silent."
+    : "Web Audio is a fallback only on a user gesture after the host explicitly reports speaker false.");
+  if (hatPlusUiMode() === "lvgl") guides.push(read("references/lvgl.md"));
+  return guides.join("\n");
 }
 
 export function deviceApiGuide(): string {
