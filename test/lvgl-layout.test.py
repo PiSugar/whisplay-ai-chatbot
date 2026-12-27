@@ -225,6 +225,34 @@ class LayoutTests(unittest.TestCase):
                 ui.status["terminal_text"] = ""
                 self.assertEqual(len(ui.chat_widgets()), 1)
 
+    def test_editor_voice_release_matches_press_and_navigation_cancels(self):
+        ui = module.Interface.__new__(module.Interface)
+        ui.session, ui.app_id, ui.draft = {}, "demo", True
+        ui.voice_focus, ui.voice_state, ui.voice_source = True, "idle", None
+        ui.session_title, ui.notice = "Demo", ""
+        sent, titles = [], []
+        ui.send = lambda kind, **data: sent.append((kind, data))
+        ui.patch = lambda session_title: titles.append(session_title["text"])
+        ui.host({"type": "studio_voice_button", "pressed": True})
+        ui.host({"type": "studio_voice", "id": "demo", "state": "recording"})
+        ui.app_voice({"event": "release"})
+        self.assertEqual(sent, [("studio_voice_start", {"id": "demo", "create": True})])
+        self.assertEqual(titles[-1], "Recording…")
+        ui.host({"type": "studio_voice_button", "pressed": False})
+        self.assertEqual(sent[-1][0], "studio_voice_stop")
+        self.assertEqual(titles[-1], "Transcribing…")
+        ui.host({"type": "studio_voice", "id": "demo", "state": "idle"})
+        self.assertEqual(titles[-1], "Demo")
+        ui.app_voice({"event": "press"})
+        ui.host({"type": "studio_voice_button", "pressed": False})
+        self.assertEqual(sent[-1][0], "studio_voice_start")
+        ui.page, ui.native = "apps", None
+        ui.render()
+        self.assertEqual(sent[-2][0], "studio_voice_cancel")
+        self.assertEqual(sent[-1], ("studio_voice_focus", {"active": False}))
+        ui.app_voice({"event": "release"})
+        self.assertEqual(ui.voice_state, "idle")
+
     def test_studio_title_uses_header_space_without_covering_controls(self):
         ui = module.Interface.__new__(module.Interface)
         ui.layout = json.loads((ROOT / "native/whisplay-plus-lvgl/assets/web-layout.json").read_text())

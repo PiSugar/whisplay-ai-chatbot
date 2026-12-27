@@ -52,7 +52,6 @@
   const exitMask = byId("studioExitMask");
   const exitButton = byId("studioExit");
   let exitSwipe;
-  let exitTap;
   let connected = false;
   let available = false;
   let localStudio = false;
@@ -425,7 +424,6 @@
   }
 
   function setExitMask(open) {
-    exitTap = undefined;
     exitMask.hidden = !open;
     frame.inert = open;
     if (!runtime.hidden) (open ? exitButton : runtime).focus({ preventScroll: true });
@@ -476,8 +474,10 @@
       } catch { /* The app must send JSON-compatible parameters. */ }
     }
     if (event.data?.type === "whisplay_app_hardware") {
-      const { action, color, frequency, endFrequency, durationMs } = event.data;
-      sendJson({ type: "studio_hardware", id: runningAppId, action, color, frequency, endFrequency, durationMs });
+      const { action, color, frequency, endFrequency, durationMs, waveform, volume, attackMs, releaseMs, notes } = event.data;
+      if (notes !== undefined && (!Array.isArray(notes) || notes.length > 8)) return;
+      sendJson({ type: "studio_hardware", id: runningAppId, action, color, frequency, endFrequency,
+        durationMs, waveform, volume, attackMs, releaseMs, notes });
     }
     if (event.data?.type === "whisplay_app_status") {
       const battery = latestDisplayState?.pisugar_battery ?? null;
@@ -948,23 +948,7 @@
     });
   }
   exitMask.addEventListener("click", event => { if (event.target === exitMask) setExitMask(false); });
-  exitButton.addEventListener("pointerdown", event => {
-    if (event.isPrimary && event.pointerType === "touch") {
-      exitTap = { id: event.pointerId, x: event.clientX, y: event.clientY };
-    }
-  });
-  exitButton.addEventListener("pointerup", event => {
-    if (exitTap?.id !== event.pointerId) return;
-    const { x, y } = exitTap;
-    exitTap = undefined;
-    if (Math.hypot(event.clientX - x, event.clientY - y) < 12 &&
-        exitButton.contains(document.elementFromPoint(event.clientX, event.clientY))) {
-      exitApp();
-    }
-  });
-  exitButton.addEventListener("pointercancel", event => {
-    if (exitTap?.id === event.pointerId) exitTap = undefined;
-  });
+  // Closing on pointerup lets the subsequent touch click hit the microphone underneath.
   exitButton.addEventListener("click", () => { if (!runtime.hidden) exitApp(); });
   window.addEventListener("keydown", event => {
     if (event.key !== "Escape" || dialog.open) return;

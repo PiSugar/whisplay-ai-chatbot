@@ -172,6 +172,13 @@ autostarts the offline chatbot, and the HAT+ starts it at desktop login.
 The Luckfox release job builds the application bundle in a linux/arm/v7 container on an ARM64 runner with QEMU and uploads the archive and checksum. The `build-lyra-image` job uses that exact bundle, the verified R2 Buildroot
 base and a separately cached kernel and CRIU from `packaging/lyra/`.
 The Lyra Buildroot host installs the Lyra-specific Sugar Wi-Fi Config binary from the resolved stable release and loads aic_btusb before the generic Bluetooth driver for BLE provisioning.
+On Luckfox Lyra Zero W, S34lyra-antenna selects the onboard antenna by driving
+GPIO55 high before S35wifibt-poweron.sh. Keep the board check on both start and stop.
+Keep AIC8800 Wi-Fi options identical for USB hotplug (modprobe.d) and the
+explicit wifibt-init insmod path. The driver can load before the init script.
+The Buildroot service `packaging/lyra/S99whisplay-wifi` checks the wlan0
+gateway with ARP and requests reassociation after three failed checks on a
+stable link. Use uptime for the retry interval because the clock jumps at sync.
 The Lyra image enables a 192 MiB swap file on the root filesystem before the
 kiosk starts so Chromium can retain frequently used file pages across app launches.
 The tag already contains the LVGL and kiosk fixes. Do not reapply the
@@ -350,8 +357,10 @@ whisplay.on_button_release(callback)
   Its Chromium launcher explicitly uses the basic password store for the kiosk
   profile to avoid desktop keyring setup prompts.
 - Generated apps can request short sound effects through the HAT+ hardware
-  bridge. The host plays tones through the configured ALSA output and stops
-  them when the app releases its hardware lease.
+  bridge. The host renders bounded note sequences to one PCM buffer and plays
+  it with aplay through ALSA until completion or hardware lease release.
+  Lyra (WHISPLAY_LUCKFOX_CHROOT=1) disables Web Audio in generated frames.
+  Keep the shared sound guide and browser forwarding fields in sync.
 - The local Hat Plus kiosk pauses chat wake-word detection and push-to-talk in
   Apps, Settings, the conversation list, and the camera preview. Leaving Chat
   cancels any chat capture. The Apps recorder and hardware controls remain available.
@@ -397,8 +406,14 @@ The local kiosk has shared Chat and App tabs and tracks horizontal swipes
 between pages. The app launcher displays the configured coding model and
 its creation tile follows the installed app tiles. Its
 voice composer reserves the existing microphone and ASR without entering the
-ordinary chat conversation. `CODING_LLM_PROVIDER` selects a separate model
+ordinary chat conversation. On Lyra, the LVGL session dialog claims the physical
+button through `studio_voice_focus`. The initiating input owns the release.
+Leaving the dialog cancels capture, and a running app keeps button priority.
+The editor displays voice state in the title because the native microphone
+image button cannot show label updates. `CODING_LLM_PROVIDER` selects a separate model
 client. App Studio loads the bundled `skills/whisplay-app-studio` workflow by stage.
+Both coding modes include the offline icon guide on every build, edit and
+recovery. The LVGL host also loads the low-cost rendering guide for Chromium.
 `CODING_LLM_MODE=prompt` selects the full guide for smaller offline models. Both modes require function calling.
 Per-app source and dialogue are saved atomically in `.whisplay-apps/`.
 Generated apps run in an opaque iframe with an index.html entry point and

@@ -2,7 +2,10 @@ import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
+import { renderAppTone, type AppTone } from "./app-tone";
 import { alsaOutputDevice } from "./audio-device";
+
+export type { AppTone } from "./app-tone";
 
 export interface AppHardwareCapabilities {
   led: boolean;
@@ -11,8 +14,6 @@ export interface AppHardwareCapabilities {
   magnetometer: boolean;
   speaker: boolean;
 }
-
-export type AppTone = { frequency: number; endFrequency: number; durationMs: number };
 
 type Vector = { x: number; y: number; z: number };
 
@@ -38,14 +39,17 @@ export function hasHatPlusSpeaker(): boolean {
 }
 
 export function playHatPlusTone(
-  { frequency, endFrequency, durationMs }: AppTone,
+  tone: AppTone,
   onFinished: (error: Error | null) => void,
 ): () => void {
-  const child = execFile("sox", [
-    "-q", "--buffer", "2048", "-n", "-b", "16", "-r", "48000", "-c", "2",
-    "-t", "alsa", alsaOutputDevice, "synth", String(durationMs / 1000),
-    "sine", `${frequency}:${endFrequency}`, "vol", "0.32", "fade", "t", "0.005", "0", "0.045",
-  ], { timeout: durationMs + 1000, killSignal: "SIGKILL", maxBuffer: 16_384 }, onFinished);
+  const pcm = renderAppTone(tone);
+  let inputError: Error | undefined;
+  const child = execFile("aplay", [
+    "-q", "-D", alsaOutputDevice, "-t", "raw", "-f", "S16_LE", "-r", "48000", "-c", "2",
+  ], { timeout: pcm.length / 192 + 1500, killSignal: "SIGKILL", maxBuffer: 16_384 },
+  error => onFinished(error ?? inputError ?? null));
+  child.stdin?.on("error", error => { inputError = error; });
+  child.stdin?.end(pcm);
   return () => { child.kill("SIGKILL"); };
 }
 

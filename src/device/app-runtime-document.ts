@@ -1,3 +1,11 @@
+import { hostAudioOnly } from "../config/hat-plus-ui";
+
+const disableWebAudio = `<script>
+for (const name of ["AudioContext", "webkitAudioContext", "OfflineAudioContext", "webkitOfflineAudioContext"]) {
+  Object.defineProperty(window, name, { value: undefined, writable: false, configurable: false });
+}
+</script>`;
+
 const appDefaults = `<style>
 :root { color-scheme: dark; }
 * { scrollbar-width: thin; scrollbar-color: #475569 #111827; }
@@ -76,6 +84,8 @@ const appDefaults = `<style>
 export function appRuntimeDocument(html: string): string {
   const head = /<head(?:\s[^>]*|)>/i.exec(html);
   const doctype = /^\s*<!doctype html\s*>/i.exec(html);
-  const offset = head ? head.index + head[0].length : doctype?.[0].length ?? 0;
-  return html.slice(0, offset) + appDefaults + html.slice(offset);
+  const guard = hostAudioOnly() ? disableWebAudio : "";
+  const offset = head && !/<script\b/i.test(html.slice(0, head.index))
+    ? head.index + head[0].length : doctype?.[0].length ?? 0;
+  return html.slice(0, offset) + guard + appDefaults + html.slice(offset);
 }

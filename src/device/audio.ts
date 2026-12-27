@@ -1,4 +1,5 @@
 import { spawn, ChildProcess } from "child_process";
+import { stopRecorder } from "./stop-recorder";
 import { createWriteStream, promises as fs } from "node:fs";
 import { Transform } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -70,9 +71,7 @@ const removeRecordingProcess = (child: ChildProcess): void => {
 
 const killRecordingProcess = (child: ChildProcess): void => {
   console.log("Killing recording process", child.pid);
-  try {
-    child.kill("SIGINT");
-  } catch (e) { }
+  stopRecorder(child);
   removeRecordingProcess(child);
 };
 
@@ -342,8 +341,12 @@ const recordAudioManually = (
     stopFunc = () => {
       killRecordingProcess(recordingProcess);
     };
-    recordingProcess.on("exit", () => {
+    recordingProcess.on("exit", (code, signal) => {
       removeRecordingProcess(recordingProcess);
+      if (signal === "SIGKILL" || (code !== null && ![0, 2, 130].includes(code))) {
+        reject(new Error(`SoX recording exited with ${code ?? signal}`));
+        return;
+      }
       resolve(outputPath);
     });
   });
