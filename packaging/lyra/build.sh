@@ -153,6 +153,9 @@ install -Dm644 sugar-wifi-config.json "$root$wifi_dir/custom_config.json"
 ln -sfn "$wifi_dir/sugar-wifi-conf" "$root/usr/local/bin/sugar-wifi-conf"
 install -Dm755 S02sugar-lyra-bluetooth "$root/etc/init.d/S02sugar-lyra-bluetooth"
 install -Dm755 S99sugar-wifi-config "$root/etc/init.d/S99sugar-wifi-config"
+install -Dm755 S99whisplay-wifi "$root/etc/init.d/S99whisplay-wifi"
+chroot "$root" /bin/sh -n /etc/init.d/S99whisplay-wifi
+chroot "$root" /bin/sh -c 'command -v arping && command -v wpa_cli && command -v ip'
 # The 512 MiB board needs room to evict cold anonymous pages while Chromium
 # loads an app. Buildroot's inittab runs swapon -a before the kiosk starts.
 swapfile=/opt/whisplay-swap/swapfile

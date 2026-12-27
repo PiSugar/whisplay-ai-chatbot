@@ -174,6 +174,9 @@ base and a separately cached kernel and CRIU from `packaging/lyra/`.
 The Lyra Buildroot host installs the Lyra-specific Sugar Wi-Fi Config binary from the resolved stable release and loads aic_btusb before the generic Bluetooth driver for BLE provisioning.
 Keep AIC8800 Wi-Fi options identical for USB hotplug (modprobe.d) and the
 explicit wifibt-init insmod path. The driver can load before the init script.
+The Buildroot service `packaging/lyra/S99whisplay-wifi` checks the wlan0
+gateway with ARP and requests reassociation after three failed checks on a
+stable link. Use uptime for the retry interval because the clock jumps at sync.
 The Lyra image enables a 192 MiB swap file on the root filesystem before the
 kiosk starts so Chromium can retain frequently used file pages across app launches.
 The tag already contains the LVGL and kiosk fixes. Do not reapply the
