@@ -172,6 +172,8 @@ autostarts the offline chatbot, and the HAT+ starts it at desktop login.
 The Luckfox release job builds the application bundle in a linux/arm/v7 container on an ARM64 runner with QEMU and uploads the archive and checksum. The `build-lyra-image` job uses that exact bundle, the verified R2 Buildroot
 base and a separately cached kernel and CRIU from `packaging/lyra/`.
 The Lyra Buildroot host installs the Lyra-specific Sugar Wi-Fi Config binary from the resolved stable release and loads aic_btusb before the generic Bluetooth driver for BLE provisioning.
+On Luckfox Lyra Zero W, S34lyra-antenna selects the onboard antenna by driving
+GPIO55 high before S35wifibt-poweron.sh. Keep the board check on both start and stop.
 Keep AIC8800 Wi-Fi options identical for USB hotplug (modprobe.d) and the
 explicit wifibt-init insmod path. The driver can load before the init script.
 The Buildroot service `packaging/lyra/S99whisplay-wifi` checks the wlan0

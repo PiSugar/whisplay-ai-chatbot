@@ -1,4 +1,4 @@
-"""Run the Lyra service loop against simulated Wi-Fi and monotonic time."""
+"""Exercise Lyra antenna selection and Wi-Fi recovery without board hardware."""
 from pathlib import Path
 import subprocess
 import tempfile
@@ -43,6 +43,54 @@ sleep() {
     esac
 }
 """
+
+
+class AntennaTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.model = self.root / "model"
+        self.model.write_bytes(b"Luckfox Lyra Zero W\0")
+        self.gpio = self.root / "gpio55"
+        service = SERVICE.with_name("S34lyra-antenna").read_text()
+        self.script = service.replace("/proc/device-tree/model", "./model").replace(
+            "/sys/class/gpio/", "./"
+        )
+
+    def invoke(self, action, expected=0):
+        result = subprocess.run(["sh", "-c", self.script, "antenna", action],
+                                cwd=self.root, text=True, capture_output=True)
+        self.assertEqual(result.returncode, expected, result.stderr)
+
+    def test_export_and_repeated_start_then_stop(self):
+        # Regular files cannot create sysfs entries on export. Fail safely
+        # until the simulated kernel provides the GPIO and its readback.
+        self.invoke("start", 1)
+        self.assertEqual((self.root / "export").read_text(), "55\n")
+        self.gpio.mkdir()
+        (self.gpio / "active_low").write_text("0\n")
+        (self.gpio / "value").write_text("1\n")
+        self.invoke("start")
+        self.invoke("start")
+        self.assertEqual((self.gpio / "direction").read_text(), "high\n")
+        self.invoke("stop")
+        self.assertEqual((self.gpio / "direction").read_text(), "in\n")
+        self.assertEqual((self.root / "unexport").read_text(), "55\n")
+
+    def test_other_boards_leave_gpio_untouched(self):
+        self.model.write_bytes(b"Luckfox Lyra Ultra W\0")
+        self.gpio.mkdir()
+        self.invoke("start")
+        self.invoke("stop")
+        self.assertFalse((self.gpio / "direction").exists())
+        self.assertFalse((self.root / "unexport").exists())
+
+    def test_failed_readback_is_reported(self):
+        self.gpio.mkdir()
+        (self.gpio / "active_low").write_text("0\n")
+        (self.gpio / "value").write_text("0\n")
+        self.invoke("start", 1)
 
 
 class WifiTests(unittest.TestCase):

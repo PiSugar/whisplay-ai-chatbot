@@ -57,6 +57,31 @@ connect to `luckfox` with the default key `pisugar`, and enter the Wi-Fi
 network name and password. The service applies the settings to `wlan0` and
 saves them in `/etc/wpa_supplicant.conf` for the next boot.
 
+## Wi-Fi antenna on Lyra Zero W
+
+Whisplay Lyra images with `/etc/init.d/S34lyra-antenna` select the onboard
+antenna at boot, before Wi-Fi power-on. The script checks the device-tree
+model and drives GPIO55 (GPIO1_C7) high as described in the
+[Luckfox antenna guide](https://wiki.luckfox.com/Luckfox-Lyra/Luckfox-Lyra-Zero-W/WIFI-BT).
+Check `cat /sys/class/gpio/gpio55/value` for `1`. Updating the chatbot alone
+does not install this Buildroot service.
+
+To use an attached external antenna, run these commands as root over USB or
+serial. Switching antennas can interrupt Wi-Fi. Renaming the script keeps
+Buildroot from running it at the next boot.
+
+```sh
+cd /etc/init.d
+./S34lyra-antenna stop && mv S34lyra-antenna disabled-lyra-antenna
+```
+
+To restore the onboard antenna immediately and at future boots:
+
+```sh
+cd /etc/init.d
+mv disabled-lyra-antenna S34lyra-antenna && ./S34lyra-antenna start
+```
+
 ## Automatic Wi-Fi recovery on Lyra
 
 The Lyra image runs `/etc/init.d/S99whisplay-wifi` on the Buildroot host.

@@ -152,6 +152,9 @@ install -Dm755 inputs/sugar-wifi-conf-lyra-zero-w "$root$wifi_dir/sugar-wifi-con
 install -Dm644 sugar-wifi-config.json "$root$wifi_dir/custom_config.json"
 ln -sfn "$wifi_dir/sugar-wifi-conf" "$root/usr/local/bin/sugar-wifi-conf"
 install -Dm755 S02sugar-lyra-bluetooth "$root/etc/init.d/S02sugar-lyra-bluetooth"
+install -Dm755 S34lyra-antenna "$root/etc/init.d/S34lyra-antenna"
+test -x "$root/etc/init.d/S34lyra-antenna"
+chroot "$root" /bin/sh -n /etc/init.d/S34lyra-antenna
 install -Dm755 S99sugar-wifi-config "$root/etc/init.d/S99sugar-wifi-config"
 install -Dm755 S99whisplay-wifi "$root/etc/init.d/S99whisplay-wifi"
 chroot "$root" /bin/sh -n /etc/init.d/S99whisplay-wifi
@@ -180,6 +183,7 @@ chroot "$root" /usr/bin/pisugar-server --version
     echo "Board: Luckfox Lyra Zero W microSD / SDK 202610 / Linux $kernel_release ARMv7"
     echo "HAT+ driver: $(git -c safe.directory="$repo/driver" -C driver rev-parse HEAD)"
     echo "Chatbot: $tag, LVGL with Chromium checkpoint enabled and normal prewarm fallback, thinking disabled"
+    echo 'Wi-Fi antenna: onboard (GPIO55 high)'
     echo "Sugar Wi-Fi Config: $wifi_version (Lyra Zero W)"
     echo 'PiSugar Power Manager: v2.4.1, PiSugar 3 I2C bus 1'
     chroot "$gui" chromium --version
