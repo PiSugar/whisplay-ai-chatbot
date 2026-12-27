@@ -1,4 +1,5 @@
 import axios from "axios";
+import { spawn } from "child_process";
 import { randomUUID } from "crypto";
 import { writeFile } from "fs/promises";
 import path from "path";
@@ -14,21 +15,37 @@ interface GenerationResponse {
   error?: { message?: string; code?: string };
 }
 
-const PNG_START = Buffer.from("89504e470d0a1a0a", "hex");
-const PNG_END = Buffer.from("0000000049454e44ae426082", "hex"); // the IEND chunk every whole PNG ends with
 const BASE64 = /^[A-Za-z0-9+/]+={0,2}$/;
 
-// MartLLM models answer PNG, JPEG or WebP. Only a whole file of one of those is saved, under the extension
-// its bytes show; anything else (an HTML error page, cut or garbled data) is null and is never saved.
-function imageExtension(bytes: Buffer): string | null {
-  const n = bytes.length;
-  if (n >= 20 && bytes.subarray(0, 8).equals(PNG_START) && bytes.subarray(n - 12).equals(PNG_END)) return "png";
-  // ponytail: a JPEG must end on its EOI marker; one with padding after EOI is refused (none seen from MartLLM).
-  if (n >= 4 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff && bytes[n - 2] === 0xff && bytes[n - 1] === 0xd9)
-    return "jpg";
-  if (n >= 16 && bytes.toString("latin1", 0, 4) === "RIFF" && bytes.toString("latin1", 8, 12) === "WEBP" && bytes.readUInt32LE(4) + 8 === n)
-    return "webp";
-  return null;
+// The screen opens generated pictures with Pillow (python/chatbot-ui.py; install_dependencies.sh installs
+// python3-pillow), so a picture is saved only after Pillow has checked its structure (verify: chunks and
+// checksums) and decoded all of it (load), since load alone accepts a cut PNG whose pixels are all there.
+// Exit 3 = no Pillow.
+const PILLOW_CHECK = `import io, sys
+try:
+    from PIL import Image
+except ImportError:
+    sys.exit(3)
+data = sys.stdin.buffer.read()
+Image.open(io.BytesIO(data)).verify()
+image = Image.open(io.BytesIO(data))
+image.load()
+print(image.format)`;
+const EXTENSIONS: Record<string, string> = { PNG: "png", JPEG: "jpg", MPO: "jpg", WEBP: "webp" };
+const NO_PILLOW = "no-pillow";
+
+// The extension for a PNG, JPEG or WebP that decodes in full; null for anything else (an HTML page, cut or
+// garbled data, marker-only files); NO_PILLOW when python3 or Pillow is missing, so nothing can be checked.
+function decodedExtension(bytes: Buffer): Promise<string | null> {
+  return new Promise((resolve) => {
+    const child = spawn("python3", ["-c", PILLOW_CHECK], { stdio: ["pipe", "pipe", "ignore"], timeout: 30_000 });
+    let out = "";
+    child.stdout.on("data", (chunk) => (out += chunk));
+    child.on("error", () => resolve(NO_PILLOW));
+    child.on("close", (code) => resolve(code === 3 ? NO_PILLOW : code === 0 ? EXTENSIONS[out.trim()] ?? null : null));
+    child.stdin.on("error", () => {}); // Python may exit before reading everything
+    child.stdin.end(bytes);
+  });
 }
 
 // Buffer.from(…, "base64") skips characters it can't read, so the text is checked before it is decoded.
@@ -80,7 +97,9 @@ export function createMartLLMImageTool({ env, imageDir }: PluginContext): LLMToo
           bytes = Buffer.from(file.data);
         }
         if (!bytes?.length) return `${ToolReturnTag.Error}No image was generated.`;
-        const extension = imageExtension(bytes);
+        const extension = await decodedExtension(bytes);
+        if (extension === NO_PILLOW)
+          return `${ToolReturnTag.Error}Image generation failed: python3 with Pillow is needed to check the image (sudo apt install python3-pillow).`;
         if (!extension) return `${ToolReturnTag.Error}Image generation failed: the file was not a whole PNG, JPEG or WebP image.`;
         const file = path.join(imageDir, `martllm-image-${randomUUID()}.${extension}`);
         await writeFile(file, bytes);
