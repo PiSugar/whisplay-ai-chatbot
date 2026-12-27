@@ -44,6 +44,19 @@ for (const { name, provider } of activated) {
   }
 }
 
+/** Direct user commands are evaluated outside model function calling. */
+export function matchLocalCommand(text: string): { reply: string | Promise<string> } | null {
+  for (const { name, provider } of activated) {
+    try {
+      const command = provider.matchLocalCommand?.(text);
+      if (command) return command;
+    } catch (error) {
+      console.error(`[LLM-Tools] Local command failed in ${name}:`, error);
+    }
+  }
+  return null;
+}
+
 // ── Add image-generation, vision & web search tools ──────────
 addImageGenerationTools(pluginTools);
 addVisionTools(pluginTools);

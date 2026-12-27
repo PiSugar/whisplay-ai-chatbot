@@ -124,7 +124,12 @@ wifi = root / "usr/bin/wifibt-init.sh"
 text = wifi.read_text().replace("IF_FILE=", "WIFIBT_MODULE_DIR=/lib/modules/6.1.99-lyracr1/wifi\nIF_FILE=", 1)
 old = 'insmod "$1.ko" fw_no_sleep=1'
 assert text.count(old) == 1
-wifi.write_text(text.replace(old, old + '\n\t\telif [ "$1" = "aic8800_fdrv" ]; then\n\t\t\tinsmod "$1.ko" ps_on=0 reorder_timeout=20'))
+# USB hotplug can load the driver before wifibt-init reaches insmod.
+options = "ps_on=0 reorder_timeout=20"
+conf = root / "etc/modprobe.d/whisplay-aic8800.conf"
+conf.parent.mkdir(parents=True, exist_ok=True)
+conf.write_text(f"options aic8800_fdrv {options}\n")
+wifi.write_text(text.replace(old, old + f'\n\t\telif [ "$1" = "aic8800_fdrv" ]; then\n\t\t\tinsmod "$1.ko" {options}'))
 # Follow DHCP changes without blocking the local UI on a network lease.
 launcher = root / "usr/local/bin/whisplay-plus-kiosk"
 text = launcher.read_text()
