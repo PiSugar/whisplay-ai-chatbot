@@ -174,6 +174,11 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
   const requestOptions = signal ? { signal } : undefined;
   let answer = "";
   let functionCalls: FunctionCall[] = [];
+  // Tools run only when the model confirms its calls are complete.
+  let finishReason: string | null | undefined;
+  // A streamed fragment that can't be matched to one call: it has no usable
+  // index, or it names another function than the call it continues.
+  let hasInvalidToolFragment = false;
   try {
     if (anubisRouterUseStream) {
       const chatCompletion = await anubisRouter.chat.completions.create({
@@ -183,19 +188,35 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
         tools: anubisRouterEnableTools && canCallTools ? llmTools : undefined,
       }, requestOptions);
       const functionCallsPackages: any[] = [];
+      const callNames = new Map<number, string>();
       for await (const chunk of chatCompletion) {
-        if (signal?.aborted) break;
-        const delta = chunk.choices?.[0]?.delta;
+        if (signal?.aborted || isStale()) break;
+        const choice = chunk.choices?.[0];
+        // A usage-only chunk may follow the one that carries finish_reason.
+        if (choice?.finish_reason) finishReason = choice.finish_reason;
+        const delta = choice?.delta;
         if (!delta) continue;
         if (delta.content) {
           partialCallback(delta.content);
           answer += delta.content;
         }
-        if (delta.tool_calls) {
-          functionCallsPackages.push(...delta.tool_calls);
+        for (const fragment of delta.tool_calls ?? []) {
+          const { index } = fragment;
+          const name = fragment.function?.name;
+          const callName = callNames.get(index) || name;
+          // Ids are not compared: some servers send a new one with every fragment.
+          if (!Number.isInteger(index) || index < 0 || (name && name !== callName)) {
+            hasInvalidToolFragment = true;
+          }
+          if (callName) callNames.set(index, callName);
+          functionCallsPackages.push(fragment);
         }
       }
-      functionCalls = combineFunction(functionCallsPackages);
+      // Array.from turns skipped indices into undefined entries, so the check
+      // below sees them (Array.some passes over the holes).
+      functionCalls = hasInvalidToolFragment
+        ? []
+        : Array.from(combineFunction(functionCallsPackages));
     } else {
       const chatCompletion = await anubisRouter.chat.completions.create({
         model: anubisRouterModel,
@@ -203,10 +224,11 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
         stream: false,
         tools: anubisRouterEnableTools && canCallTools ? llmTools : undefined,
       }, requestOptions);
+      finishReason = chatCompletion.choices?.[0]?.finish_reason;
       const msg = chatCompletion.choices?.[0]?.message;
       if (msg) {
         answer = msg.content || "";
-        partialCallback(answer);
+        if (!signal?.aborted && !isStale()) partialCallback(answer);
         // Complete tool calls have no streaming fragment index.
         functionCalls = ((msg.tool_calls as any[]) || []).map(
           (call: any, i: number) => ({ ...call, index: call.index ?? i }),
@@ -221,7 +243,26 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
     return promise;
   }
   if (endIfCancelled()) return promise;
-  if (!anubisRouterEnableTools || !canCallTools) functionCalls = [];
+  if (!anubisRouterEnableTools || !canCallTools) {
+    functionCalls = [];
+    hasInvalidToolFragment = false;
+  }
+  // A truncated or filtered response can still hold tool calls that parse as
+  // valid JSON. Without a confirmed completion, no device action runs.
+  if (
+    hasInvalidToolFragment ||
+    (!isEmpty(functionCalls) &&
+      (finishReason !== "tool_calls" ||
+        functionCalls.some((call) => !call?.id || !call.function?.name)))
+  ) {
+    console.error(
+      `[Anubis Router] Tool calls were incomplete or not confirmed (finish_reason: ${finishReason}). No tools were run.`,
+    );
+    if (answer) messages.push({ role: "assistant", content: answer });
+    endResolve();
+    endCallback();
+    return promise;
+  }
   const assistantMessage: Message = {
     role: "assistant",
     content: answer,
@@ -239,9 +280,13 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
         if (signal?.aborted || isStale()) {
           return [id, `The turn was cancelled; ${name} was not run.`];
         }
-        let args: Record<string, any> = {};
+        if (!argString) {
+          console.error(`[Anubis Router] Missing arguments for function ${name}`);
+          return [id, `Error: no arguments were sent for ${name}. The tool was not run.`];
+        }
+        let args: Record<string, any>;
         try {
-          args = JSON.parse(argString || "{}");
+          args = JSON.parse(argString);
         } catch (err: any) {
           // Never run a tool on malformed arguments: report it to the model.
           console.error(
@@ -252,6 +297,9 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
             id,
             `Error: the arguments for ${name} are not valid JSON (${err?.message}). The tool was not run.`,
           ];
+        }
+        if (!args || typeof args !== "object" || Array.isArray(args)) {
+          return [id, `Error: ${name} expects a JSON object of arguments. The tool was not run.`];
         }
         const func = llmFuncMap[name! as string];
         invokeFunctionCallback?.(name! as string);
@@ -308,6 +356,8 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
         partialCallback,
         endResolve,
         endCallback,
+        // Stop speaking once the turn is interrupted or replaced.
+        shouldStop: () => Boolean(signal?.aborted) || isStale(),
       });
       return;
     }

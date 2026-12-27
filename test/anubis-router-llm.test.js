@@ -76,7 +76,9 @@ const runTurn = async (provider, content, signal) => {
   return { ends, text };
 };
 
-const completion = (message) => ({ choices: [{ message: { role: "assistant", ...message } }] });
+const completion = (message, finish_reason = message.tool_calls ? "tool_calls" : "stop") => ({
+  choices: [{ message: { role: "assistant", ...message }, finish_reason }],
+});
 const call = (id, name, args = {}) => ({
   id,
   type: "function",
@@ -298,6 +300,7 @@ for (const useStream of [false, true]) {
         if (!useStream) return completion({ content: "", tool_calls: [toolCall] });
         return (async function* () {
           yield { choices: [{ delta: { tool_calls: [{ index: 0, ...toolCall }] } }] };
+          yield { choices: [{ delta: {}, finish_reason: "tool_calls" }] };
         })();
       }
       return completion({ content: "Hello." });
@@ -314,6 +317,36 @@ for (const useStream of [false, true]) {
     assert.equal(requests.length, 2);
     assert.ok(!requests[1].messages.some((m) => m.tool_calls || m.role === "tool"));
   });
+}
+
+for (const useStream of [false, true]) {
+  for (const interruption of ["abort", "reset"]) {
+    test(`${useStream ? "streaming" : "non-streaming"} text arriving after ${interruption} is discarded`, async () => {
+      const provider = loadProvider(useStream);
+      const controller = new AbortController();
+      const interrupt = () => {
+        if (interruption === "abort") controller.abort();
+        else provider.resetChatHistory();
+      };
+      respond = async (_params, n) => {
+        if (!useStream) {
+          if (n === 1) interrupt();
+          return completion({ content: n === 1 ? "Late." : "Fresh." });
+        }
+        return (async function* () {
+          yield { choices: [{ delta: { content: n === 1 ? "On time." : "Fresh." } }] };
+          if (n > 1) return;
+          interrupt();
+          yield { choices: [{ delta: { content: "Late." }, finish_reason: "stop" }] };
+        })();
+      };
+
+      const result = await runTurn(provider, "first", controller.signal);
+      assert.deepEqual(result, { ends: 1, text: useStream ? "On time." : "" });
+      assert.equal((await runTurn(provider, "next")).text, "Fresh.");
+      assert.ok(!requests[1].messages.some((m) => m.role === "assistant"));
+    });
+  }
 }
 
 // Every assistant tool call must be followed directly by one result per call id.
@@ -356,6 +389,7 @@ for (const useStream of [false, true]) {
         if (!useStream) return completion({ content: "", tool_calls: [toolCall] });
         return (async function* () {
           yield { choices: [{ delta: { tool_calls: [{ index: 0, ...toolCall }] } }] };
+          yield { choices: [{ delta: {}, finish_reason: "tool_calls" }] };
         })();
       }
       return reply(`Answer ${n}.`);
@@ -530,4 +564,173 @@ test("a cancelled turn resuming after compaction cannot clear the next turn's ph
   resumeRequest.resolve();
   await newTurn;
   assertPhotoOnBothRequests("inspect this photo");
+});
+
+for (const useStream of [false, true]) {
+  const mode = useStream ? "streaming" : "non-streaming";
+  // One response that carries these tool calls and ends with this reason.
+  const toolResponse = (calls, reason = "tool_calls") => {
+    if (!useStream) return completion({ content: "", tool_calls: calls }, reason);
+    return (async function* () {
+      yield { choices: [{ delta: { tool_calls: calls.map((c, index) => ({ index, ...c })) }, finish_reason: null }] };
+      if (reason) yield { choices: [{ delta: {}, finish_reason: reason }] };
+      yield { choices: [] }; // usage-only chunk
+    })();
+  };
+  const textResponse = (content) =>
+    useStream
+      ? (async function* () { yield { choices: [{ delta: { content }, finish_reason: "stop" }] }; })()
+      : completion({ content });
+  const rawCall = (id, name, args) => ({ id, type: "function", function: { name, arguments: args } });
+
+  for (const [label, args, reason] of [
+    ["length, complete arguments", '{"volume":3}', "length"],
+    ["length, empty arguments", "", "length"],
+    ["length, cut arguments", '{"volume":', "length"],
+    ["content_filter", '{"volume":3}', "content_filter"],
+    ["stop", '{"volume":3}', "stop"],
+    ["no finish_reason", '{"volume":3}', null],
+  ]) {
+    test(`${mode} runs no tool call without a confirmed completion (${label})`, async () => {
+      const provider = loadProvider(useStream);
+      respond = async (_params, n) =>
+        n === 1
+          ? toolResponse([rawCall("call_cut", "anubisRouterTestSuccess", args)], reason)
+          : textResponse("Hello.");
+
+      const result = await runTurn(provider, "turn it up");
+      assert.deepEqual(result, { ends: 1, text: "" });
+      assert.deepEqual(toolCalls, []);
+      assert.equal(requests.length, 1);
+
+      // The unconfirmed call is not left in history.
+      assert.deepEqual(await runTurn(provider, "hello"), { ends: 1, text: "Hello." });
+      assert.ok(!requests[1].messages.some((m) => m.tool_calls || m.role === "tool"));
+    });
+  }
+
+  test(`${mode} returns an error instead of running a tool with missing or invalid arguments`, async () => {
+    const provider = loadProvider(useStream);
+    const bad = ["", "[3]", "null", '"3"', '{"volume": 1'].map((args, i) =>
+      rawCall(`call_${i}`, "anubisRouterTestSuccess", args));
+    respond = async (_params, n) => (n === 1 ? toolResponse(bad) : textResponse("Sorry."));
+
+    const result = await runTurn(provider, "turn it up");
+    assert.deepEqual(result, { ends: 1, text: "Sorry." });
+    assert.deepEqual(toolCalls, []);
+    const results = requests[1].messages.filter((m) => m.role === "tool");
+    assert.deepEqual(results.map((m) => m.tool_call_id), bad.map((c) => c.id));
+    for (const m of results) assert.match(m.content, /not run/);
+  });
+
+  for (const [label, id, name] of [
+    ["id", undefined, "anubisRouterTestSuccess"],
+    ["function name", "call_unnamed", undefined],
+  ]) {
+    test(`${mode} runs no tool when one of the calls has no ${label}`, async () => {
+      const provider = loadProvider(useStream);
+      respond = async (_params, n) => {
+        assert.equal(n, 1);
+        return toolResponse([
+          call("call_ok", "anubisRouterTestSuccess", { volume: 3 }),
+          rawCall(id, name, '{"volume":4}'),
+        ]);
+      };
+
+      const result = await runTurn(provider, "turn it up");
+      assert.deepEqual(result, { ends: 1, text: "" });
+      assert.deepEqual(toolCalls, []);
+      assert.equal(requests.length, 1);
+    });
+  }
+
+  for (const interruption of ["abort", "reset"]) {
+    test(`${mode} direct tool reply interrupted by ${interruption} emits no more text and ends the turn once`, async () => {
+      const provider = loadProvider(useStream);
+      const controller = new AbortController();
+      llmFuncMap.anubisRouterTestLongReply = async () =>
+        "[response]one two three four five six seven eight nine ten";
+      respond = async (_params, n) => {
+        assert.equal(n, 1);
+        return toolResponse([call("call_long", "anubisRouterTestLongReply")]);
+      };
+
+      let ends = 0;
+      const chunks = [];
+      try {
+        await chatTurn.run(controller.signal, () => provider.chatWithLLMStream(
+          [{ role: "user", content: "tell me" }],
+          (partial) => {
+            if (!partial) return;
+            chunks.push(partial);
+            // The user interrupts after the first five words.
+            if (interruption === "abort") controller.abort();
+            else provider.resetChatHistory();
+          },
+          () => {
+            ends += 1;
+          },
+        ));
+        await new Promise((resolve) => setImmediate(resolve));
+      } finally {
+        delete llmFuncMap.anubisRouterTestLongReply;
+      }
+      assert.deepEqual(chunks, ["one two three four five"]);
+      assert.equal(ends, 1);
+    });
+  }
+}
+
+for (const [label, fragments] of [
+  ["starting at index 1", [[1]]],
+  ["with a gap between indices", [[0], [2]]],
+  ["without an index", [[undefined]]],
+  ["with a negative index", [[-1]]],
+  ["naming two functions at one index", [[0, "anubisRouterTestSuccess", ""], [0]]],
+]) {
+  test(`streamed tool calls ${label} run no tool and end the turn once`, async () => {
+    const provider = loadProvider(true);
+    respond = async (_params, n) => (async function* () {
+      if (n > 1) {
+        yield { choices: [{ delta: { content: "Done." }, finish_reason: "stop" }] };
+        return;
+      }
+      for (const [i, [index, name = "anubisRouterTestDirect", args = '{"volume":5}']] of fragments.entries()) {
+        const fragment = { index, id: `call_${i}`, type: "function", function: { name, arguments: args } };
+        yield { choices: [{ delta: { tool_calls: [fragment] }, finish_reason: null }] };
+      }
+      yield { choices: [{ delta: {}, finish_reason: "tool_calls" }] };
+    })();
+
+    assert.deepEqual(await runTurn(provider, "set the volume"), { ends: 1, text: "" });
+    assert.deepEqual(toolCalls, []);
+    assert.equal(requests.length, 1);
+
+    // The next turn works, and the dropped calls are not in its history.
+    assert.deepEqual(await runTurn(provider, "hello"), { ends: 1, text: "Done." });
+    assert.ok(requests[1].messages.every((m) => !m.tool_calls && m.role !== "tool" && !emptyAssistant(m)));
+  });
+}
+
+test("a call whose arguments arrive in fragments, each with a new id, runs once", async () => {
+  const provider = loadProvider(true);
+  respond = async (_params, n) => (async function* () {
+    if (n > 1) {
+      yield { choices: [{ delta: { content: "Done." }, finish_reason: "stop" }] };
+      return;
+    }
+    const pieces = [
+      { id: "call_a", function: { name: "anubisRouterTestSuccess", arguments: "" } },
+      { id: "call_b", function: { arguments: '{"volume"' } },
+      { id: "call_c", function: { arguments: ":5}" } },
+    ];
+    for (const piece of pieces) {
+      yield { choices: [{ delta: { tool_calls: [{ index: 0, ...piece }] }, finish_reason: null }] };
+    }
+    yield { choices: [{ delta: {}, finish_reason: "tool_calls" }] };
+  })();
+
+  assert.deepEqual(await runTurn(provider, "set the volume"), { ends: 1, text: "Done." });
+  assert.deepEqual(toolCalls, [["anubisRouterTestSuccess", { volume: 5 }]]);
+  assert.equal(requests[1].messages.at(-1).tool_call_id, "call_a");
 });
