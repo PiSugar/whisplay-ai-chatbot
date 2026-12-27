@@ -321,6 +321,24 @@ for (const useStream of [false, true]) {
   });
 }
 
+for (const interruption of ["abort", "reset"]) {
+  test(`non-streaming text arriving after ${interruption} is discarded`, async () => {
+    const provider = loadProvider(false);
+    const controller = new AbortController();
+    respond = async (_params, n) => {
+      if (n > 1) return completion({ content: "Fresh." });
+      if (interruption === "abort") controller.abort();
+      else provider.resetChatHistory();
+      return completion({ content: "Late." });
+    };
+
+    const result = await runTurn(provider, "first", controller.signal);
+    assert.deepEqual(result, { ends: 1, text: "" });
+    assert.equal((await runTurn(provider, "next")).text, "Fresh.");
+    assert.ok(!requests[1].messages.some(m => m.content === "Late."));
+  });
+}
+
 // Every assistant tool call must be followed directly by one result per call id.
 const assertValidToolOrder = (history) => {
   history.forEach((msg, i) => {

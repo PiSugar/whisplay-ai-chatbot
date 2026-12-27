@@ -231,7 +231,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
       const msg = chatCompletion.choices?.[0]?.message;
       if (msg) {
         answer = msg.content || "";
-        partialCallback(answer);
+        if (!signal?.aborted && !isStale()) partialCallback(answer);
         // Complete tool calls have no streaming fragment index.
         functionCalls = ((msg.tool_calls as any[]) || []).map(
           (call: any, i: number) => ({ ...call, index: call.index ?? i }),
