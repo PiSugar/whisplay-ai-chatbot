@@ -11,8 +11,12 @@ test("configure masks secret defaults while preserving the values saved on Enter
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "whisplay-configure-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const script = path.join(root, "dist", "configure-env.js");
-  fs.mkdirSync(path.dirname(script));
+  fs.mkdirSync(path.join(root, "dist", "utils"), { recursive: true });
   fs.copyFileSync(require.resolve("../dist/configure-env.js"), script);
+  fs.copyFileSync(
+    require.resolve("../dist/utils/env-file.js"),
+    path.join(root, "dist", "utils", "env-file.js"),
+  );
   fs.writeFileSync(path.join(root, ".env.template"), [
     "## Core",
     "OPENAI_API_KEY=template-credential",
@@ -21,7 +25,11 @@ test("configure masks secret defaults while preserving the values saved on Enter
     "# WHISPLAY_IM_TOKEN=",
   ].join("\n"));
   const envPath = path.join(root, ".env");
-  fs.writeFileSync(envPath, "OPENAI_API_KEY=saved-credential\nWHISPLAY_IM_TOKEN=saved-token\n");
+  fs.writeFileSync(envPath, [
+    "OPENAI_API_KEY=saved-credential",
+    "WHISPLAY_IM_TOKEN=saved-token",
+    'SYSTEM_PROMPT="Be brief. Never use # headings"',
+  ].join("\n"));
 
   const child = spawn(process.execPath, [script], {
     env: { ...process.env, NODE_PATH: path.resolve(__dirname, "../node_modules") },
@@ -62,4 +70,5 @@ test("configure masks secret defaults while preserving the values saved on Enter
   const saved = dotenv.parse(fs.readFileSync(envPath));
   assert.equal(saved.OPENAI_API_KEY, "saved-credential");
   assert.equal(saved.WHISPLAY_IM_TOKEN, "saved-token");
+  assert.equal(saved.SYSTEM_PROMPT, "Be brief. Never use # headings");
 });

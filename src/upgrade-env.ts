@@ -1,6 +1,7 @@
 import dotEnv from "dotenv";
 import fs from "fs";
 import path from "path";
+import { formatEnvLine } from "./utils/env-file";
 
 dotEnv.config();
 
@@ -39,7 +40,7 @@ export const upgradeEnv = () => {
         if (existingEnvEntities[key] !== undefined) {
           console.log("Migrating env key:", key);
           migratedKeys.push(key);
-          return `${key}=${existingEnvEntities[key]}`;
+          return formatEnvLine(key, existingEnvEntities[key]);
         }
       }
       // is # KEY=VALUE comment line, replace with existing value if exists and uncomment
@@ -49,7 +50,7 @@ export const upgradeEnv = () => {
         if (existingEnvEntities[key] !== undefined) {
           console.log("Migrating env key:", key);
           migratedKeys.push(key);
-          return `${key}=${existingEnvEntities[key]}`;
+          return formatEnvLine(key, existingEnvEntities[key]);
         }
       }
       return line;
@@ -66,7 +67,7 @@ export const upgradeEnv = () => {
           );
         }
         console.log("Appending unknown env key:", key);
-        migrateLines.push(`${key}=${existingEnvEntities[key]}`);
+        migrateLines.push(formatEnvLine(key, existingEnvEntities[key]));
       }
     });
 
