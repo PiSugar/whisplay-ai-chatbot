@@ -22,6 +22,7 @@ const modelSettings = new Map<string, [envKey: string, fallback: string]>([
   ["bf16", ["BF16_LLM_MODEL", "deepseek/deepseek-v4.1-flash-uncensored-fast"]],
   ["infer", ["INFER_LLM_MODEL", "infer/gpt-6.3-astra:low-cost"]],
   ["trustedrouter", ["TRUSTEDROUTER_LLM_MODEL", "deepseek/deepseek-v4-flash"]],
+  ["anubis-router", ["ANUBIS_ROUTER_LLM_MODEL", "deepseek/deepseek-v4.1-flash"]],
 ]);
 
 export const compatibleProviders = new Map<string, [secretKey: string, defaultEndpoint: string, endpointKey?: string, defaultHeaders?: Record<string, string>]>([
@@ -40,6 +41,7 @@ export const compatibleProviders = new Map<string, [secretKey: string, defaultEn
   ["bf16", ["BF16_API_KEY", "https://api.bf16.ai/v1"]],
   ["infer", ["INFER_API_KEY", "https://infer.flow7.org/v1"]],
   ["trustedrouter", ["TRUSTEDROUTER_API_KEY", "https://api.trustedrouter.com/v1", undefined, { "X-Title": "Whisplay AI Chatbot" }]],
+  ["anubis-router", ["ANUBIS_ROUTER_API_KEY", "https://api.anubisrouter.com/v1"]],
 ]);
 
 export function codingModelName(provider: string): string | undefined {

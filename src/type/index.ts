@@ -65,6 +65,7 @@ export enum LLMServer {
   bf16 = "bf16",
   infer = "infer",
   trustedrouter = "trustedrouter",
+  anubisrouter = "anubis-router",
   deepseek = "deepseek",
 }
 
