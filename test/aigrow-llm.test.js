@@ -161,3 +161,22 @@ for (const stream of [true, false]) {
     });
   }
 }
+
+for (const [name, index] of [["missing", undefined], ["negative", -1], ["non-integral", 0.5]]) {
+  test(`a valid call beside one with a ${name} index runs no action and ends once`, async () => {
+    const provider = load({ stream: true });
+    const call = id => ({
+      id, type: "function",
+      function: { name: "testVolume", arguments: '{"level":3}' },
+    });
+    respond = async function* () {
+      yield { choices: [{ delta: { tool_calls: [{ ...call("valid"), index: 0 }] } }] };
+      yield { choices: [{ delta: { tool_calls: [{ ...call("invalid"), index }] } }] };
+      yield { choices: [{ delta: {}, finish_reason: "tool_calls" }] };
+    };
+    // ask() also checks that the end callback ran exactly once.
+    assert.equal(await ask(provider), "");
+    assert.deepEqual(calls, []);
+    assert.equal(requests.length, 1);
+  });
+}

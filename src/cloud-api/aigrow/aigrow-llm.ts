@@ -147,7 +147,14 @@ const chatWithLLMStream: ChatWithLLMStreamFunction = async (
             content += delta.content;
             partial(delta.content);
           }
-          if (delta?.tool_calls) fragments.push(delta.tool_calls as FunctionCall[]);
+          if (tools && delta?.tool_calls) {
+            // combineFunction drops a call whose index is not an array position,
+            // so a broken batch would look complete afterwards.
+            if (delta.tool_calls.some(call => !Number.isInteger(call?.index) || call.index < 0)) {
+              throw new Error("Invalid tool call index. No tools were run.");
+            }
+            fragments.push(delta.tool_calls as FunctionCall[]);
+          }
         }
         calls = combineFunction(fragments);
       } else {
