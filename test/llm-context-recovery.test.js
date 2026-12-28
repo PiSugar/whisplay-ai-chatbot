@@ -43,6 +43,7 @@ const catalogs = {
   atlascloud: { id: model, input_modalities: [{ supported_inputs: { max_context_length: { value: 128000 } } }] },
   bf16: { id: model, context_window: 128000 },
   trustedrouter: { id: model, context_length: 128000 },
+  aigrow: { id: model, context_length: 128000 },
 };
 
 for (const [provider, entry] of Object.entries(catalogs)) {
