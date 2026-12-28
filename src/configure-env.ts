@@ -100,6 +100,9 @@ const topLevelGroups: TopLevelGroup[] = [
         "Cheaper Inference",
         "BF16",
         "Infer",
+        "TrustedRouter",
+        "Anubis Router",
+        "MartLLM",
         "AIGROW",
         "Perplexity",
       ].includes(section.title),
@@ -207,8 +210,7 @@ function getEntryDisplayName(key: string): string {
 function maskValue(key: string, value: string): string {
   if (!value) return "(empty)";
   if (/(^|_)(KEY|TOKEN|SECRET|PASSWORD)(_|$)/i.test(key)) {
-    if (value.length <= 4) return "*".repeat(value.length);
-    return `${value.slice(0, 2)}${"*".repeat(Math.max(4, value.length - 4))}${value.slice(-2)}`;
+    return "********";
   }
   return value;
 }
@@ -594,7 +596,7 @@ function buildEntrySubtitle(entry: TemplateEntry, envMap: EnvMap): string {
     currentValue === undefined
       ? color.dim("(commented / unset)")
       : color.magenta(maskValue(entry.key, currentValue));
-  const templateDisplay = entry.defaultValue || "(empty)";
+  const templateDisplay = maskValue(entry.key, entry.defaultValue);
   const lines = [
     `Key: ${entry.key}`,
     `Description: ${summarizeComment(entry)}`,
@@ -619,10 +621,11 @@ function withPath(pathItems: string[], details?: string): string {
 }
 
 async function promptForValue(
+  key: string,
   prompt: string,
   fallbackValue?: string,
 ): Promise<string | null> {
-  const promptSuffix = fallbackValue !== undefined ? ` [default: ${fallbackValue}]` : "";
+  const promptSuffix = fallbackValue !== undefined ? ` [default: ${maskValue(key, fallbackValue)}]` : "";
   const nextValue = await ask(`${prompt}${promptSuffix}: `);
   if (!nextValue) {
     if (fallbackValue !== undefined) {
@@ -699,7 +702,7 @@ async function editEntry(
         }
 
         if (optionChoice === "__custom__") {
-          const nextValue = await promptForValue("Enter custom value", inputDefaultValue);
+          const nextValue = await promptForValue(entry.key, "Enter custom value", inputDefaultValue);
           if (!nextValue) continue;
           if (!entry.commented && nextValue === entry.defaultValue) {
             delete envMap[entry.key];
@@ -712,7 +715,7 @@ async function editEntry(
           envMap[entry.key] = optionChoice;
         }
       } else {
-        const nextValue = await promptForValue("Enter value", inputDefaultValue);
+        const nextValue = await promptForValue(entry.key, "Enter value", inputDefaultValue);
         if (!nextValue) continue;
         if (!entry.commented && nextValue === entry.defaultValue) {
           delete envMap[entry.key];
@@ -839,7 +842,7 @@ async function manageExtraKeys(
     if (action === "back") continue;
 
     if (action === "edit") {
-      const nextValue = await promptForValue("Enter value: ");
+      const nextValue = await promptForValue(key, "Enter value");
       if (!nextValue) continue;
       envMap[key] = nextValue;
       persistEnvMap();

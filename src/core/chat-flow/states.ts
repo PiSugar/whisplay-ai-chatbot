@@ -54,6 +54,7 @@ import {
 import { DEFAULT_EMOJI } from "../../utils";
 import { isMusicPlaying, getCurrentTrackTitle, stopMusicPlayback, startPendingMusicPlayback, onMusicTrackChange, onMusicPlaybackEnd } from "../../device/music-player";
 import { autoSaveExchange, prepareMemoryPrompt } from "../../config/local-memory";
+import { matchLocalCommand } from "../../config/llm-tools";
 import { detectHatModel } from "../../utils/hat-detect";
 import { VOICE_PCM_SAMPLE_RATE } from "../../utils/pcm-wav";
 
@@ -67,6 +68,9 @@ const listenFromButton = (ctx: ChatFlowContext): void => {
   if (ctx.autoListeningEnabled) ctx.startWakeSession(true);
   else ctx.transitionTo("listening");
 };
+
+// Consume each ASR turn once. A typed message or model response cannot arm shutdown.
+const voiceTurns = new WeakMap<ChatFlowContext, number>();
 
 export const flowStates: Record<FlowName, FlowStateHandler> = {
   sleep: (ctx: ChatFlowContext) => {
@@ -458,6 +462,7 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
         if (ctx.wakeSessionActive) {
           ctx.wakeSessionLastSpeechAt = Date.now();
         }
+        voiceTurns.set(ctx, ctx.answerId);
         display({ status: "recognizing", text: result });
         ctx.transitionTo("answer");
         return;
@@ -485,6 +490,10 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
     ctx.musicDisplayText = "";
     ctx.resetToolCallDisplay();
     ctx.answerDisplayText = "";
+    const spoken = voiceTurns.get(ctx) === ctx.answerId;
+    voiceTurns.delete(ctx);
+    const localCommand = spoken ? matchLocalCommand(ctx.asrText) : null;
+    // Local replies also need a fresh transcript key, even when IM is enabled.
     ctx.recordConversationInput?.(ctx.asrText);
     display({
       status: "answering...",
@@ -495,7 +504,7 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
     ctx.answerAbort = turn;
     const isCurrentAnswer = (): boolean =>
       !turn.signal.aborted && currentAnswerId === ctx.answerId && ctx.currentFlowName === "answer";
-    if (isImMode) {
+    if (isImMode && !localCommand) {
       onButtonPressed(() => listenFromButton(ctx));
       onButtonReleased(noop);
       const prompt: {
@@ -540,6 +549,12 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
       getPlayEndPromise,
       stop: stopPlaying,
     } = ctx.streamResponser;
+    const clearTurnPhoto = (): void => {
+      // Local commands never consume the attachment reserved for the next question.
+      if (localCommand) return;
+      clearPendingCapturedImgForChat();
+      display({ image_icon_visible: false });
+    };
     let llmResponseText = "";
     const trackingPartial = (text: string): void => {
       if (!isCurrentAnswer()) return;
@@ -554,13 +569,23 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
     turn.signal.addEventListener("abort", () => resolveLlmDone(), { once: true });
     ctx.partialThinking = "";
     ctx.thinkingSentences = [];
-    Promise.all([
+    (localCommand ? Promise.resolve(null) : Promise.all([
       [() => Promise.resolve().then(() => ""), getSystemPromptWithKnowledge]
       [enableRAG ? 1 : 0](ctx.asrText),
       Promise.resolve().then(() => prepareMemoryPrompt(ctx.asrText)),
-    ])
-      .then(([res, memoryPrompt]: [string, string]) => {
+    ]))
+      .then(async (prepared) => {
         if (!isCurrentAnswer()) return;
+        if (localCommand) {
+          const reply = await localCommand.reply;
+          if (!isCurrentAnswer()) return;
+          trackingPartial(reply);
+          endPartial();
+          resolveLlmDone();
+          return;
+        }
+        if (!prepared) return;
+        const [res, memoryPrompt] = prepared;
         let knowledgePrompt = res;
         if (res) {
           console.log("Retrieved knowledge for RAG:\n", res);
@@ -677,9 +702,8 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
       });
     llmDonePromise.then(() => isCurrentAnswer() ? getPlayEndPromise() : undefined).then(() => {
       if (isCurrentAnswer()) {
-        autoSaveExchange(ctx.asrText, llmResponseText, summaryTextWithLLM);
-        clearPendingCapturedImgForChat();
-        display({ image_icon_visible: false });
+        if (!localCommand) autoSaveExchange(ctx.asrText, llmResponseText, summaryTextWithLLM);
+        clearTurnPhoto();
         if (ctx.wakeSessionActive || ctx.endAfterAnswer) {
           if (ctx.endAfterAnswer) {
             ctx.endWakeSession();
@@ -704,8 +728,7 @@ export const flowStates: Record<FlowName, FlowStateHandler> = {
     onButtonPressed(() => {
       turn.abort();
       stopPlaying();
-      clearPendingCapturedImgForChat();
-      display({ image_icon_visible: false });
+      clearTurnPhoto();
       listenFromButton(ctx);
     });
     onButtonReleased(noop);

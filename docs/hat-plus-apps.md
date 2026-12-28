@@ -6,7 +6,7 @@ app generation. The configured `ASR_SERVER` transcribes app requests.
 
 Supported providers are OpenAI, Anthropic, Gemini, DeepSeek, Qwen, Kimi, MiniMax,
 Grok, Volcengine Doubao, OpenRouter, Atlas Cloud, Requesty, Atlara, Hopscotch, Straitly,
-Cheaper Inference, BF16, AIGROW, Ollama, and EAI182X. Choose a
+Cheaper Inference, BF16, TrustedRouter, Anubis Router, AIGROW, Ollama, and EAI182X. Choose a
 coding-capable model with enough context and
 output capacity for complete app packages. The chatbot passes recent app messages, device capabilities, and
 the current app source to the selected provider.
@@ -23,8 +23,11 @@ Both modes use the same validation, revision history and retry handling.
 
 On the device, use the **Chat** and **App** tabs in the header or swipe left and
 right between them. The Apps page shows the active coding provider and model
-at the bottom. Tap **+** after the app tiles, then tap the
-microphone, speak, and tap it again to send. You can also type a request.
+at the bottom. Tap **+** after the app tiles. On Lyra with LVGL, hold the
+physical button or the on-screen microphone, speak when the title shows
+**Recording…**, then release to send. **Transcribing…** appears while the
+device processes the recording. In the browser UI, tap the microphone to
+start and tap it again to send. You can also type a request.
 An app starts saving after its first sent request. The coding model suggests
 a title unless you already named it. If the model omits a title, Whisplay asks
 the same model for a title separately. The conversation shows
@@ -162,13 +165,21 @@ the unrotated screen, with positive X right, positive Y up, and positive Z
 out of the screen. An app can call `stop_sensors` when it no longer needs samples.
 The QMI8658B and MQC5883P sensor reader uses the HAT+ I²C bus as the chatbot user.
 
+Read flags from `data.capabilities` in the `ready` event. The host also exposes
+top-level flags for compatibility with previously generated apps.
 When `capabilities.speaker` is true, play short effects through the same ALSA
 output as the chatbot. Call `hardware("tone", { frequency: 660, durationMs: 160 })`
 for a steady tone, or pass `endFrequency` for a sweep. Frequencies are integers
 from 60 to 3000 Hz, and duration is an integer from 60 to 500 ms. The host plays
 one tone at a time and emits `tone_finished` with `played` after an accepted tone
-completes. The host stops playback when the app closes. Use Web Audio on a user
-gesture when the speaker capability is unavailable.
+completes. The host stops playback when the app closes.
+
+For a sequence, pass `{ notes: [...] }` with 1–8 notes totaling at most 2000 ms.
+Each note accepts `waveform` (sine, triangle, square or sawtooth), relative `volume`
+(0–1), and nonnegative integer `attackMs` and `releaseMs` whose sum fits the note.
+Defaults are sine, full effect volume, 5 ms attack and 45 ms release, shortened to fit.
+Lyra disables Web Audio in generated apps. On Raspberry Pi, Web Audio can be used
+on a user gesture when the host speaker is unavailable.
 
 ## Optional privileged diagnostic
 

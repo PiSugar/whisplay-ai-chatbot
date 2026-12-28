@@ -64,6 +64,8 @@ export enum LLMServer {
   cheaperinference = "cheaper-inference",
   bf16 = "bf16",
   infer = "infer",
+  trustedrouter = "trustedrouter",
+  anubisrouter = "anubis-router",
   aigrow = "aigrow",
   deepseek = "deepseek",
 }
@@ -100,6 +102,7 @@ export enum ImageGenerationServer {
   gemini = "gemini",
   volcengine = "volcengine",
   llm8850lcm = "llm8850lcm",
+  martllm = "martllm",
 }
 
 export enum VisionServer {

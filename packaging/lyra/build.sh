@@ -124,7 +124,12 @@ wifi = root / "usr/bin/wifibt-init.sh"
 text = wifi.read_text().replace("IF_FILE=", "WIFIBT_MODULE_DIR=/lib/modules/6.1.99-lyracr1/wifi\nIF_FILE=", 1)
 old = 'insmod "$1.ko" fw_no_sleep=1'
 assert text.count(old) == 1
-wifi.write_text(text.replace(old, old + '\n\t\telif [ "$1" = "aic8800_fdrv" ]; then\n\t\t\tinsmod "$1.ko" ps_on=0 reorder_timeout=20'))
+# USB hotplug can load the driver before wifibt-init reaches insmod.
+options = "ps_on=0 reorder_timeout=20"
+conf = root / "etc/modprobe.d/whisplay-aic8800.conf"
+conf.parent.mkdir(parents=True, exist_ok=True)
+conf.write_text(f"options aic8800_fdrv {options}\n")
+wifi.write_text(text.replace(old, old + f'\n\t\telif [ "$1" = "aic8800_fdrv" ]; then\n\t\t\tinsmod "$1.ko" {options}'))
 # Follow DHCP changes without blocking the local UI on a network lease.
 launcher = root / "usr/local/bin/whisplay-plus-kiosk"
 text = launcher.read_text()
@@ -147,7 +152,13 @@ install -Dm755 inputs/sugar-wifi-conf-lyra-zero-w "$root$wifi_dir/sugar-wifi-con
 install -Dm644 sugar-wifi-config.json "$root$wifi_dir/custom_config.json"
 ln -sfn "$wifi_dir/sugar-wifi-conf" "$root/usr/local/bin/sugar-wifi-conf"
 install -Dm755 S02sugar-lyra-bluetooth "$root/etc/init.d/S02sugar-lyra-bluetooth"
+install -Dm755 S34lyra-antenna "$root/etc/init.d/S34lyra-antenna"
+test -x "$root/etc/init.d/S34lyra-antenna"
+chroot "$root" /bin/sh -n /etc/init.d/S34lyra-antenna
 install -Dm755 S99sugar-wifi-config "$root/etc/init.d/S99sugar-wifi-config"
+install -Dm755 S99whisplay-wifi "$root/etc/init.d/S99whisplay-wifi"
+chroot "$root" /bin/sh -n /etc/init.d/S99whisplay-wifi
+chroot "$root" /bin/sh -c 'command -v arping && command -v wpa_cli && command -v ip'
 # The 512 MiB board needs room to evict cold anonymous pages while Chromium
 # loads an app. Buildroot's inittab runs swapon -a before the kiosk starts.
 swapfile=/opt/whisplay-swap/swapfile
@@ -172,6 +183,7 @@ chroot "$root" /usr/bin/pisugar-server --version
     echo "Board: Luckfox Lyra Zero W microSD / SDK 202610 / Linux $kernel_release ARMv7"
     echo "HAT+ driver: $(git -c safe.directory="$repo/driver" -C driver rev-parse HEAD)"
     echo "Chatbot: $tag, LVGL with Chromium checkpoint enabled and normal prewarm fallback, thinking disabled"
+    echo 'Wi-Fi antenna: onboard (GPIO55 high)'
     echo "Sugar Wi-Fi Config: $wifi_version (Lyra Zero W)"
     echo 'PiSugar Power Manager: v2.4.1, PiSugar 3 I2C bus 1'
     chroot "$gui" chromium --version
