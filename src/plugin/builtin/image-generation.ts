@@ -91,4 +91,18 @@ export function registerImageGenerationPlugins(): void {
       };
     },
   } as ImageGenerationPlugin);
+
+  pluginRegistry.register({
+    name: "martllm",
+    displayName: "MartLLM Image Generation",
+    version: "1.0.0",
+    type: "image-generation",
+    description: "Generate images from text prompts with MartLLM",
+    activate: (ctx) => {
+      const { createMartLLMImageTool } = require("../../cloud-api/martllm/martllm-image-generation");
+      return {
+        addImageGenerationTools: (tools: LLMTool[]) => tools.push(createMartLLMImageTool(ctx)),
+      };
+    },
+  } as ImageGenerationPlugin);
 }
