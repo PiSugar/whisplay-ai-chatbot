@@ -474,8 +474,10 @@
       } catch { /* The app must send JSON-compatible parameters. */ }
     }
     if (event.data?.type === "whisplay_app_hardware") {
-      const { action, color, frequency, endFrequency, durationMs } = event.data;
-      sendJson({ type: "studio_hardware", id: runningAppId, action, color, frequency, endFrequency, durationMs });
+      const { action, color, frequency, endFrequency, durationMs, waveform, volume, attackMs, releaseMs, notes } = event.data;
+      if (notes !== undefined && (!Array.isArray(notes) || notes.length > 8)) return;
+      sendJson({ type: "studio_hardware", id: runningAppId, action, color, frequency, endFrequency,
+        durationMs, waveform, volume, attackMs, releaseMs, notes });
     }
     if (event.data?.type === "whisplay_app_status") {
       const battery = latestDisplayState?.pisugar_battery ?? null;

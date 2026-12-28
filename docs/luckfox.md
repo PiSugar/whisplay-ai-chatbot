@@ -57,6 +57,52 @@ connect to `luckfox` with the default key `pisugar`, and enter the Wi-Fi
 network name and password. The service applies the settings to `wlan0` and
 saves them in `/etc/wpa_supplicant.conf` for the next boot.
 
+## Wi-Fi antenna on Lyra Zero W
+
+Whisplay Lyra images with `/etc/init.d/S34lyra-antenna` select the onboard
+antenna at boot, before Wi-Fi power-on. The script checks the device-tree
+model and drives GPIO55 (GPIO1_C7) high as described in the
+[Luckfox antenna guide](https://wiki.luckfox.com/Luckfox-Lyra/Luckfox-Lyra-Zero-W/WIFI-BT).
+Check `cat /sys/class/gpio/gpio55/value` for `1`. Updating the chatbot alone
+does not install this Buildroot service.
+
+To use an attached external antenna, run these commands as root over USB or
+serial. Switching antennas can interrupt Wi-Fi. Renaming the script keeps
+Buildroot from running it at the next boot.
+
+```sh
+cd /etc/init.d
+./S34lyra-antenna stop && mv S34lyra-antenna disabled-lyra-antenna
+```
+
+To restore the onboard antenna immediately and at future boots:
+
+```sh
+cd /etc/init.d
+mv disabled-lyra-antenna S34lyra-antenna && ./S34lyra-antenna start
+```
+
+## Automatic Wi-Fi recovery on Lyra
+
+The Lyra image runs `/etc/init.d/S99whisplay-wifi` on the Buildroot host.
+While `wlan0` is associated and has an IPv4 address and default route, the
+service waits 15 seconds between ARP checks of the local gateway. Each check
+sends up to two requests. Three consecutive failed checks on the same access
+point, address and gateway trigger `wpa_cli -i wlan0 reassociate`. Further
+attempts are separated by at least 120 seconds of system uptime.
+
+This handles stalled reception even when the Wi-Fi icon is visible. DNS or
+Internet outages alone do not trigger recovery. If the gateway itself stops
+answering ARP, the service may also reconnect. It leaves BLE and saved Wi-Fi
+credentials unchanged. To inspect the service or pause it for diagnostics:
+
+```sh
+/etc/init.d/S99whisplay-wifi status && echo running
+grep whisplay-wifi /var/log/messages
+/etc/init.d/S99whisplay-wifi stop
+/etc/init.d/S99whisplay-wifi start
+```
+
 ## Wi-Fi power saving on the stock Buildroot image
 
 The tested AIC8800 USB driver (`aic8800_fdrv` 6.4.3.0 on Linux 6.1.99) accepts

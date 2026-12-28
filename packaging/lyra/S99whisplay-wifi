@@ -1,0 +1,90 @@
+#!/bin/sh
+# AIC8800 can remain associated while traffic to the LAN stalls.
+pidfile=/run/whisplay-wifi.pid
+service=/etc/init.d/S99whisplay-wifi
+
+link_id() {
+    status=$(timeout 4 wpa_cli -i wlan0 status 2>/dev/null) || return 1
+    station=$(printf '%s\n' "$status" | awk -F= '
+        $1 == "wpa_state" { state=$2 }
+        $1 == "bssid" { bssid=$2 }
+        $1 == "ip_address" { ip=$2 }
+        END {
+            if (state != "COMPLETED" || !bssid || ip !~ /^[0-9.]+$/) exit 1
+            print bssid, ip
+        }') || return 1
+    gateway=$(ip -4 route show default dev wlan0 |
+        awk '$1 == "default" && $2 == "via" {print $3; exit}')
+    [ -n "$gateway" ] || return 1
+    echo "$gateway $station"
+}
+
+check_link() {
+    current=$(link_id) || current=
+    if [ "$current" != "$previous" ]; then
+        failures=0
+        previous=$current
+    fi
+    [ -n "$current" ] || return 0
+    gateway=${current%% *}
+    if arping -q -f -I wlan0 -c 2 -w 3 "$gateway"; then
+        if [ "$recovering" = yes ]; then
+            logger -t whisplay-wifi "Gateway $gateway reachable again"
+            recovering=no
+        fi
+        failures=0
+        return 0
+    elif [ "$?" -ne 1 ]; then
+        failures=0
+        return 0
+    fi
+    failures=$((failures + 1))
+    [ "$failures" -ge 3 ] || return 0
+    read -r uptime rest < /proc/uptime || return 0
+    now=${uptime%%.*}
+    [ "$now" -ge "$retry_at" ] || return 0
+    failures=0
+    # Provisioning may have changed the network during the probe.
+    [ "$(link_id)" = "$current" ] || return 0
+    retry_at=$((now + 120))
+    recovering=yes
+    reply=$(timeout 5 wpa_cli -i wlan0 reassociate)
+    logger -t whisplay-wifi "No ARP response from $gateway for three checks. Reassociate: ${reply:-timeout}"
+}
+
+running() {
+    [ -s "$pidfile" ] || return 1
+    pid=$(cat "$pidfile")
+    case "$pid" in ''|*[!0-9]*|0|1) return 1 ;; esac
+    [ -r "/proc/$pid/cmdline" ] &&
+        tr '\000' '\n' < "/proc/$pid/cmdline" | grep -Fxq "$service"
+}
+
+case "${1:-}" in
+    start)
+        running && exit 0
+        for tool in arping ip wpa_cli timeout flock setsid; do
+            command -v "$tool" >/dev/null || exit 1
+        done
+        setsid "$service" run </dev/null >/dev/null 2>&1 &
+        echo "$!" > "$pidfile"
+        ;;
+    stop)
+        if running; then
+            kill -TERM -- "-$pid" || exit 1
+        fi
+        rm -f "$pidfile"
+        ;;
+    restart) "$service" stop && "$service" start ;;
+    status) running ;;
+    run)
+        exec 9>/run/whisplay-wifi.lock
+        flock -n 9 || { sleep 1; flock -n 9 || exit 1; }
+        previous=
+        failures=0
+        retry_at=0
+        recovering=no
+        while sleep 15; do check_link; done
+        ;;
+    *) echo "Usage: $0 {start|stop|restart|status}" >&2; exit 2 ;;
+esac

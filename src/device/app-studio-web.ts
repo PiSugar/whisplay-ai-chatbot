@@ -1,3 +1,4 @@
+import { parseAppTone } from "./app-tone";
 import { hatPlusUiMode } from "../config/hat-plus-ui";
 import type Router from "@koa/router";
 import type { IncomingMessage } from "node:http";
@@ -37,12 +38,8 @@ type AppStudioProgress = {
 };
 
 const generationCanceled = Symbol("generation canceled");
-type HardwareRequest = { action?: unknown; color?: unknown; frequency?: unknown; endFrequency?: unknown; durationMs?: unknown };
+type HardwareRequest = { action?: unknown; color?: unknown; notes?: unknown };
 type BackendRequest = { requestId?: unknown; method?: unknown; params?: unknown };
-
-function inToneRange(value: unknown, min: number, max: number): value is number {
-  return typeof value === "number" && Number.isInteger(value) && value >= min && value <= max;
-}
 
 export class AppStudioWeb {
   private readonly studio = new AppStudio();
@@ -51,6 +48,7 @@ export class AppStudioWeb {
   private generation?: { id: string; controller: AbortController; progress: AppStudioProgress };
   private stopPublishTone?: () => void;
   private browserClient?: WebSocket;
+  private voiceEditor?: WebSocket;
   private browserRequest?: { owner: WebSocket; id: string; rotation: number };
   private runtime?: {
     owner: WebSocket;
@@ -131,6 +129,7 @@ export class AppStudioWeb {
     this.clients.add(socket);
     const disconnect = () => {
       this.clients.delete(socket);
+      if (this.voiceEditor === socket) this.voiceEditor = undefined;
       if (this.browserClient === socket) {
         this.browserClient = undefined;
         this.broadcast({ type: "studio_browser_status", ready: false });
@@ -147,6 +146,7 @@ export class AppStudioWeb {
 
   close(): void {
     this.clients.clear();
+    this.voiceEditor = undefined;
     this.voice?.capture.cancel();
     this.generation?.controller.abort();
     this.stopPublishTone?.();
@@ -155,7 +155,11 @@ export class AppStudioWeb {
 
   forwardButton(pressed: boolean): boolean {
     const runtime = this.runtime;
-    if (!runtime) return false;
+    if (!runtime) {
+      if (!this.voiceEditor) return false;
+      this.send(this.voiceEditor, { type: "studio_voice_button", pressed });
+      return true;
+    }
     this.sendRuntime(runtime, { event: "button", pressed });
     return true;
   }
@@ -164,7 +168,13 @@ export class AppStudioWeb {
     const type = data?.type;
     if (typeof type !== "string" || !type.startsWith("studio_")) return false;
     if (!this.clients.has(socket)) return true;
+    if (type === "studio_voice_focus") {
+      if (data.active === true) this.voiceEditor = socket;
+      else if (this.voiceEditor === socket) this.voiceEditor = undefined;
+      return true;
+    }
     if (type === "studio_chat_active") {
+      if (data.active === true && this.voiceEditor === socket) this.voiceEditor = undefined;
       if (typeof data.active === "boolean") this.options.onChatActiveChange?.(data.active);
       return true;
     }
@@ -381,9 +391,12 @@ export class AppStudioWeb {
   ): void {
     const hardware = this.options.hardware;
     switch (data.action) {
-      case "info":
-        this.sendRuntime(runtime, { event: "ready", capabilities: hardware?.capabilities() ?? noAppHardware });
+      case "info": {
+        const capabilities = hardware?.capabilities() ?? noAppHardware;
+        // Older generated apps read the flags directly from the ready message.
+        this.sendRuntime(runtime, { event: "ready", capabilities, ...capabilities });
         return;
+      }
       case "led":
         if (!hardware?.capabilities().led || typeof data.color !== "string" || !/^#[a-f0-9]{6}$/i.test(data.color)) return;
         runtime.color = data.color;
@@ -403,13 +416,12 @@ export class AppStudioWeb {
         return;
       case "tone": {
         if (!hardware?.capabilities().speaker || runtime.stopTone) return;
-        const { frequency, endFrequency = frequency, durationMs } = data;
-        if (!inToneRange(frequency, 60, 3000) || !inToneRange(endFrequency, 60, 3000) ||
-            !inToneRange(durationMs, 60, 500)) return;
+        const tone = parseAppTone(data);
+        if (!tone) return;
         const now = Date.now();
         if (now - (runtime.lastToneAt ?? 0) < 100) return;
         runtime.lastToneAt = now;
-        runtime.stopTone = hardware.playTone({ frequency, endFrequency, durationMs }, error => {
+        runtime.stopTone = hardware.playTone(tone, error => {
           runtime.stopTone = undefined;
           if (this.runtime !== runtime) return;
           if (error) console.warn("[AppStudio] HAT Plus speaker playback failed.", error.message);

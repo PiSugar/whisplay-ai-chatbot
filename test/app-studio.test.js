@@ -309,6 +309,12 @@ test("only the running app's WebSocket can control app hardware, and disconnect 
   assert.equal(server.forwardButton(true), true);
   assert.deepEqual(owner.messages.at(-1).payload, { event: "button", pressed: true });
 
+  send(owner, "studio_hardware", { action: "info" });
+  const ready = owner.messages.at(-1).payload;
+  assert.equal(ready.event, "ready");
+  assert.equal(ready.capabilities.speaker, true);
+  assert.equal(ready.speaker, true);
+  assert.equal(ready.button, ready.capabilities.button);
   send(owner, "studio_hardware", { action: "start_sensors" });
   deliverSample({ gyroscope: { x: 1, y: 2, z: 3 }, magnetometer: null });
   assert.equal(owner.messages.at(-1).payload.event, "sensors");
@@ -625,4 +631,46 @@ test("Ollama long-prompt builds require tool calls for recovery and naming", asy
   assert.match(calls[0], /system\.cpuCorePercents/);
   assert.doesNotMatch(calls[0], /readDeviceApi/);
   assert.match(calls[1], /complete publishApp action/);
+});
+
+test("physical voice buttons follow the local editor until it closes", () => {
+  const { EventEmitter } = require("node:events");
+  const Router = require("@koa/router");
+  const { AppStudioWeb } = require("../dist/device/app-studio-web");
+  const server = new AppStudioWeb(new Router(), { device: () => device });
+  const messages = [];
+  const local = Object.assign(new EventEmitter(), {
+    readyState: 1, send: raw => messages.push(JSON.parse(raw)),
+  });
+  const headers = { host: "localhost:17881", origin: "http://localhost:17881" };
+  server.addClient(local, { socket: { remoteAddress: "127.0.0.1" }, headers });
+  const focus = active => server.handle(local, { type: "studio_voice_focus", active });
+  assert.equal(server.forwardButton(true), false);
+  focus(true);
+  assert.equal(server.forwardButton(true), true);
+  assert.equal(server.forwardButton(false), true);
+  assert.deepEqual(messages, [true, false].map(pressed => ({ type: "studio_voice_button", pressed })));
+  focus(false);
+  assert.equal(server.forwardButton(true), false);
+  focus(true);
+  local.emit("close");
+  assert.equal(server.forwardButton(true), false);
+});
+
+test("a stuck SoX recorder gets a second interrupt and a bounded force stop", t => {
+  const { EventEmitter } = require("node:events");
+  const { stopRecorder } = require("../dist/device/stop-recorder");
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const signals = [];
+  const child = Object.assign(new EventEmitter(), {
+    exitCode: null, signalCode: null, kill: signal => signals.push(signal),
+  });
+  stopRecorder(child);
+  t.mock.timers.tick(1500);
+  assert.deepEqual(signals, ["SIGINT", "SIGINT", "SIGKILL"]);
+  signals.length = 0;
+  stopRecorder(child);
+  child.emit("exit");
+  t.mock.timers.tick(1500);
+  assert.deepEqual(signals, ["SIGINT"]);
 });

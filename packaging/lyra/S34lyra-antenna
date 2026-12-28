@@ -1,0 +1,19 @@
+#!/bin/sh
+# GPIO1_C7 high selects the onboard antenna before S35wifibt-poweron.sh.
+[ "$(tr -d '\000' < /proc/device-tree/model)" = "Luckfox Lyra Zero W" ] || exit 0
+
+gpio=/sys/class/gpio/gpio55
+case "$1" in
+    start)
+        if [ ! -d "$gpio" ]; then
+            echo 55 > /sys/class/gpio/export || exit 1
+        fi
+        [ "$(cat "$gpio/active_low")" = 0 ] || exit 1
+        echo high > "$gpio/direction" || exit 1
+        [ "$(cat "$gpio/value")" = 1 ] ;;
+    stop)
+        [ -d "$gpio" ] || exit 0
+        echo in > "$gpio/direction" || exit 1
+        echo 55 > /sys/class/gpio/unexport ;;
+    *) echo "Usage: $0 {start|stop}" >&2; exit 2 ;;
+esac

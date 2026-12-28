@@ -87,7 +87,9 @@ class Interface:
         self.canceling_generation = None
         self.app_id = ""
         self.draft = False
-        self.recording = False
+        self.voice_source = None
+        self.voice_state = "idle"
+        self.voice_focus = False
         self.conversations = None
         self.messages = []
         self.text_renderer = InlineTextRenderer(ROOT)
@@ -252,8 +254,6 @@ class Interface:
         self.output({"cmd": "patch", "updates": updates})
 
     def navigate(self, page):
-        if self.recording:
-            self.voice(False, cancel=True)
         self.page = page
         self.notice = ""
         self.send("studio_chat_active", active=page == "chat")
@@ -266,6 +266,14 @@ class Interface:
         self.render()
 
     def render(self):
+        focused = self.page == "session" and not self.browser_request and self.native is not None
+        if focused != getattr(self, "voice_focus", False):
+            self.voice_focus = focused
+            if not focused and self.voice_state != "idle":
+                self.send("studio_voice_cancel", id=self.app_id)
+                self.voice_source = None
+                self.voice_state = "idle"
+            self.send("studio_voice_focus", active=focused)
         if self.native is None:
             return
         self.handlers = {}
@@ -772,8 +780,9 @@ class Interface:
         left = round(self.rect("studioTitleText", page)["x"])
         control = "studioSettingsButton" if page == "session" else "studioClose"
         width = round(self.rect(control, page)["x"]) - left - 12
+        self.session_title = self.studio_title(title, width)
         self.web("session_title", "label", "studioTitleText", page,
-                 text=self.studio_title(title, width), weight=600, font=20,
+                 text=self.voice_title(), weight=600, font=20,
                  y=icon_rect["y"] + 3, w=width, h=24)
         self.draw_app_icon("title_icon",title,self.session.get("icon"),round(icon_rect["x"])-self.parent_panel[0],round(icon_rect["y"]-self.parent_panel[1]),30,parent="panel")
         controls=[("session_close","studioClose","close",lambda:self.navigate("apps"))]
@@ -918,16 +927,31 @@ class Interface:
         self.values["prompt"] = ""
         self.patch(prompt={"text": ""})
 
-    def voice(self, pressed, cancel=False):
-        self.recording = pressed
-        if pressed:
-            self.send("studio_voice_start", id=self.app_id, **self.draft_payload())
-        else:
-            self.send("studio_voice_cancel" if cancel else "studio_voice_stop", id=self.app_id)
+    def voice_title(self):
+        return {"starting": "Starting mic…", "recording": "Recording…",
+                "transcribing": "Transcribing…"}.get(
+                    getattr(self, "voice_state", "idle"), self.session_title)
 
-    def app_voice(self, event):
-        if event["event"] in ("press", "release") and not self.session.get("busy"):
-            self.voice(event["event"] == "press")
+    def show_voice(self, state):
+        self.voice_state = state
+        self.patch(session_title={"text": self.voice_title()})
+
+    def app_voice(self, event, source="touch"):
+        if not self.voice_focus:
+            return
+        if event["event"] == "press":
+            if self.session.get("busy") or self.voice_state != "idle":
+                return
+            self.voice_source = source
+            self.show_voice("starting")
+            if self.notice:
+                self.notice = ""
+                self.patch(notice={"text": ""})
+            self.send("studio_voice_start", id=self.app_id, **self.draft_payload())
+        elif event["event"] == "release" and self.voice_source == source:
+            self.voice_source = None
+            self.show_voice("transcribing")
+            self.send("studio_voice_stop", id=self.app_id)
 
     def app_settings_page(self):
         self.studio_header("app_settings")
@@ -1171,9 +1195,20 @@ class Interface:
             self.draft = False
             if self.page in ("session", "app_settings"):
                 self.render()
-        elif kind == "studio_voice":
-            self.patch(voice={"text": "Recording..." if message.get("state") == "recording" else "Hold to speak"})
+        elif kind == "studio_voice_button":
+            self.app_voice({"event": "press" if message["pressed"] else "release"}, "physical")
+        elif kind == "studio_voice" and message.get("id") == self.app_id and self.voice_focus:
+            if message["state"] == "idle":
+                self.voice_source = None
+                self.show_voice("idle")
+            elif self.voice_source:
+                self.show_voice(message["state"])
         elif kind == "studio_error":
+            if message.get("operation") == "studio_voice_start":
+                if message.get("id") != self.app_id or not self.voice_focus:
+                    return
+                self.voice_source = None
+                self.voice_state = "idle"
             print(f"[LVGL] App error: {message.get('error')}", file=sys.stderr, flush=True)
             self.notice = message.get("error", "App request failed")
             self.render()

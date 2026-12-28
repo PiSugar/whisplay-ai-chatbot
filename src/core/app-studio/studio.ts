@@ -1,3 +1,4 @@
+import { hostAudioOnly } from "../../config/hat-plus-ui";
 import { execFile } from "node:child_process";
 import { randomInt, randomUUID } from "node:crypto";
 import { addAbortListener } from "node:events";
@@ -7,7 +8,8 @@ import path from "node:path";
 import { promisify } from "node:util";
 import { z } from "zod";
 import type { CodingTool, CodingMessage, CodingModel } from "./coding-model";
-import { appSkillInstructions, deviceApiGuide } from "./skill";
+import type { AppHardwareCapabilities } from "../../device/hat-plus-app-hardware";
+import { appRenderingGuide, appSkillInstructions, deviceApiGuide } from "./skill";
 import { codingMode, codingModelName } from "./coding-model-config";
 import { appApiOrigins, appFiles, maxAppLength } from "./app-files";
 import type { PiSugarBatteryInfo } from "../../device/battery";
@@ -23,7 +25,7 @@ export type AppStudioDevice = {
   battery: boolean;
   piSugarBattery?: PiSugarBatteryInfo | null;
   browserAudio: boolean;
-  appHardware?: { led: boolean; button: boolean; gyroscope: boolean; magnetometer: boolean };
+  appHardware?: AppHardwareCapabilities;
 };
 
 export const appIconChoices = {
@@ -115,9 +117,7 @@ independent state per pointerId. Accept secondary touch pointers and set touch-a
 The app runs in an opaque sandboxed Chromium iframe. Browser storage, direct GPIO, microphone,
 camera and host process access are unavailable. Fetch only relative assets or the allowed HTTPS API origins below.
 External APIs must support CORS for an opaque origin (Origin: null). Never embed credentials. Use browser
-graphics where needed. For sound effects, prefer the HAT+ speaker action below. When speaker
-capability is unavailable, create or resume one Web Audio AudioContext on a user tap. No
-install steps or external dependencies.
+graphics where needed. No install steps or external dependencies.
 For games, draw a visible playfield with CSS, SVG or Canvas and implement the rules in JavaScript.
 Use color and shape to distinguish pieces, obstacles and targets. Add usable touch controls, score
 or progress, feedback after an action and a restart. Fit the board and controls in both orientations.
@@ -144,11 +144,12 @@ Send parent.postMessage({type:"whisplay_app_backend", requestId:"1", method:"sta
 Listen for that type from parent with matching requestId and result or error. The backend gets a current system
 snapshot on every call. It cannot access Node modules, files, timers, or the network.
 Use the HAT+ peripherals through parent.postMessage({type:"whisplay_app_hardware", action}, "*").
-Send action "info" and listen for message type "whisplay_app_hardware", event "ready", with boolean capabilities
-led, button, gyroscope, magnetometer and speaker. To set the RGB LED, send action "led" with color "#RRGGBB".
+Register the message listener before sending action "info". The "whisplay_app_hardware" response has
+event "ready" and a nested data.capabilities object with boolean led, button, gyroscope, magnetometer
+and speaker flags. To set the RGB LED, send action "led" with color "#RRGGBB".
 With speaker available, send action "tone" with integer frequency (60–3000 Hz), durationMs
-(60–500), and optionally endFrequency in the same range for a sweep. The host plays one tone at
-a time and sends event "tone_finished" with boolean played after an accepted tone.
+(60–500), and optionally endFrequency in the same range for a sweep. The host plays one effect at
+a time and sends event "tone_finished" with boolean played after an accepted effect.
 Listen for event "button" with boolean pressed when handling the physical HAT+ button.
 Send "start_sensors" for event "sensors" with gyroscope (deg/s) and magnetometer (raw counts), each a
 {x,y,z} vector or null. Send "stop_sensors" when done. Sensor axes follow the unrotated HAT+ screen
@@ -428,7 +429,7 @@ export class AppStudio {
           ? appSkillInstructions(!!appSource, tool === "full")
           : [systemPrompt, actionInstructions, appSource && editInstructions, tool === "full" && recoveryPrompt]
             .filter(Boolean).join("\n");
-        const prompt = [instructions, context, repairHint].filter(Boolean).join("\n");
+        const prompt = [instructions, appRenderingGuide(), context, repairHint].filter(Boolean).join("\n");
         const input = await waitForCodingStep(signal, () => model(prompt, messages, signal, tool, mode));
         signal.throwIfAborted();
         onProgress("reading_response");
@@ -436,6 +437,17 @@ export class AppStudio {
         if (action.action === "publishApp" && action.html.length +
           Object.values(action.files ?? app.files ?? {}).reduce((total, content) => total + content.length, 0) > maxAppLength) {
           throw new AppOutputError("invalid_html", "The generated app exceeds the package size limit.");
+        }
+        if (action.action === "publishApp" && hostAudioOnly()) {
+          const scripts = Object.entries(action.files ?? app.files ?? {})
+            .filter(([name]) => /\.m?js$/i.test(name) && name !== "backend.js")
+            .map(([, source]) => source);
+          const inline = action.html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi);
+          for (const match of inline) scripts.push(match[1]);
+          if (scripts.some(source => /\b(?:webkit)?(?:Offline)?AudioContext\b/.test(source))) {
+            throw new AppOutputError("invalid_html", "Lyra apps require host audio.",
+              "Remove all Web Audio contexts and use whisplay_app_hardware tone for sound effects.");
+          }
         }
         return action;
       };
