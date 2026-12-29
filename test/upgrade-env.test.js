@@ -5,6 +5,7 @@ const os = require("node:os");
 const path = require("node:path");
 const test = require("node:test");
 const dotenv = require("dotenv");
+const { formatEnvLine } = require("../dist/utils/env-file");
 
 test("upgrade-env keeps values that need quotes and leaves plain values unquoted", (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "whisplay-upgrade-"));
@@ -42,4 +43,23 @@ test("upgrade-env keeps values that need quotes and leaves plain values unquoted
   assert.deepEqual(dotenv.parse(upgraded), before);
   assert.match(upgraded, /^WHISPLAY_HAT_MODEL=hat$/m);
   assert.match(upgraded, /^CUSTOM_JSON={"a": 1}$/m);
+});
+
+test("formatEnvLine keeps a value or refuses it, but never shortens it", () => {
+  for (const value of [
+    "plain",
+    "",
+    "Never use # headings",
+    `Don't use "quotes" or \`code\``,
+    "'tis open",
+    "first\r\nsecond",
+  ]) {
+    const file = `${formatEnvLine("SYSTEM_PROMPT", value)}\nOTHER="it's \`fine\`"`;
+    assert.deepEqual(dotenv.parse(file), { SYSTEM_PROMPT: value, OTHER: "it's `fine`" });
+  }
+
+  assert.throws(
+    () => formatEnvLine("SYSTEM_PROMPT", "Don't use #, `code` or \"quotes\"."),
+    (error) => /SYSTEM_PROMPT/.test(error.message) && !/Don't use/.test(error.message),
+  );
 });
