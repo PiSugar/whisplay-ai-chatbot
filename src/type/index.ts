@@ -102,6 +102,7 @@ export enum ImageGenerationServer {
   volcengine = "volcengine",
   llm8850lcm = "llm8850lcm",
   martllm = "martllm",
+  deftrouter = "deftrouter",
 }
 
 export enum VisionServer {

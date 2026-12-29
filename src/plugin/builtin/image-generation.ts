@@ -105,4 +105,18 @@ export function registerImageGenerationPlugins(): void {
       };
     },
   } as ImageGenerationPlugin);
+
+  pluginRegistry.register({
+    name: "deftrouter",
+    displayName: "Deftrouter Image Generation",
+    version: "1.0.0",
+    type: "image-generation",
+    description: "Generate images with Seedream 5.5 and optionally edit the last displayed result",
+    activate: (ctx) => {
+      const { createDeftrouterImageTool } = require("../../cloud-api/deftrouter/deftrouter-image-generation");
+      return {
+        addImageGenerationTools: (tools: LLMTool[]) => tools.push(createDeftrouterImageTool(ctx)),
+      };
+    },
+  } as ImageGenerationPlugin);
 }

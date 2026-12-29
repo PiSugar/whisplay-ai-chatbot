@@ -103,6 +103,7 @@ const topLevelGroups: TopLevelGroup[] = [
         "TrustedRouter",
         "Anubis Router",
         "MartLLM",
+        "Deftrouter",
         "Perplexity",
       ].includes(section.title),
   },
