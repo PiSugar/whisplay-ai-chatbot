@@ -641,6 +641,7 @@ The chatbot supports web search functionality via multiple providers:
 | Keenable | `KEENABLE_API_KEY` | Web search API for agents (no image search) |
 | TinyFish | `TINYFISH_API_KEY` + `WEB_SEARCH_PROVIDER=tinyfish` | Ranked web results with snippets (no image search) |
 | SearchApi | `SEARCHAPI_API_KEY` + `WEB_SEARCH_PROVIDER=searchapi` | Google Search results (no image search) |
+| Parallel | none (set `WEB_SEARCH_PROVIDER=parallel`) | Sends `webSearch` queries to Parallel over MCP without uvx (no image search) |
 | WebRouter | none (needs uv) | Keyless search through the WebRouter CLI, run with no keys in its environment (no image search) |
 | SerpAPI | `SERP_API_KEY` | Google Search results |
 | Bing | `BING_SEARCH_API_KEY` | Microsoft Bing Search |
