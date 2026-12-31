@@ -4,6 +4,7 @@ import path from "path";
 import readline from "readline";
 import { createInterface } from "readline/promises";
 import { stdin as input, stdout as output } from "process";
+import { formatEnvLine } from "./utils/env-file";
 
 type EnvMap = Record<string, string>;
 
@@ -362,7 +363,7 @@ function saveEnvMap(envMap: EnvMap): void {
     if (activeMatch) {
       const key = activeMatch[1];
       knownKeys.add(key);
-      if (envMap[key] !== undefined) return `${key}=${envMap[key]}`;
+      if (envMap[key] !== undefined) return formatEnvLine(key, envMap[key]);
       return line;
     }
 
@@ -370,7 +371,7 @@ function saveEnvMap(envMap: EnvMap): void {
     if (commentedMatch) {
       const key = commentedMatch[1];
       knownKeys.add(key);
-      if (envMap[key] !== undefined) return `${key}=${envMap[key]}`;
+      if (envMap[key] !== undefined) return formatEnvLine(key, envMap[key]);
       return line;
     }
 
@@ -382,7 +383,7 @@ function saveEnvMap(envMap: EnvMap): void {
     nextLines.push("");
     nextLines.push("## The following keys are from your .env but not present in .env.template");
     extraKeys.forEach((key) => {
-      nextLines.push(`${key}=${envMap[key]}`);
+      nextLines.push(formatEnvLine(key, envMap[key]));
     });
   }
 
