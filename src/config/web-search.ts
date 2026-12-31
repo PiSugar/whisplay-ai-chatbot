@@ -31,6 +31,7 @@ const deepseekSearchBaseUrl = (
 const googleSearchBaseUrl = (process.env.GOOGLE_SEARCH_BASE_URL || "").trim();
 const legacyWebSearchEnabled =
   process.env.WEB_SEARCH_LEGACY_ENABLED === "true" ||
+  webSearchProvider === "parallel" ||
   webSearchProvider === "webrouter" ||
   isConfiguredValue(tavilyApiKey) ||
   isConfiguredValue(keenableApiKey) ||
@@ -182,8 +183,8 @@ if (webSearchEnabled && legacyWebSearchEnabled) {
     case "deepseek":
       hasValidConfig = isConfiguredValue(deepseekSearchApiKey);
       break;
+    case "parallel":
     case "webrouter":
-      // Keyless: needs only uv (uvx) on the PATH, checked when a search runs.
       hasValidConfig = true;
       break;
     default:
@@ -229,6 +230,7 @@ if (webSearchEnabled && legacyWebSearchEnabled) {
       webSearchProvider !== "keenable" &&
       webSearchProvider !== "tinyfish" &&
       webSearchProvider !== "searchapi" &&
+      webSearchProvider !== "parallel" &&
       webSearchProvider !== "webrouter"
     ) {
       webSearchTools.push({
@@ -286,6 +288,8 @@ async function performWebSearch(query: string): Promise<string> {
       return performGoogleSearch(query);
     case "deepseek":
       return performDeepseekSearch(query);
+    case "parallel":
+      return performParallelSearch(query);
     case "webrouter":
       return performWebRouterSearch(query);
     default:
@@ -1113,6 +1117,77 @@ export function formatSearchApiResults(data: any, limit = 10): string {
   });
 
   return result.trim();
+}
+
+// Parallel Search MCP uses the project's existing SDK, loaded only on opt-in.
+async function performParallelSearch(query: string): Promise<string> {
+  if (typeof query !== "string" || !query.trim()) throw new Error("query is required");
+  const [{ Client }, { StreamableHTTPClientTransport }] = await Promise.all([
+    import("@modelcontextprotocol/sdk/client/index.js"),
+    import("@modelcontextprotocol/sdk/client/streamableHttp.js"),
+  ]);
+  const endpoint = new URL("https://mcp.parallel.ai/mcp?tools=web_search");
+  const signal = AbortSignal.timeout(clampNumber(webToolTimeoutMs, 1, 2_147_483_647, 30000));
+  const client = new Client({ name: "whisplay", version: "1.0.0" });
+  const transport = new StreamableHTTPClientTransport(endpoint, {
+    fetch: async (url, init) => {
+      // Decline the SDK's optional notification stream for this single request.
+      if (init?.method === "GET") return new Response(null, { status: 405 });
+      signal.throwIfAborted();
+      const response = await proxyFetch(url, {
+        ...init,
+        redirect: "error",
+        signal: init?.signal ? AbortSignal.any([signal, init.signal]) : signal,
+      });
+      if (!response.ok) {
+        await response.body?.cancel();
+        throw new Error(`Parallel HTTP ${response.status}`);
+      }
+      return response;
+    },
+  });
+
+  try {
+    await client.connect(transport, { signal });
+    const reply = await client.callTool({
+      name: "web_search",
+      arguments: { objective: query, search_queries: [query] },
+    }, undefined, { signal });
+    signal.throwIfAborted();
+    if (reply.isError) throw new Error("Search failed");
+    const text = Array.isArray(reply.content) && reply.content.find(item => item.type === "text");
+    const data = reply.structuredContent ?? JSON.parse(text?.text || "");
+    if (!Array.isArray(data?.results)) throw new Error("Missing results");
+
+    const results: SearchResult[] = [];
+    const limit = clampNumber(maxResults, 1, 10, 5);
+    for (const item of data.results) {
+      if (typeof item?.url !== "string") continue;
+      let url: URL;
+      try {
+        url = new URL(item.url);
+      } catch {
+        continue;
+      }
+      if (!["http:", "https:"].includes(url.protocol) || url.username || url.password) continue;
+      results.push({
+        title: (typeof item.title === "string" && item.title.trim()) || url.href,
+        url: url.href,
+        snippet: Array.isArray(item.excerpts)
+          ? item.excerpts.filter((part: unknown) => typeof part === "string").join(" ")
+          : undefined,
+        published: typeof item.publish_date === "string" ? item.publish_date : undefined,
+      });
+      if (results.length === limit) break;
+    }
+    return formatSearchResponse({ query, url: endpoint.href, source: "Parallel", results });
+  } catch {
+    // Do not expose the query or remote error body in the tool output or logs.
+    throw new Error(signal.aborted ? "Parallel search timed out." : "Parallel search failed.");
+  } finally {
+    if (transport.sessionId) await transport.terminateSession().catch(() => {});
+    await client.close();
+  }
 }
 
 // WebRouter Implementation (https://github.com/Nimbleway/webrouter)
