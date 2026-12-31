@@ -6,6 +6,7 @@ import { proxyFetch } from "../../cloud-api/proxy-fetch";
 import { gemini } from "../../cloud-api/gemini/gemini";
 import { openai } from "../../cloud-api/openai/openai";
 import { deepseek, deepseekBaseUrl } from "../../cloud-api/deepseek/deepseek";
+import { aiapiNetwork } from "../../cloud-api/aiapi-network/aiapi-network";
 
 import { AppOutputError, AppStudioError } from "./studio";
 import { CodingMode, codingMode, codingModelName, compatibleProviders } from "./coding-model-config";
@@ -173,6 +174,7 @@ export function createCodingModel(provider: string): CodingModel | undefined {
   if (provider === "deepseek" && deepseek) {
     return compatible(deepseek, model, new URL(deepseekBaseUrl).hostname === "api.deepseek.com");
   }
+  if (provider === "aiapi-network" && aiapiNetwork) return compatible(aiapiNetwork, model);
   if (provider === "anthropic" && env.ANTHROPIC_API_KEY) {
     const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, fetch: proxyFetch as typeof fetch });
     return async (system, messages, signal, kind, workflowMode) => {

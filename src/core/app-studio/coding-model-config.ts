@@ -23,6 +23,7 @@ const modelSettings = new Map<string, [envKey: string, fallback: string]>([
   ["infer", ["INFER_LLM_MODEL", "infer/gpt-6.3-astra:low-cost"]],
   ["trustedrouter", ["TRUSTEDROUTER_LLM_MODEL", "deepseek/deepseek-v4-flash"]],
   ["anubis-router", ["ANUBIS_ROUTER_LLM_MODEL", "deepseek/deepseek-v4.1-flash"]],
+  ["aiapi-network", ["AIAPI_NETWORK_LLM_MODEL", "deepseek-v4.1-flash"]],
 ]);
 
 export const compatibleProviders = new Map<string, [secretKey: string, defaultEndpoint: string, endpointKey?: string, defaultHeaders?: Record<string, string>]>([
