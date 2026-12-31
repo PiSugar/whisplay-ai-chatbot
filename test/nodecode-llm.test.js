@@ -684,6 +684,8 @@ for (const useStream of [false, true]) {
 for (const [label, fragments] of [
   ["starting at index 1", [[1]]],
   ["with a gap between indices", [[0], [2]]],
+  // Past the last array index, so an array would drop this call silently.
+  ["with a valid call and one at index 4294967295", [[0], [4294967295]]],
   ["without an index", [[undefined]]],
   ["with a negative index", [[-1]]],
   ["naming two functions at one index", [[0, "nodecodeTestSuccess", ""], [0]]],
@@ -709,6 +711,61 @@ for (const [label, fragments] of [
     // The next turn works, and the dropped calls are not in its history.
     assert.deepEqual(await runTurn(provider, "hello"), { ends: 1, text: "Done." });
     assert.ok(requests[1].messages.every((m) => !m.tool_calls && m.role !== "tool" && !emptyAssistant(m)));
+  });
+}
+
+for (const useStream of [false, true]) {
+  const mode = useStream ? "streaming" : "non-streaming";
+  // The first reply calls one tool without arguments, the second answers.
+  const respondWithCall = (toolCall) => async (_params, n) => {
+    if (!useStream) {
+      return n === 1
+        ? completion({ content: "", tool_calls: [toolCall] })
+        : completion({ content: "Sorry." });
+    }
+    return (async function* () {
+      if (n > 1) {
+        yield { choices: [{ delta: { content: "Sorry." }, finish_reason: "stop" }] };
+        return;
+      }
+      yield { choices: [{ delta: { tool_calls: [{ index: 0, ...toolCall }] }, finish_reason: null }] };
+      yield { choices: [{ delta: {}, finish_reason: "tool_calls" }] };
+    })();
+  };
+
+  // Every object inherits toString, so it must not count as a registered tool.
+  for (const name of ["toString", "nodecodeTestMissing"]) {
+    test(`${mode} call of the unregistered tool ${name} returns an error and ends the turn once`, async () => {
+      const provider = loadProvider(useStream);
+      respond = respondWithCall(call("call_unknown", name));
+      assert.deepEqual(await runTurn(provider, "do it"), { ends: 1, text: "Sorry." });
+      assert.deepEqual(toolCalls, []);
+      assert.equal(requests.length, 2);
+      assert.deepEqual(requests[1].messages.at(-1), {
+        role: "tool",
+        content: `Function ${name} not found`,
+        tool_call_id: "call_unknown",
+      });
+    });
+  }
+
+  test(`${mode} tool that throws before returning a promise reports the error and ends the turn once`, async () => {
+    const provider = loadProvider(useStream);
+    llmFuncMap.nodecodeTestThrows = () => {
+      throw new Error("sensor offline");
+    };
+    respond = respondWithCall(call("call_throws", "nodecodeTestThrows"));
+    try {
+      assert.deepEqual(await runTurn(provider, "read the sensor"), { ends: 1, text: "Sorry." });
+    } finally {
+      delete llmFuncMap.nodecodeTestThrows;
+    }
+    assert.equal(requests.length, 2);
+    assert.deepEqual(requests[1].messages.at(-1), {
+      role: "tool",
+      content: "Error executing function nodecodeTestThrows: sensor offline",
+      tool_call_id: "call_throws",
+    });
   });
 }
 

@@ -186,7 +186,8 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
   // Tools run only when the model confirms its calls are complete.
   let finishReason: string | null | undefined;
   // A streamed fragment that can't be matched to one call: it has no usable
-  // index, or it names another function than the call it continues.
+  // index, or it names another function than the call it continues. Also set
+  // when the calls skip an index.
   let hasInvalidToolFragment = false;
   try {
     if (nodecodeUseStream) {
@@ -198,6 +199,7 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
       }, requestOptions);
       const functionCallsPackages: any[] = [];
       const callNames = new Map<number, string>();
+      const callIndices = new Set<number>();
       for await (const chunk of chatCompletion) {
         if (signal?.aborted || isStale()) break;
         const choice = chunk.choices?.[0];
@@ -218,14 +220,18 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
             hasInvalidToolFragment = true;
           }
           if (callName) callNames.set(index, callName);
+          callIndices.add(index);
           functionCallsPackages.push(fragment);
         }
       }
-      // Array.from turns skipped indices into undefined entries, so the check
-      // below sees them (Array.some passes over the holes).
+      // The indices must be 0, 1, 2 and so on. Checked before combining, because
+      // an array drops an index past its limit and a large gap uses up memory.
+      for (let i = 0; i < callIndices.size; i++) {
+        if (!callIndices.has(i)) hasInvalidToolFragment = true;
+      }
       functionCalls = hasInvalidToolFragment
         ? []
-        : Array.from(combineFunction(functionCallsPackages));
+        : combineFunction(functionCallsPackages);
     } else {
       const chatCompletion = await nodecode.chat.completions.create({
         model: nodecodeModel,
@@ -310,24 +316,23 @@ const chatWithLLMStream: ChatWithLLMStreamFunction<TurnPhoto> = async (
         if (!args || typeof args !== "object" || Array.isArray(args)) {
           return [id, `Error: ${name} expects a JSON object of arguments. The tool was not run.`];
         }
-        const func = llmFuncMap[name! as string];
+        // Only the map's own entries are tools: every object inherits toString.
+        const func = Object.prototype.hasOwnProperty.call(llmFuncMap, name!)
+          ? llmFuncMap[name! as string]
+          : undefined;
         invokeFunctionCallback?.(name! as string);
         if (func) {
-          return [
-            id,
-            await func(args)
-              .then((res) => {
-                invokeFunctionCallback?.(name! as string, res);
-                return res;
-              })
-              .catch((err) => {
-                console.error(
-                  `[Nodecode] Error executing function ${name}:`,
-                  err,
-                );
-                return `Error executing function ${name}: ${err.message}`;
-              }),
-          ];
+          try {
+            const res = await func(args);
+            invokeFunctionCallback?.(name! as string, res);
+            return [id, res];
+          } catch (err: any) {
+            console.error(
+              `[Nodecode] Error executing function ${name}:`,
+              err,
+            );
+            return [id, `Error executing function ${name}: ${err?.message}`];
+          }
         } else {
           console.error(`[Nodecode] Function ${name} not found`);
           return [id, `Function ${name} not found`];
