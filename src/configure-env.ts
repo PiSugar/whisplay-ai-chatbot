@@ -103,6 +103,7 @@ const topLevelGroups: TopLevelGroup[] = [
         "Infer",
         "TrustedRouter",
         "Anubis Router",
+        "AI API",
         "MartLLM",
         "Deftrouter",
         "Perplexity",
