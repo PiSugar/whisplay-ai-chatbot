@@ -38,6 +38,7 @@ const catalogs = {
   straitly: { id: model, context: 128000 },
   hopscotch: { id: model, uniblock: { context_window_tokens: 128000 } },
   atlara: { model_id: model, context_window: 128000 },
+  infron: { id: model, context_length: 128000 },
   requesty: { id: model, context_window: "128000" },
   openrouter: { id: model, context_length: 128000 },
   atlascloud: { id: model, input_modalities: [{ supported_inputs: { max_context_length: { value: 128000 } } }] },

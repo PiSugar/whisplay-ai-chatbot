@@ -19,7 +19,7 @@ require.cache[require.resolve("openai")].exports = {
 const { llmFuncMap } = require("../dist/config/llm-tools");
 const { setPendingCapturedImgForChat } = require("../dist/utils/image");
 
-for (const provider of ["requesty", "openrouter"]) {
+for (const provider of ["requesty", "openrouter", "infron"]) {
   const prefix = provider.toUpperCase();
   process.env[`${prefix}_API_KEY`] = "test";
   process.env[`${prefix}_USE_STREAM`] = "false";
