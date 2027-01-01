@@ -94,6 +94,7 @@ const topLevelGroups: TopLevelGroup[] = [
         "Alibaba Cloud Qwen",
         "OpenRouter",
         "Atlas Cloud",
+        "Infron",
         "Requesty",
         "Atlara",
         "Hopscotch",

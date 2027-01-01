@@ -282,6 +282,15 @@ export function registerLLMPlugins(): void {
   } as LLMPlugin);
 
   pluginRegistry.register({
+    name: "infron",
+    displayName: "Infron LLM",
+    version: "1.0.0",
+    type: "llm",
+    description: "Infron OpenAI-compatible chat gateway",
+    activate: () => require("../../cloud-api/infron/infron-llm").default,
+  } as LLMPlugin);
+
+  pluginRegistry.register({
     name: "requesty",
     displayName: "Requesty LLM",
     version: "1.0.0",

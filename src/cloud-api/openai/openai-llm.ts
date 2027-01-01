@@ -193,9 +193,10 @@ type ChatProviderOptions = {
   stream?: boolean;
   attachImages?: boolean;
   useImagePath?: boolean;
-  rememberImages?: boolean;
+  rememberImages?: boolean | "turn";
   maxMessages?: number;
   contextWindow?: number;
+  contextWindowResolver?: () => Promise<number | undefined>;
   isolatedTurns?: boolean;
 };
 
@@ -212,6 +213,7 @@ export function createOpenaiChatProvider({
   rememberImages = false,
   maxMessages = 0,
   contextWindow,
+  contextWindowResolver,
   isolatedTurns = false,
 }: ChatProviderOptions) {
   const chatHistoryFileName = `${provider}_chat_history_${moment().format(
@@ -241,7 +243,7 @@ export function createOpenaiChatProvider({
     if (!client) {
       throw new Error("OpenAI API key is not set.");
     }
-    if (!isolatedTurns) {
+    if (!isolatedTurns && toolCallRounds === 0) {
       if (shouldResetChatHistory()) resetChatHistory();
       updateLastMessageTime();
     }
@@ -260,7 +262,7 @@ export function createOpenaiChatProvider({
     }) : undefined;
     messages.push(...inputMessages);
     // Trim messages to MAX_MESSAGES_LENGTH (keep first system prompt + last N messages)
-    if (maxMessages > 0 && messages.length > maxMessages + 1) {
+    if (toolCallRounds === 0 && maxMessages > 0 && messages.length > maxMessages + 1) {
       const firstSystemMessage = messages[0];
       const restMessages = messages.slice(1);
       const trimmed = restMessages.slice(-maxMessages);
@@ -269,7 +271,7 @@ export function createOpenaiChatProvider({
     }
     await compactMessagesForContextWindow({
       provider,
-      contextWindowResolver: contextWindow ? async () => contextWindow : undefined,
+      contextWindowResolver: contextWindowResolver ?? (contextWindow ? async () => contextWindow : undefined),
       model,
       messages,
       tools: canCallTools ? openaiTools : undefined,
@@ -283,6 +285,7 @@ export function createOpenaiChatProvider({
         ? consumePendingCapturedImgForChat()
         : "";
     const lastUserMessageIndex = messages.map((message) => message.role).lastIndexOf("user");
+    if (rememberImages === "turn" && toolCallRounds === 0) photo = undefined;
     if (rememberImages && capturedImagePath && lastUserMessageIndex >= 0) {
       photo = { message: messages[lastUserMessageIndex], path: capturedImagePath };
     }
@@ -406,7 +409,10 @@ export function createOpenaiChatProvider({
           const msg = chatCompletion.choices[0].message;
           answer = msg?.content || "";
           if (answer) partialCallback(answer);
-          functionCalls = combineFunction((msg?.tool_calls as any) || []);
+          // Only streamed deltas have fragment indices. Complete calls arrive in order.
+          functionCalls = (msg?.tool_calls ?? [])
+            .filter(call => call.type === "function")
+            .map((call, index) => ({ ...call, index }));
         }
       }
     } catch (error: any) {
@@ -434,14 +440,14 @@ export function createOpenaiChatProvider({
             function: { arguments: argString, name },
             id,
           } = call;
-          let args: Record<string, any> = {};
+          let args: Record<string, any>;
           try {
-            args = JSON.parse(argString || "{}");
+            args = JSON.parse(argString);
           } catch {
-            console.error(
-              `Error parsing arguments for function ${name}:`,
-              argString,
-            );
+            return [id, `Invalid JSON arguments for ${name}. The tool was not run.`];
+          }
+          if (!args || typeof args !== "object" || Array.isArray(args)) {
+            return [id, `Expected a JSON object for ${name}. The tool was not run.`];
           }
           const func = llmFuncMap[name! as string];
           invokeFunctionCallback?.(name! as string);
